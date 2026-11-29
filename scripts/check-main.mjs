@@ -123,7 +123,7 @@ try {
         import { clampRainIntensity } from './src/renderer/src/components/WorkspaceRain';
         import { clampSnowIntensity } from './src/renderer/src/components/WorkspaceSnow';
         import { setLanguage as setRendererLanguage } from './src/renderer/src/i18n';
-        import { sanitizeCustomClis, toCliDef } from './src/renderer/src/customClis';
+        import { quotaCliOf, sanitizeCustomClis, toCliDef } from './src/renderer/src/customClis';
         import { summaryFormatOf } from './src/renderer/src/taskSummary';
 
         test('Traditional Chinese is detected, translated, and accepted by main-process i18n', () => {
@@ -1448,6 +1448,9 @@ try {
           assert.equal(summaryFormatOf('custom-b', toCliDef(plain)), undefined);
           assert.equal(summaryFormatOf('codex'), 'codex');
           assert.equal(summaryFormatOf('opencode'), undefined);
+          assert.equal(quotaCliOf(toCliDef(wrapped)), 'claude');
+          assert.equal(quotaCliOf(toCliDef(plain)), 'custom-b');
+          assert.equal(quotaCliOf({ id: 'opencode' }), 'opencode');
         });
       `,
     },

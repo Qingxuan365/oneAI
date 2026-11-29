@@ -46,6 +46,8 @@ Aider、Amp、Antigravity、Auggie、Claude Code、Cline、CodeBuddy、Codex、C
 | Pi | | | 支持 | |
 | 其他 CLI 与自定义 CLI | | | | |
 
+包装 Claude Code、Codex 或 Kimi Code 的自定义 CLI，可设置「会话格式」来显示任务摘要和状态栏里默认账号的额度。
+
 ## 安装
 
 OneAI 目前只支持 **Windows 10 / 11（x64）**，因为依赖 Windows ConPTY 接口。各 AI CLI 本身不随 OneAI 分发：请自行安装需要的 CLI，并确认它们的命令在 `PATH` 中。

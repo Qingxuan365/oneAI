@@ -18,7 +18,7 @@ import { BUILTIN_CLIS, MODEL_PICKER_COMMANDS, sortClisAlphabetically } from './c
 import { summaryFormatOf, formatAgo } from './taskSummary';
 import { ensureFolder, folderKey, folderName, groupRecent, historySessionKey, loadAppState, moveBefore, nextTaskTitle, orderedTasks, scheduleSaveAppState, tasksInFolder } from './workspaceState';
 import { accountCli, quotaKey, sanitizeAccounts, toSessionAccount } from './accounts';
-import { sanitizeCustomClis, toCliDef } from './customClis';
+import { quotaCliOf, sanitizeCustomClis, toCliDef } from './customClis';
 import { sanitizeMusicStreams } from './musicStreams';
 import { dateLocale, isLanguage, setLanguage, systemLanguage, t } from './i18n';
 import { quoteTerminalPath } from '../../shared/paths';
@@ -949,10 +949,11 @@ export const App: React.FC = () => {
 
   const currentQuota = useMemo((): QuotaData | null => {
     if (!currentGroup || !activeTask) return null;
-    const quota = quotas[quotaKey(currentGroup.id, activeTask.accountId)];
+    const quotaCliId = quotaCliOf(currentGroup);
+    const quota = quotas[quotaKey(quotaCliId, activeTask.accountId)];
     if (!quota) return null;
     const summary = summaries[activeTask.id];
-    if (currentGroup.id === 'codex' && summary?.usage) {
+    if (quotaCliId === 'codex' && summary?.usage) {
       const { model, effort } = summary.usage;
       return {
         ...quota,
@@ -963,7 +964,7 @@ export const App: React.FC = () => {
         ctxEstimated: true,
       };
     }
-    if (currentGroup.id === 'claude' && !activeTask.accountId && quota.sessionScope === 'latest') {
+    if (quotaCliId === 'claude' && !activeTask.accountId && quota.sessionScope === 'latest') {
       // 快照属于当前任务的会话时标为「当前任务会话」，否则保留「最近活跃会话」的数据并带「最近」标签
       if (quota.sessionId && quota.sessionId === summary?.sessionId) return { ...quota, sessionScope: 'task' };
     }
@@ -1453,7 +1454,7 @@ export const App: React.FC = () => {
   const handleRefreshQuota = useCallback(async () => {
     if (window.electronAPI) {
       const grp = currentGroupRef.current;
-      const latest = await window.electronAPI.refreshQuota(grp ? quotaKey(grp.id, activeTaskRef.current?.accountId) : undefined);
+      const latest = await window.electronAPI.refreshQuota(grp ? quotaKey(quotaCliOf(grp), activeTaskRef.current?.accountId) : undefined);
       if (latest) setQuotas(latest);
     }
   }, []);

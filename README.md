@@ -46,6 +46,8 @@ A CLI that is not listed can be added under Settings → CLI with a name and a s
 | Pi | | | yes | |
 | Other CLIs and custom CLIs | | | | |
 
+A custom CLI that wraps Claude Code, Codex or Kimi Code can set a "Session format" to show task summaries and the default account's quota in the status bar.
+
 ## Install
 
 OneAI currently runs on **Windows 10 / 11 (x64)**, because it relies on the Windows ConPTY API. The AI CLIs themselves are not bundled: install the ones you want separately and make sure their commands are on your `PATH`.

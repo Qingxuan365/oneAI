@@ -149,7 +149,7 @@ export const CliSettings: React.FC<CliSettingsProps> = ({ fallbackKnownClis, cus
 
         {customClis.length === 0 && !draft && (
           <p className="rounded-md border border-dashed border-line px-3 py-3 text-xs leading-relaxed text-fg-faint">
-            {t('还没有自定义 CLI。添加后它会和内置 CLI 一样出现在文件夹「+」菜单里，使用通用终端图标；额度、历史会话与用量统计只对内置的 CLI 提供；如果它是 Claude Code、Codex 或 Kimi Code 的包装命令，可选择会话格式来显示任务摘要。')}
+            {t('还没有自定义 CLI。添加后它会和内置 CLI 一样出现在文件夹「+」菜单里，使用通用终端图标；历史会话、用量统计与多账号只对内置的 CLI 提供；如果它是 Claude Code、Codex 或 Kimi Code 的包装命令，可选择会话格式来显示任务摘要与状态栏额度。')}
           </p>
         )}
 
@@ -214,7 +214,7 @@ export const CliSettings: React.FC<CliSettingsProps> = ({ fallbackKnownClis, cus
                 {SESSION_FORMATS.map((format) => <option key={format} value={format}>{SESSION_FORMAT_LABELS[format]}</option>)}
               </select>
               <p className="mt-1.5 text-xs text-fg-faint">
-                {t('如果这个命令是 Claude Code、Codex 或 Kimi Code 的包装（会话仍写入它们默认的本机目录），选择对应格式后，任务行会显示最近一条用户消息。')}
+                {t('如果这个命令是 Claude Code、Codex 或 Kimi Code 的包装（会话仍写入它们默认的本机目录），选择对应格式后，任务行会显示最近一条用户消息，状态栏会显示该 CLI 默认账号的额度与会话用量。')}
               </p>
             </div>
             <div className="flex justify-end gap-2">

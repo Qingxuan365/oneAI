@@ -11,6 +11,11 @@ export function toCliDef(cli: CustomCli): CliDef {
 
 export const SESSION_FORMATS: readonly SessionFormat[] = ['claude', 'codex', 'kimi'];
 
+/** 状态栏取额度与会话用量时使用的 CLI id：设置了会话格式的自定义 CLI 借用对应内置 CLI，其余就是自身 id */
+export function quotaCliOf(cli: Pick<CliDef, 'id' | 'custom' | 'sessionFormat'>): string {
+  return cli.custom && cli.sessionFormat ? cli.sessionFormat : cli.id;
+}
+
 /** 读取已保存的自定义 CLI 时过滤掉结构不完整的条目 */
 export function sanitizeCustomClis(value: unknown): CustomCli[] {
   if (!Array.isArray(value)) return [];
