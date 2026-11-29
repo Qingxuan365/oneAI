@@ -30,7 +30,7 @@ d:/GitHub/OneAI/
 ├── index.html                 # 渲染进程 HTML 入口
 ├── public/                    # 静态资源（favicon 等）
 ├── resources/                 # 应用图标等打包资源
-├── scripts/                   # 界面回归检查 check-ui.mjs；主进程与共享逻辑测试 check-main.mjs（npm run check:main）；多语言检查 check-i18n.mjs（npm run check:i18n）
+├── scripts/                   # 界面回归检查 check-ui.mjs；主进程与共享逻辑测试 check-main.mjs（npm run check:main）；多语言检查 check-i18n.mjs（npm run check:i18n）；雨雪调度回归 check-ambient.mjs（node scripts/check-ambient.mjs）
 ├── src/
 │   ├── main/                  # Electron 主进程代码
 │   │   ├── index.ts           # 窗口创建、应用生命周期与 IPC 注册
@@ -53,7 +53,7 @@ d:/GitHub/OneAI/
 │   │   ├── cli-installer.ts   # 按队列串行执行已知推荐 CLI 的官方 Windows PowerShell 安装脚本、推送实时日志、支持中止并在装完刷新 PATH
 │   │   ├── known-clis.json    # 已知 AI 编程 CLI 清单（id / 名称 / 命令 / 可选 installer 元数据），新增支持的 CLI 只改这里
 │   │   ├── i18n.ts            # 主进程文案翻译（t()），语言由渲染进程通过 IPC 同步
-│   │   ├── file-preview.ts    # 文件预览：异步路径解析与只读读取，限制在任务 cwd 内（及粘贴/拖入图片白名单）
+│   │   ├── file-preview.ts    # 文件预览与 Markdown / TXT 编辑：异步路径解析、读取与带原文冲突检查的保存，限制在任务 cwd 内（及粘贴/拖入图片白名单）
 │   │   ├── project-tree.ts    # 项目目录树：按层懒加载读取项目内目录（含实路径边界与符号链接防循环校验）
 │   │   ├── music-library.ts   # 音乐：扫描本地音乐目录、经 oneai-music:// 流式协议（及兼容读取）提供本地音频，并把在线音乐的 .m3u / .pls 歌单展开成曲目（只接受 http(s)）
 │   │   ├── workspace-store.ts # 工作区状态落盘：启动同步读取，运行期异步串行原子写入，退出前兜底刷盘
@@ -100,9 +100,9 @@ d:/GitHub/OneAI/
 │           │   ├── TerminalSearchBar.tsx # 终端关键字搜索栏
 │           │   ├── NewTaskModal.tsx      # 新建 Task 弹窗（该 CLI 配置了账号时可选账号）
 │           │   ├── PreviewMinimap.tsx    # 文件预览右侧的代码缩略图（canvas 绘制，滑块可点击 / 拖动；由设置 previewMinimap 控制）
-│           │   ├── FilePreviewPanel.tsx  # 终端右侧只读文件预览面板（Ctrl+单击终端路径打开，宽度可拖拽、持久化并支持双击重置）
+│           │   ├── FilePreviewPanel.tsx  # 终端右侧文件预览与 Markdown / TXT 编辑面板（Ctrl+单击终端路径打开，宽度可拖拽、持久化并支持双击重置）
 │           │   ├── HistoryModal.tsx      # 历史会话抽屉（顶栏右上角入口）：按日期分段，显示文件夹、分支与「已打开」
-│           │   ├── ProjectTreeDrawer.tsx # 项目目录树抽屉（顶栏右上角入口 / Ctrl+Shift+E）：懒加载目录树、筛选、预览与插入路径
+│           │   ├── ProjectTreeDrawer.tsx # 项目目录树抽屉（顶栏右上角入口 / Ctrl+Shift+E）：懒加载目录树、筛选、预览与插入路径，可最大化至右侧工作区并内嵌编辑面板
 │           │   ├── GitCommitModal.tsx    # 目录树入口的本地 Git 提交弹窗（勾选变更文件、查看单文件差异、输入说明并提交）
 │           │   ├── GitConflictDiffModal.tsx # 目录树入口的只读 Git 冲突文件与合并差异
 │           │   ├── UsageModal.tsx        # 本周用量弹窗（快捷键 Ctrl+Shift+U）：按 CLI → 账号 → 模型分组的用量表与近 26 周每日请求数方块图

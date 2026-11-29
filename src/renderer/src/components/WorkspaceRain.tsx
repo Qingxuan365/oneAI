@@ -33,6 +33,66 @@ interface RainSplash {
   lift: number;
 }
 
+interface GlassDrop {
+  x: number;
+  y: number;
+  radius: number;
+  speed: number;
+  phase: number;
+  length: number;
+  travel: number;
+  maxTravel: number;
+  fadeAge: number;
+  bend: number;
+  wait: number;
+}
+
+interface GlassBead {
+  x: number;
+  y: number;
+  radius: number;
+}
+
+function drawGlassBead(ctx: CanvasRenderingContext2D, x: number, y: number, radius: number, opacity: number) {
+  // Filled translucent lenses with a tiny reflection, rather than outlined ovals.
+  ctx.globalAlpha = opacity * 0.22;
+  ctx.fillStyle = '#09131d';
+  ctx.beginPath();
+  ctx.ellipse(x, y, radius, radius * 1.25, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.globalAlpha = opacity * 0.62;
+  ctx.fillStyle = '#e8f3ff';
+  ctx.beginPath();
+  ctx.ellipse(x - radius * 0.28, y - radius * 0.4, radius * 0.42, radius * 0.22, -0.35, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+function makeGlassDrop(width: number, height: number, randomProgress: boolean): GlassDrop {
+  const y = Math.random() * height * 0.72;
+  const maxTravel = Math.min(80 + Math.random() * 340, height * 0.92 - y);
+  return {
+    x: Math.random() * width,
+    y,
+    radius: 2.2 + Math.random() * 1.6,
+    speed: 75 + Math.random() * 95,
+    phase: Math.random() * Math.PI * 2,
+    length: 28 + Math.random() * 34,
+    travel: randomProgress ? Math.random() * maxTravel : 0,
+    maxTravel,
+    fadeAge: 0,
+    bend: (Math.random() - 0.5) * 3,
+    wait: 0.5 + Math.random() * 5,
+  };
+}
+
+// The path belongs to the glass: advancing the tip never moves the existing trail sideways.
+function glassPathX(bead: GlassDrop, distance: number): number {
+  // A small fixed deflection models merging into a nearby wet track, without periodic waves.
+  const mergeAt = bead.maxTravel * (0.3 + bead.phase / (Math.PI * 2) * 0.4);
+  const offset = (d: number) => bead.bend * Math.tanh((d - mergeAt) / 22);
+  return bead.x + offset(distance) - offset(0);
+}
+
 const SPLASH_SPRAY = [-0.9, 0.15, 0.95];
 const SPLASH_ALPHA_BANDS = [0.85, 0.55, 0.25];
 
@@ -98,12 +158,45 @@ export const WorkspaceRain: React.FC<WorkspaceRainProps> = React.memo(({ intensi
     let height = Math.max(1, window.innerHeight);
     let drops: RainDrop[] = [];
     const splashes: RainSplash[] = [];
+    const glassDrops: GlassDrop[] = [];
+    const glassBeads: GlassBead[] = [];
+    const isLight = THEME_MODE[theme] === 'light';
+    let lightningPath: Path2D | null = null;
+    let lightningAge = 0;
+    let lightningWait = 4 + Math.random() * 6;
+    const lightningDuration = 0.48;
+    let lastLightningZone = -1;
+
+    // 每次雷电只生成一条有界路径，整次闪光复用；不分配额外画布、不使用全屏模糊或 shadowBlur。
+    const makeLightning = () => {
+      const path = new Path2D();
+      // Choose a different third of the window on every strike.
+      const zone = lastLightningZone < 0 ? Math.floor(Math.random() * 3)
+        : (lastLightningZone + 1 + Math.floor(Math.random() * 2)) % 3;
+      lastLightningZone = zone;
+      let x = width * (0.06 + (zone + Math.random() * 0.8) * 0.3);
+      let y = -8;
+      const step = Math.min(height * 0.065, 58);
+      path.moveTo(x, y);
+      for (let i = 0; i < 11; i++) {
+        x += (Math.random() - 0.5) * Math.min(width * 0.09, 100);
+        y += step * (0.65 + Math.random() * 0.7);
+        path.lineTo(x, y);
+        if (i === 3 || i === 6) {
+          const direction = Math.random() < 0.5 ? -1 : 1;
+          path.lineTo(x + direction * step * 0.7, y + step * 0.45);
+          path.lineTo(x + direction * step * 1.3, y + step * 1.05);
+          path.moveTo(x, y);
+        }
+      }
+      return path;
+    };
 
     const currentFactor = () => Math.max(0.01, levelRef.current / 100);
 
     const targetCount = (factor: number) => {
       const areaScale = Math.max(0.55, Math.min(1.6, (width * height) / (1440 * 900)));
-      return Math.round((24 + factor * 186) * areaScale);
+      return Math.round((12 + factor * 88) * areaScale);
     };
 
     const syncDropPool = (factor: number) => {
@@ -113,6 +206,16 @@ export const WorkspaceRain: React.FC<WorkspaceRainProps> = React.memo(({ intensi
       } else if (drops.length > desired) {
         drops.length = desired;
       }
+      const glassCount = Math.min(12, Math.max(2, Math.round(desired * 0.1)));
+      while (glassDrops.length < glassCount) {
+        glassDrops.push(makeGlassDrop(width, height, true));
+      }
+      glassDrops.length = glassCount;
+      const beadCount = Math.round(30 + desired * 0.7);
+      while (glassBeads.length < beadCount) {
+        glassBeads.push({ x: Math.random() * width, y: Math.random() * height, radius: 1.1 + Math.random() * 2 });
+      }
+      glassBeads.length = beadCount;
     };
 
     reconcileRef.current = () => {
@@ -127,12 +230,44 @@ export const WorkspaceRain: React.FC<WorkspaceRainProps> = React.memo(({ intensi
         width = nextWidth;
         height = nextHeight;
         splashes.length = 0;
+        glassDrops.length = 0;
+        glassBeads.length = 0;
+        lightningPath = null;
         syncDropPool(currentFactor());
       },
       onDraw: (ctx, drawWidth, drawHeight, _scaleX, _scaleY, dt, now) => {
         width = drawWidth;
         height = drawHeight;
         const factor = currentFactor();
+        // 用动画步长计时：失焦 / 隐藏时不补播；减少动态效果的静态帧不产生雷电。
+        if (dt <= 0) {
+          lightningPath = null;
+        } else if (lightningPath) {
+          lightningAge += dt;
+          if (lightningAge >= lightningDuration) lightningPath = null;
+        } else {
+          lightningWait -= dt;
+          if (lightningWait <= 0) {
+            lightningPath = makeLightning();
+            lightningAge = 0;
+            lightningWait = 7 + (1 - factor) * 13 + Math.random() * 9;
+          }
+        }
+
+        if (lightningPath) {
+          const glow = Math.exp(-lightningAge * 9);
+          ctx.fillStyle = isLight ? '#94bce8' : '#b6d4ff';
+          ctx.globalAlpha = glow * (isLight ? 0.055 : 0.09);
+          ctx.fillRect(0, 0, width, height);
+          ctx.globalAlpha = glow * (0.45 + factor * 0.25);
+          ctx.strokeStyle = isLight ? '#648cb8' : '#99c4ff';
+          ctx.lineWidth = 4;
+          ctx.stroke(lightningPath);
+          ctx.strokeStyle = isLight ? '#eef6ff' : '#f0f7ff';
+          ctx.lineWidth = 1.25;
+          ctx.stroke(lightningPath);
+          ctx.globalAlpha = 1;
+        }
         const surfaces = dt > 0 ? readStatusTextSurfaces(now) : [];
         const firstTextY = surfaces[0]?.y ?? height;
         const lastTextY = surfaces[surfaces.length - 1]?.y ?? 0;
@@ -203,6 +338,43 @@ export const WorkspaceRain: React.FC<WorkspaceRainProps> = React.memo(({ intensi
           }
           ctx.stroke();
         }
+
+        // Most droplets cling to the glass; larger drops pause, release and leave a short wet wake.
+        for (const bead of glassBeads) drawGlassBead(ctx, bead.x, bead.y, bead.radius, isLight ? 0.65 : 0.8);
+        for (let i = 0; i < glassDrops.length; i++) {
+          const bead = glassDrops[i];
+          if (dt > 0) {
+            if (bead.wait > 0) {
+              bead.wait = Math.max(0, bead.wait - dt);
+            } else if (bead.travel < bead.maxTravel) {
+              const flow = 0.45 + 0.55 * Math.min(1, bead.travel / 60);
+              bead.travel = Math.min(bead.maxTravel, bead.travel + bead.speed * (0.65 + factor) * flow * dt);
+            } else {
+              bead.fadeAge += dt;
+              if (bead.fadeAge >= 1.4) {
+                glassDrops[i] = makeGlassDrop(width, height, false);
+                continue;
+              }
+            }
+          }
+          const length = Math.min(bead.travel, bead.length * (0.85 + factor * 0.3));
+          const opacity = Math.min(1, bead.travel / 18) * Math.max(0, 1 - bead.fadeAge / 1.4);
+          ctx.strokeStyle = isLight ? '#34465b' : '#d3dbe8';
+          for (let segment = 0; segment < 20; segment++) {
+            const start = segment / 20;
+            const end = (segment + 1) / 20;
+            const tail = bead.travel - length * (1 - start);
+            const head = bead.travel - length * (1 - end);
+            ctx.globalAlpha = (0.01 + Math.pow(end, 3) * 0.18) * opacity * (isLight ? 0.8 : 1);
+            ctx.lineWidth = bead.radius * (0.2 + end * 0.55);
+            ctx.beginPath();
+            ctx.moveTo(glassPathX(bead, tail), bead.y + tail);
+            ctx.lineTo(glassPathX(bead, head), bead.y + head);
+            ctx.stroke();
+          }
+          drawGlassBead(ctx, glassPathX(bead, bead.travel), bead.y + bead.travel, bead.radius, Math.max(0, 1 - bead.fadeAge / 1.4));
+        }
+        ctx.globalAlpha = 1;
 
         if (splashes.length > 0) {
           if (dt > 0) {

@@ -22,7 +22,7 @@ OneAI 把 Codex、Claude Code、Kimi Code、OpenCode 等 AI 编程 CLI 放进同
 - **多账号**：Codex、Claude Code、Kimi Code 可并行使用多个账号。账号只是「配置目录 + 环境变量」，OneAI 不读取、不复制你的登录凭据。
 - **用量分析数据面板**：侧栏「数据面板」入口（`Ctrl + Shift + D`，英文界面为 Dashboard）提供多时间区间 KPI 卡片、近 12 个月活跃热力图、Token / 费用 / 会话趋势图、Top 5 下钻、Token 构成、多分组实时账号配额与可排序模型明细表（仍保留 `Ctrl + Shift + U` 旧版本周用量面板），全部来自本机会话记录。
 - **历史会话**：浏览并恢复 Claude Code、Codex、Kimi Code 的历史会话。
-- **项目目录树与文件预览**：顶栏右侧可展开项目目录树抽屉（`Ctrl + Shift + E`）浏览、筛选并向终端插入相对路径；单击文件或在终端按住 Ctrl 单击路径，即可只读预览文件，支持语法高亮并带代码缩略图。
+- **项目目录树与文件预览**：顶栏右侧可展开项目目录树抽屉（`Ctrl + Shift + E`）浏览、筛选并向终端插入相对路径；单击文件或在终端按住 Ctrl 单击路径，即可预览文件，支持语法高亮并带代码缩略图；目录树可最大化至右侧工作区，左侧浏览文件、右侧查看内容，UTF-8 Markdown 和 TXT 文件支持源码编辑、保存与外部修改冲突检查。
 - **任意 CLI**：按 `PATH` 自动检测已安装的 CLI，其他命令可添加为自定义 CLI。
 - **外观与氛围**：macOS Liquid Glass 液态玻璃界面，提供三档玻璃材质、25 个主题（浅色、深色、护眼与编辑器配色）、6 套内置 macOS 风格壁纸 / 自定义本地背景，以及可独立开关的工作区雨雪氛围效果。
 - **简体中文、繁体中文与英文**，以及支持一键安装常用 CLI 的简短首次引导。
@@ -81,6 +81,7 @@ npm run build:win -- --config.directories.output=release/ui-polish
 npm run check:ui     # 在隐藏的 Electron 窗口里做界面回归检查（主题、布局、键盘、终端、设置、首次引导）
 npm run check:main   # 主进程与共享核心逻辑单元测试（PTY、TOML、音乐、摘要、文件预览）
 npm run check:i18n   # 每条界面文案都有英文译文
+node scripts/check-ambient.mjs  # 雨雪共享时钟：失焦、可见性与减少动态效果
 ```
 
 检查产物写入 `.tmp/ui-polish/`。

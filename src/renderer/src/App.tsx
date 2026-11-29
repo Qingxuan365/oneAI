@@ -481,6 +481,8 @@ export const App: React.FC = () => {
   const [knownClis, setKnownClis] = useState<KnownCliInfo[]>([]);
   const [isHistoryOpen, setIsHistoryOpen] = useState(false);
   const [isUsageOpen, setIsUsageOpen] = useState(false);
+  const fileTreeDirtyRef = useRef(false);
+  const previewDirtyRef = useRef(false);
   const [isFileTreeOpen, setIsFileTreeOpen] = useState(false);
   const [gitCommitRoot, setGitCommitRoot] = useState<string | null>(null);
   const [gitConflictRoot, setGitConflictRoot] = useState<string | null>(null);
@@ -1522,13 +1524,15 @@ export const App: React.FC = () => {
     terminalViewportRef.current?.exportActiveTerminalLog(mode) || { success: false, error: t('没有活动终端') }
   ), []);
   const handlePreviewFile = useCallback((cwd: string, path: string, line?: number) => {
+    if (previewDirtyRef.current) return;
     setIsDashboardOpen(false);
     setFilePreview({ cwd, path, line, openedAt: Date.now() });
   }, []);
-  const handleClosePreview = useCallback(() => setFilePreview(null), []);
-  const handleToggleFileTree = useCallback(() => setIsFileTreeOpen((v) => !v), []);
+  const handleClosePreview = useCallback(() => { previewDirtyRef.current = false; setFilePreview(null); }, []);
+  const handleToggleFileTree = useCallback(() => { if (!fileTreeDirtyRef.current) setIsFileTreeOpen((v) => !v); }, []);
   const handleCloseFileTree = useCallback(() => setIsFileTreeOpen(false), []);
   const handleOpenGitCommit = useCallback(() => {
+    if (fileTreeDirtyRef.current) return;
     setIsFileTreeOpen(false);
     setGitCommitRoot(workspacePathRef.current);
   }, []);
@@ -1545,6 +1549,7 @@ export const App: React.FC = () => {
     setGitBranchRevision((revision) => revision + 1);
   }, []);
   const handleOpenGitConflicts = useCallback(() => {
+    if (fileTreeDirtyRef.current) return;
     setIsFileTreeOpen(false);
     setGitConflictRoot(workspacePathRef.current);
   }, []);
@@ -1597,7 +1602,7 @@ export const App: React.FC = () => {
     if (!e.ctrlKey || e.altKey || e.metaKey) return false;
     if (isNewTaskOpen || isSettingsOpen || isHistoryOpen || isUsageOpen || isUpdateOpen || gitCommitRoot || gitConflictRoot || workReminderVisible || confirmOptions) return false;
     const key = e.key.toLowerCase();
-    if (e.shiftKey && key === 'e') { setIsFileTreeOpen((v) => !v); return true; }
+    if (e.shiftKey && key === 'e') { handleToggleFileTree(); return true; }
     if (isFileTreeOpen) return false;
     const ordered = orderedTasks(folders, visibleTasks);
     if (key === 'tab') {
@@ -1823,7 +1828,7 @@ ${entry.cwd}`}
       />
 
       {/* 右侧：顶栏 + 终端主视窗 + 底部两行状态栏（额度、资源、时钟） */}
-      <div className="flex-1 flex flex-col h-full overflow-hidden min-w-0">
+      <div id="workspace-main" className="flex-1 flex flex-col h-full overflow-hidden min-w-0">
         <Topbar
           isSidebarCollapsed={isSidebarCollapsed}
           onToggleSidebar={handleToggleSidebar}
@@ -1863,6 +1868,7 @@ ${entry.cwd}`}
           {filePreview && (
             <Suspense fallback={null}>
               <FilePreviewPanel
+                onDirtyChange={(dirty) => { previewDirtyRef.current = dirty; }}
                 cwd={filePreview.cwd}
                 filePath={filePreview.path}
                 line={filePreview.line}
@@ -1957,6 +1963,8 @@ ${entry.cwd}`}
       {everOpenedModalsRef.current.fileTree && (
         <Suspense fallback={null}>
           <ProjectTreeDrawer
+            minimap={settings.previewMinimap}
+            onDirtyChange={(dirty) => { fileTreeDirtyRef.current = dirty; }}
             isOpen={isFileTreeOpen}
             onClose={handleCloseFileTree}
             rootPath={workspacePath}

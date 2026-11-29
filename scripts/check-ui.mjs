@@ -20,6 +20,7 @@ await build({
     import { resolveAmbientDpr } from './src/renderer/src/components/statusTextSurfaces';
     import { FilePreviewPanel } from './src/renderer/src/components/FilePreviewPanel';
     import { NewTaskModal } from './src/renderer/src/components/NewTaskModal';
+    import { Modal } from './src/renderer/src/components/Modal';
     import { HistoryModal } from './src/renderer/src/components/HistoryModal';
     import { ProjectTreeDrawer } from './src/renderer/src/components/ProjectTreeDrawer';
     import { GitCommitModal } from './src/renderer/src/components/GitCommitModal';
@@ -343,8 +344,10 @@ await build({
         onOpenUpdate={() => window.events.push('open-update')}
         onAddFolder={() => {}} onSelectTask={() => {}} onToggleFolder={() => {}} onReorderFolder={() => {}} onNewTask={() => {}} onCloseTask={() => {}} />
     </div>));
-    window.drawFileTree = (isOpen = true, activePreviewPath = null, hasActiveTerminal = true) => flushSync(() => root.render(<div className="workbench-ui h-screen">
-      <ProjectTreeDrawer isOpen={isOpen} onClose={() => window.events.push('tree-close')} rootPath="D:/GitHub/OneAI" gitBranch="main"
+    window.drawFileTree = (isOpen = true, activePreviewPath = null, hasActiveTerminal = true, rootPath = 'D:/GitHub/OneAI', showModal = false) => flushSync(() => root.render(<div id="workspace-main" style={{ marginLeft: 240 }} className="workbench-ui h-screen">
+      <button id="tree-sidebar-probe" style={{ position: 'fixed', left: 20, top: 120 }} onClick={() => window.events.push('sidebar-click')}>Sidebar</button>
+      <Modal isOpen={showModal} title="Overlay probe" titleId="tree-overlay-probe" onClose={() => window.events.push('overlay-close')}><button>Inside modal</button></Modal>
+      <ProjectTreeDrawer isOpen={isOpen} onClose={() => window.events.push('tree-close')} rootPath={rootPath} gitBranch="main"
         activePreviewPath={activePreviewPath} hasActiveTerminal={hasActiveTerminal}
         onGitBranchChanged={(dir, branch) => window.events.push('tree-branch-changed:' + dir + '|' + branch)}
         onOpenGitCommit={() => window.events.push('tree-open-commit')}
@@ -392,10 +395,10 @@ await build({
         <TerminalViewport ref={window.termRef} theme="dark" tasks={tasks} activeTaskId={id} />
       </div>));
     };
-    window.drawPreview = (line, openedAt, minimap = true, width = 400, containerWidth = null) => {
+    window.drawPreview = (line, openedAt, minimap = true, width = 400, containerWidth = null, filePath = "a.ts") => {
       flushSync(() => root.render(<div className="workbench-ui flex h-screen" style={containerWidth ? { width: containerWidth + 'px' } : undefined}>
         {containerWidth && <main id="narrow-term-probe" className="flex-1 min-w-0 h-full" />}
-        <FilePreviewPanel cwd="D:/x" filePath="a.ts" line={line} openedAt={openedAt} minimap={minimap} width={width} onResize={(w) => window.events.push('preview-resize:' + w)} onResetWidth={() => window.events.push('preview-reset')} onClose={() => {}} />
+        <FilePreviewPanel cwd="D:/x" filePath={filePath} line={line} openedAt={openedAt} minimap={minimap} width={width} onResize={(w) => window.events.push('preview-resize:' + w)} onResetWidth={() => window.events.push('preview-reset')} onClose={() => {}} />
       </div>));
     };
     // 链接定位：返回 text 中 needle 对应的链接范围
@@ -1939,6 +1942,30 @@ app.whenReady().then(async () => {
       window.drawPreview(undefined, 14, false, 420, 540); await wait(100);
       check('narrow window keeps at least 320px for terminal viewport beside preview', document.getElementById('narrow-term-probe').getBoundingClientRect().width >= 320);
 
+      window.clearRoot();
+      let savedContent = null;
+      window.electronAPI.readPreviewFile = async () => ({ kind: 'text', path: 'notes.md', size: 5, content: '# old' });
+      window.electronAPI.savePreviewFile = async (cwd, file, content, original) => { savedContent = [file, content, original]; return { ok: false, message: 'External change' }; };
+      window.drawPreview(undefined, 20, false, 600, null, 'notes.md'); await wait();
+      document.querySelector('[aria-label="编辑文件"]').click(); await wait();
+      const editor = document.querySelector('textarea');
+      const updateEditor = (value) => { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(editor, value); editor.dispatchEvent(new Event('input', { bubbles: true })); };
+      updateEditor('# updated'); await wait();
+      check('Markdown editor accepts source edits and marks unsaved changes', editor.value === '# updated' && document.body.textContent.includes('有未保存的修改'));
+      document.querySelector('[aria-label="保存文件"]').click(); await wait();
+      check('failed save preserves draft and displays conflict', editor.value === '# updated' && document.querySelector('[role="alert"]').textContent === 'External change' && savedContent[2] === '# old');
+      document.querySelector('[aria-label="重新读取文件"]').click(); await wait();
+      check('reloading dirty editor requires confirmation', Boolean(document.querySelector('[role="dialog"]')) && editor.value === '# updated');
+      [...document.querySelectorAll('button')].find(b => b.textContent === '取消').click(); await wait();
+      window.electronAPI.savePreviewFile = async (cwd, file, content, original) => { savedContent = [file, content, original]; return { ok: true }; };
+      document.querySelector('[aria-label="保存文件"]').click(); await wait();
+      check('saving Markdown sends original content and clears dirty state', savedContent[1] === '# updated' && savedContent[2] === '# old' && document.querySelector('[aria-label="保存文件"]').disabled && !document.body.textContent.includes('有未保存的修改'));
+
+      window.clearRoot();
+      window.drawPreview(undefined, 21, false, 600, null, 'notes.txt'); await wait();
+      document.querySelector('[aria-label="编辑文件"]').click(); await wait();
+      check('TXT files expose the same source editor', Boolean(document.querySelector('textarea')) && document.querySelector('textarea').value === '# old');
+
       // Modal Tab / Shift+Tab 焦点陷阱 + NewTaskModal 预选账号
       window.clearRoot();
       window.drawNewTask(window.accountsFixture, 'acc-alt'); await wait(100);
@@ -2036,6 +2063,7 @@ app.whenReady().then(async () => {
             { name: 'node_modules', relPath: 'node_modules', fullPath: rootPath + '/node_modules', isDir: true, dimmed: true },
             { name: 'src', relPath: 'src', fullPath: rootPath + '/src', isDir: true },
             { name: 'package.json', relPath: 'package.json', fullPath: rootPath + '/package.json', isDir: false },
+            { name: 'notes.md', relPath: 'notes.md', fullPath: rootPath + '/notes.md', isDir: false },
           ],
         };
       };
@@ -2093,6 +2121,53 @@ app.whenReady().then(async () => {
       check('clicking an expanded folder collapses its children', !rowOf('src/App.tsx'));
       itemOf('package.json').click(); await wait(60);
       check('clicking a file triggers preview and closes drawer', window.events.includes('tree-preview:D:/GitHub/OneAI|D:/GitHub/OneAI/package.json') && window.events.includes('tree-close'));
+      // Hidden Electron windows can freeze CSS entrance animations; measure the final layout.
+      treeDlg.style.animation = 'none';
+      document.querySelector('[aria-label="最大化目录树"]').click(); await wait();
+      check('project tree maximizes across available workspace and offers restore', document.querySelector('[aria-label="还原目录树"]') && Math.abs(treeDlg.getBoundingClientRect().left - 240) < 1 && Math.abs(treeDlg.getBoundingClientRect().width - (window.innerWidth - 240)) < 1);
+      const sidebarProbe = document.getElementById('tree-sidebar-probe');
+      const sidebarRect = sidebarProbe.getBoundingClientRect();
+      const sidebarHit = document.elementFromPoint(sidebarRect.x + 5, sidebarRect.y + 5);
+      check('maximized tree leaves sidebar clear and clickable outside overlay', treeDlg.parentElement.getBoundingClientRect().left === 240 && sidebarHit === sidebarProbe && treeDlg.getAttribute('aria-modal') !== 'true');
+      sidebarHit.click(); sidebarProbe.focus();
+      const sidebarTab = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
+      sidebarProbe.dispatchEvent(sidebarTab);
+      check('maximized tree allows sidebar clicks and keyboard focus without closing', window.events.includes('sidebar-click') && !sidebarTab.defaultPrevented && document.activeElement === sidebarProbe);
+      window.events = [];
+      itemOf('package.json').click(); await wait();
+      check('maximized tree opens embedded preview without closing', Boolean(treeDlg.querySelector('aside[aria-label="文件预览"]')) && !window.events.includes('tree-close'));
+      document.querySelector('[aria-label="还原目录树"]').click(); await wait();
+      check('restoring project tree returns to narrow drawer', treeDlg.getBoundingClientRect().width < window.innerWidth);
+      document.querySelector('[aria-label="最大化目录树"]').click(); await wait();
+      itemOf('notes.md').click(); await wait();
+      treeDlg.querySelector('[aria-label="编辑文件"]').click(); await wait();
+      const treeEditor = treeDlg.querySelector('textarea');
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(treeEditor, '# tree draft');
+      treeEditor.dispatchEvent(new Event('input', { bubbles: true })); await wait();
+      const originalReadPreview = window.electronAPI.readPreviewFile;
+      const originalSavePreview = window.electronAPI.savePreviewFile;
+      const treeReads = [];
+      window.electronAPI.readPreviewFile = async (cwd, file) => { treeReads.push(cwd); return originalReadPreview(cwd, file); };
+      window.drawFileTree(true, null, true, 'D:/OtherProject'); await wait();
+      check('switching sidebar project retains dirty embedded editor and its original file context', treeEditor.isConnected && treeEditor.value === '# tree draft' && treeReads.length === 0);
+      let treeSavedCwd;
+      window.electronAPI.savePreviewFile = async (cwd) => { treeSavedCwd = cwd; return { ok: true }; };
+      treeDlg.querySelector('[aria-label="保存文件"]').click(); await wait();
+      check('embedded draft saves against original project after sidebar project switch', treeSavedCwd === 'D:/GitHub/OneAI');
+      window.electronAPI.readPreviewFile = originalReadPreview;
+      window.electronAPI.savePreviewFile = originalSavePreview;
+      window.events = [];
+      window.drawFileTree(true, null, true, 'D:/OtherProject', true); await wait();
+      const overlayDialog = document.querySelector('[aria-labelledby="tree-overlay-probe"]');
+      overlayDialog.style.animation = 'none';
+      const overlayRect = overlayDialog.getBoundingClientRect();
+      check('sidebar dialogs appear above maximized file workspace', overlayDialog.contains(document.elementFromPoint(overlayRect.x + overlayRect.width / 2, overlayRect.y + overlayRect.height / 2)));
+      const overlayButtons = overlayDialog.querySelectorAll('button');
+      overlayButtons[overlayButtons.length - 1].focus();
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }));
+      check('sidebar modal retains keyboard focus above nonmodal file workspace', document.activeElement === overlayButtons[0]);
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); await wait();
+      check('Escape targets sidebar modal rather than underlying file workspace', window.events.includes('overlay-close') && !window.events.includes('tree-close'));
       delete window.electronAPI.listDirectory;
       delete window.electronAPI.writeClipboardText;
       delete window.electronAPI.copyProjectFile;
@@ -2276,6 +2351,7 @@ app.whenReady().then(async () => {
       // 右键任务卡片：版本号紧跟 OneAI 右侧；AI 任务按需检测改动并展示角标且短缓存复用，系统终端任务不显示「一键审核」
       window.events = [];
       let reviewGitCalls = 0;
+      let sidebarCountFixture = true;
       window.electronAPI.readGitStatus = async (dir) => {
         reviewGitCalls += 1;
         if (String(dir).includes('OneAI')) {
@@ -2283,6 +2359,7 @@ app.whenReady().then(async () => {
             ok: true,
             branch: 'main',
             hasConflicts: false,
+            ...(sidebarCountFixture ? { truncated: true, totalCount: 1200 } : {}),
             entries: [
               { path: 'src/a.ts', indexStatus: ' ', worktreeStatus: 'M', status: 'modified' },
               { path: 'src/b.ts', indexStatus: '?', worktreeStatus: '?', status: 'untracked' },
@@ -2296,6 +2373,21 @@ app.whenReady().then(async () => {
         workEndTime: '18:00',
         greetingMessages: { morning: '自定义早安', noon: '自定义午安', afternoon: '自定义下午', evening: '自定义晚安' },
       }); await wait(80);
+      const gitCountRow = (path) => [...document.querySelectorAll('[data-folder-row]')]
+        .find((row) => row.dataset.folderKey.replaceAll(String.fromCharCode(92), '/') === path.toLowerCase())?.querySelector('[data-folder-git-changes]');
+      check('sidebar change count uses full total when status entries are truncated', gitCountRow('D:/GitHub/OneAI')?.textContent?.includes('1200'));
+      check('sidebar clean repository displays zero and non-repository has no change row', gitCountRow('D:/sports')?.textContent?.endsWith('0') && !gitCountRow('D:/empty'));
+      const initialCountCalls = reviewGitCalls;
+      window.dispatchEvent(new Event('focus')); await wait(40);
+      check('sidebar status polling skips non-repositories and throttles focus refreshes', initialCountCalls === 2 && reviewGitCalls === initialCountCalls);
+      window.drawSidebar(true); await wait(40);
+      window.dispatchEvent(new Event('focus')); await wait(40);
+      check('collapsed sidebar stops Git count refresh and hides change rows', reviewGitCalls === initialCountCalls && !document.querySelector('[data-folder-git-changes]'));
+      sidebarCountFixture = false;
+      window.drawSidebar(false, 0, false, null, false, [], {
+        greetingMessages: { morning: '自定义早安', noon: '自定义午安', afternoon: '自定义下午', evening: '自定义晚安' },
+      }); await wait(80);
+      reviewGitCalls = 0;
       const sidebarGreeting = document.querySelector('[data-sidebar-greeting]')?.textContent?.trim() || '';
       check('sidebar displays custom greeting message matching the active work period', sidebarGreeting.startsWith('自定义'));
       const brandTitleRow = document.querySelector('[data-sidebar-brand-title]');

@@ -64,6 +64,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   setActiveSession: (id, cliId) => ipcRenderer.send('terminal:set-active', id, cliId),
   resolvePreviewPaths: (cwd, candidates) => ipcRenderer.invoke('preview:resolve', cwd, candidates),
   allowDroppedPreview: (paths) => ipcRenderer.invoke('preview:allow-dropped', paths),
+  savePreviewFile: (cwd, filePath, content, original) => ipcRenderer.invoke('preview:save', cwd, filePath, content, original),
   readPreviewFile: (cwd, filePath) => ipcRenderer.invoke('preview:read', cwd, filePath),
   listDirectory: (rootPath, relDir) => ipcRenderer.invoke('fs:list-dir', rootPath, relDir),
   copyProjectFile: (rootPath, relPath) => ipcRenderer.invoke('fs:copy-project-file', rootPath, relPath),

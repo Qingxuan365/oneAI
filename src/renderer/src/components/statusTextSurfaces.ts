@@ -44,11 +44,11 @@ let sharedScaleX = 1;
 let sharedScaleY = 1;
 let sharedRafId = 0;
 let sharedLastDrawTime = 0;
-let sharedWindowFocused = true;
 let sharedReducedMotion = false;
 let sharedBound = false;
 
-const shouldPauseAmbient = () => sharedReducedMotion || document.hidden || !sharedWindowFocused;
+// A visible window keeps its ambiance when the user clicks the taskbar or another app.
+const shouldPauseAmbient = () => sharedReducedMotion || document.hidden;
 
 const syncCanvasAttributes = () => {
   if (!sharedCanvas) return;
@@ -131,16 +131,6 @@ const startSharedClock = () => {
   sharedRafId = requestAnimationFrame(tickSharedClock);
 };
 
-const onSharedFocus = () => {
-  sharedWindowFocused = true;
-  startSharedClock();
-};
-
-const onSharedBlur = () => {
-  sharedWindowFocused = false;
-  stopSharedClock();
-};
-
 const onSharedVisibility = () => {
   if (shouldPauseAmbient()) stopSharedClock();
   else startSharedClock();
@@ -161,11 +151,8 @@ const ensureSharedCanvas = () => {
     sharedCtx = canvas.getContext('2d');
   }
   if (!sharedBound) {
-    sharedWindowFocused = typeof document.hasFocus === 'function' ? document.hasFocus() : true;
     sharedReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     window.addEventListener('resize', onSharedResize);
-    window.addEventListener('focus', onSharedFocus);
-    window.addEventListener('blur', onSharedBlur);
     document.addEventListener('visibilitychange', onSharedVisibility);
     sharedBound = true;
   }
@@ -176,8 +163,6 @@ const teardownSharedCanvas = () => {
   sharedLastDrawTime = 0;
   if (sharedBound) {
     window.removeEventListener('resize', onSharedResize);
-    window.removeEventListener('focus', onSharedFocus);
-    window.removeEventListener('blur', onSharedBlur);
     document.removeEventListener('visibilitychange', onSharedVisibility);
     sharedBound = false;
   }

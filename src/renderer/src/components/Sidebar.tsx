@@ -1,5 +1,5 @@
 import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ArrowUpCircle, BedDouble, ChevronRight, ChevronsDownUp, ChevronsUpDown, Copy, Folder, FolderOpen, FolderPlus, GitBranch, GripVertical, History, House, LayoutDashboard, Moon, PanelLeftOpen, Pencil, Pin, Plus, RotateCcw, Settings, ShieldCheck, SlidersHorizontal, Sun, Trash2, User, X } from 'lucide-react';
+import { ArrowUpCircle, BedDouble, ChevronRight, ChevronsDownUp, ChevronsUpDown, Copy, FileDiff, Folder, FolderOpen, FolderPlus, GitBranch, GripVertical, History, House, LayoutDashboard, Moon, PanelLeftOpen, Pencil, Pin, Plus, RotateCcw, Settings, ShieldCheck, SlidersHorizontal, Sun, Trash2, User, X } from 'lucide-react';
 import { Account, CliDef, FolderEntry, GitStatusResult, HistoryEntry, MusicStream, TaskSession, UpdateState, WorkScheduleGreetings } from '../types';
 
 const NO_STREAMS: MusicStream[] = [];
@@ -319,6 +319,46 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
     return { taskOrder: order, tasksByFolder: byFolder };
   }, [folders, tasks]);
   const tasksOf = (folderPath: string) => tasksByFolder.get(folderKey(folderPath)) ?? [];
+  const [gitChangeCounts, setGitChangeCounts] = useState<Record<string, number>>({});
+  const gitChangePathsKey = isCollapsed ? '' : folders
+    .filter((folder) => folder.isExpanded && gitBranches[folderKey(folder.path)] != null)
+    .map((folder) => folder.path).join('\n');
+  useEffect(() => {
+    const read = window.electronAPI?.readGitStatus;
+    if (!read || !gitChangePathsKey) return;
+    let disposed = false;
+    let refreshing = false;
+    let lastRefresh = 0;
+    const refresh = async () => {
+      if (refreshing || document.hidden || Date.now() - lastRefresh < 5_000) return;
+      refreshing = true;
+      lastRefresh = Date.now();
+      try {
+        for (const dir of gitChangePathsKey.split('\n')) {
+          if (disposed) return;
+          const result = await read(dir).catch(() => null);
+          if (disposed) return;
+          const key = folderKey(dir);
+          setGitChangeCounts((prev) => {
+            if (!result?.ok) {
+              if (!(key in prev)) return prev;
+              const next = { ...prev };
+              delete next[key];
+              return next;
+            }
+            const count = result.totalCount ?? result.entries.length;
+            return prev[key] === count ? prev : { ...prev, [key]: count };
+          });
+        }
+      } finally {
+        refreshing = false;
+      }
+    };
+    void refresh();
+    const timer = window.setInterval(() => void refresh(), 30_000);
+    window.addEventListener('focus', refresh);
+    return () => { disposed = true; window.clearInterval(timer); window.removeEventListener('focus', refresh); };
+  }, [gitChangePathsKey]);
   const cliMap = useMemo(() => new Map(clis.map((cli) => [cli.id, cli])), [clis]);
   const newTaskClis = useMemo(() => sortClisAlphabetically(clis), [clis]);
   const pinnedCliSet = useMemo(() => new Set(pinnedCliIds), [pinnedCliIds]);
@@ -1210,6 +1250,13 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
                 {/* 二级：该文件夹里的任务 */}
                 {folder.isExpanded && (
                   <div className="relative ml-[1.4rem] mt-0.5 space-y-1.5 border-l border-line pl-1.5">
+                    {gitBranches[key] != null && gitChangeCounts[key] !== undefined && (
+                      <div data-folder-git-changes className="flex h-7 min-w-0 items-center gap-2 rounded-md px-2 text-xs text-fg-subtle">
+                        <FileDiff size={13} className="shrink-0" aria-hidden="true" />
+                        <span className="truncate">{t('修改文件')}</span>
+                        <span className="ml-auto shrink-0 rounded bg-muted px-1.5 text-2xs tabular-nums">{gitChangeCounts[key]}</span>
+                      </div>
+                    )}
                     {folderTasks.length === 0 && (
                       <button
                         type="button"

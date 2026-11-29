@@ -176,7 +176,7 @@ export async function readGitStatus(dir: unknown): Promise<GitStatusResult> {
   try {
     const repoRoot = await resolveRepoRoot(dir);
     const [{ stdout }, branch] = await Promise.all([
-      runGitFile('git', ['-C', repoRoot, 'status', '--porcelain=v1', '-z', '-uall'], GIT_READ_OPTS),
+      runGitFile('git', ['--no-optional-locks', '-C', repoRoot, 'status', '--porcelain=v1', '-z', '-uall'], GIT_READ_OPTS),
       readGitBranch(repoRoot),
     ]);
     const { entries, hasConflicts } = parseGitStatusPorcelain(stdout);

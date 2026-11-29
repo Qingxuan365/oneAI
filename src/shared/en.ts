@@ -1,5 +1,20 @@
 // 英文对照表：键是代码里的中文原文（含 {name} 占位符），值是英文。新增界面文案时在这里补一条，scripts/check-i18n.mjs 会校验是否遗漏。
 export const EN: Record<string, string> = {
+  '修改文件': 'Changed files',
+  '请先保存或放弃当前修改': 'Save or discard your current edits before switching files or closing',
+  '文件过大或内容无效，无法保存': 'File is too large or content is invalid; cannot save',
+  '仅支持编辑工作目录内的 Markdown 和 TXT 文件': 'Only Markdown and TXT files inside the working directory can be edited',
+  '文件已被外部修改，请保留编辑内容并重新读取文件': 'File changed externally; keep your edits and reload the file',
+  '编辑文件内容': 'Edit file content',
+  '编辑文件': 'Edit file',
+  '保存文件': 'Save file',
+  '有未保存的修改': 'Unsaved changes',
+  '放弃修改': 'Discard changes',
+  '放弃未保存的修改并继续？': 'Discard unsaved changes and continue?',
+  '还原目录树': 'Restore project tree',
+  '最大化目录树': 'Maximize project tree',
+  '选择文件以预览或编辑': 'Select a file to preview or edit',
+
   '终端创建已取消': 'Terminal creation cancelled',
   '选择工作目录': 'Select working directory',
   '导出终端会话完整日志': 'Export full terminal session log',

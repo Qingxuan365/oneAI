@@ -112,6 +112,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   allowDroppedPreview: (paths: string[]) =>
     ipcRenderer.invoke('preview:allow-dropped', paths),
 
+  savePreviewFile: (cwd: string, filePath: string, content: string, original: string) => ipcRenderer.invoke('preview:save', cwd, filePath, content, original),
   readPreviewFile: (cwd: string, filePath: string) =>
     ipcRenderer.invoke('preview:read', cwd, filePath),
 

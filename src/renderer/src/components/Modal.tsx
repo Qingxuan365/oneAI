@@ -17,6 +17,8 @@ interface ModalProps {
   bare?: boolean;
   /** drawer：靠右的侧边抽屉，从顶栏下沿（44px）开始，避开右上角的窗口控件；默认居中弹窗 */
   variant?: 'center' | 'drawer';
+  headerActions?: React.ReactNode;
+  drawerLeft?: number;
   children: React.ReactNode;
 }
 
@@ -31,11 +33,12 @@ const FOCUSABLE_SELECTOR = [
 
 /** 所有弹窗共用的外壳：统一遮罩、标题栏、Esc 关闭、焦点陷阱（Tab 循环），并在关闭后把焦点还给触发元素。 */
 export const Modal: React.FC<ModalProps> = ({
-  isOpen, onClose, title, titleId, icon, widthClass = 'max-w-md', closeDisabled = false, footer, bare = false, variant = 'center', children,
+  isOpen, onClose, title, titleId, icon, widthClass = 'max-w-md', closeDisabled = false, footer, bare = false, variant = 'center', headerActions, drawerLeft, children,
 }) => {
   const panelRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef({ onClose, closeDisabled });
   closeRef.current = { onClose, closeDisabled };
+  const workspaceDrawer = variant === 'drawer' && drawerLeft !== undefined;
 
   useEffect(() => {
     if (!isOpen) return;
@@ -44,9 +47,11 @@ export const Modal: React.FC<ModalProps> = ({
     const onKeyDown = (e: KeyboardEvent) => {
       const panel = panelRef.current;
       if (!panel) return;
-      const dialogs = document.querySelectorAll('[role="dialog"]');
+      const modalDialogs = document.querySelectorAll('[role="dialog"][aria-modal="true"]');
+      const dialogs = modalDialogs.length ? modalDialogs : document.querySelectorAll('[role="dialog"]');
       if (dialogs.length > 0 && dialogs[dialogs.length - 1] !== panel) return;
       if (e.key === 'Tab') {
+        if (workspaceDrawer) return;
         const nodes = Array.from(panel.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR))
           .filter((el) => el.tabIndex >= 0 && !el.hasAttribute('disabled') && el.getAttribute('aria-hidden') !== 'true' && el.getClientRects().length > 0);
         if (nodes.length === 0) {
@@ -77,20 +82,21 @@ export const Modal: React.FC<ModalProps> = ({
       window.removeEventListener('keydown', onKeyDown, true);
       if (previous?.isConnected) previous.focus();
     };
-  }, [isOpen]);
+  }, [isOpen, workspaceDrawer]);
 
   if (!isOpen) return null;
   const drawer = variant === 'drawer';
 
   return (
     <div
-      className={`modal-overlay fixed z-50 flex bg-black/40 backdrop-blur-[6px] ${drawer ? 'inset-x-0 bottom-0 top-11 justify-end' : 'inset-0 items-center justify-center p-4'}`}
+      className={`modal-overlay fixed ${workspaceDrawer ? 'z-40' : 'z-50'} flex bg-black/40 backdrop-blur-[6px] ${drawer ? 'inset-x-0 bottom-0 top-11 justify-end' : 'inset-0 items-center justify-center p-4'}`}
+      style={workspaceDrawer ? { left: drawerLeft } : undefined}
       onMouseDown={(e) => { if (e.target === e.currentTarget && !closeDisabled) onClose(); }}
     >
       <div
         ref={panelRef}
         role="dialog"
-        aria-modal="true"
+        aria-modal={workspaceDrawer ? undefined : true}
         aria-labelledby={titleId}
         tabIndex={-1}
         className={`${drawer ? 'drawer-panel h-full rounded-none border-y-0 border-r-0' : 'modal-panel max-h-[86vh] rounded-2xl border'} glass-popover flex w-full ${widthClass} flex-col overflow-hidden border-line-strong/80 text-fg outline-none`}
@@ -100,9 +106,12 @@ export const Modal: React.FC<ModalProps> = ({
             {icon}
             <span className="truncate">{title}</span>
           </h2>
-          <button type="button" onClick={onClose} disabled={closeDisabled} className="icon-btn rounded-full" title={t('关闭 (Esc)')} aria-label={t('关闭')}>
-            <X size={15} />
-          </button>
+          <div className="flex shrink-0 items-center gap-1">
+            {headerActions}
+            <button type="button" onClick={onClose} disabled={closeDisabled} className="icon-btn rounded-full" title={t('关闭 (Esc)')} aria-label={t('关闭')}>
+              <X size={15} />
+            </button>
+          </div>
         </div>
         {bare ? children : <div className="min-h-0 flex-1 overflow-y-auto p-5">{children}</div>}
         {footer && (

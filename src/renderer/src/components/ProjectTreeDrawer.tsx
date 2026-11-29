@@ -21,10 +21,13 @@ import {
   GitCommitHorizontal,
   GitMerge,
   Loader2,
+  Maximize2,
+  Minimize2,
   RefreshCw,
   Search,
   X,
 } from 'lucide-react';
+import { FilePreviewPanel } from './FilePreviewPanel';
 import { Modal } from './Modal';
 import { DirectoryTreeEntry } from '../types';
 import { folderKey, folderName } from '../workspaceState';
@@ -32,6 +35,8 @@ import { t } from '../i18n';
 import type { GitLocalBranchesResult } from '../../../shared/types';
 
 interface ProjectTreeDrawerProps {
+  onDirtyChange?: (dirty: boolean) => void;
+  minimap?: boolean;
   isOpen: boolean;
   onClose: () => void;
   rootPath: string;
@@ -132,6 +137,7 @@ function getTreeItemButtons(container: HTMLElement | null): HTMLButtonElement[] 
 
 export const ProjectTreeDrawer: React.FC<ProjectTreeDrawerProps> = React.memo(({
   isOpen,
+  onDirtyChange,
   onClose,
   rootPath,
   gitBranch,
@@ -143,7 +149,28 @@ export const ProjectTreeDrawer: React.FC<ProjectTreeDrawerProps> = React.memo(({
   onPreviewFile,
   onInsertPath,
   onRevealInExplorer,
+  language,
+  minimap,
 }) => {
+  const [maximized, setMaximized] = useState(false);
+  const [drawerLeft, setDrawerLeft] = useState(0);
+  const [editorPath, setEditorPath] = useState<string | null>(null);
+  const editorCwdRef = useRef(rootPath);
+  const [editorDirty, setEditorDirty] = useState(false);
+  useEffect(() => { onDirtyChange?.(editorDirty); }, [editorDirty, onDirtyChange]);
+  useEffect(() => {
+    const main = document.getElementById('workspace-main');
+    if (!main) return;
+    const update = () => setDrawerLeft(main.getBoundingClientRect().left);
+    update(); const observer = new ResizeObserver(update); observer.observe(main);
+    window.addEventListener('resize', update);
+    return () => { observer.disconnect(); window.removeEventListener('resize', update); };
+  }, [isOpen]);
+  useEffect(() => { if (!editorDirty) setEditorPath(null); }, [rootPath]);
+  const previewFile = (cwd: string, target: string) => {
+    if (maximized) { if (!editorDirty) { editorCwdRef.current = cwd; setEditorPath(target); } }
+    else { onPreviewFile(cwd, target); onClose(); }
+  };
   const cacheRef = useRef<Map<string, ProjectCache>>(new Map());
   const dirSeqRef = useRef<Map<string, number>>(new Map());
   const mountedRef = useRef(true);
@@ -554,12 +581,13 @@ export const ProjectTreeDrawer: React.FC<ProjectTreeDrawerProps> = React.memo(({
 
   const handleDrawerClose = useCallback(() => {
     if (contextMenu) setContextMenu(null);
-    else onClose();
-  }, [contextMenu, onClose]);
+    else if (!editorDirty) onClose();
+  }, [contextMenu, onClose, editorDirty]);
 
   const titleLabel = folderName(rootPath) || rootPath;
   const isInitialLoading = Boolean(rootState?.loading && rootState.entries.length === 0);
-  const activeKey = activePreviewPath ? folderKey(activePreviewPath) : '';
+  const selectedPath = maximized ? editorPath : activePreviewPath;
+  const activeKey = selectedPath ? folderKey(selectedPath) : '';
   const branchOptions = gitBranches?.root === rootPath ? gitBranches.result : null;
   const branchValue = branchOptions?.ok ? branchOptions.currentBranch ?? '' : '';
   const branchError = gitSwitchError?.root === rootPath
@@ -590,13 +618,19 @@ export const ProjectTreeDrawer: React.FC<ProjectTreeDrawerProps> = React.memo(({
       titleId="project-tree-title"
       title={titleLabel}
       icon={<FolderTree size={16} className="shrink-0 text-accent" />}
-      widthClass="max-w-sm"
+      widthClass={maximized ? 'max-w-none' : 'max-w-sm'}
+      drawerLeft={maximized ? drawerLeft : undefined}
+      closeDisabled={editorDirty}
+      headerActions={<button type="button" className="icon-btn" disabled={editorDirty} aria-label={maximized ? t('还原目录树') : t('最大化目录树')} title={maximized ? t('还原目录树') : t('最大化目录树')} onClick={() => setMaximized((value) => !value)}>{maximized ? <Minimize2 size={14} /> : <Maximize2 size={14} />}</button>}
       variant="drawer"
       bare
     >
+      <div className="flex min-h-0 flex-1">
+      <div className={`flex min-h-0 flex-col ${maximized ? 'w-80 max-w-[45%] shrink-0' : 'w-full'}`}>
+      {editorDirty && <p className="px-3 py-2 text-xs text-warning">{t('请先保存或放弃当前修改')}</p>}
       {/* 顶部工具栏：项目路径、Git 分支、快捷操作与筛选框 */}
       <div className="shrink-0 space-y-2 border-b border-line px-3 py-2.5">
-        <div className="flex items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
           <span className="min-w-0 flex-1 truncate font-mono text-2xs text-fg-faint" title={rootPath}>
             {rootPath}
           </span>
@@ -837,8 +871,7 @@ export const ProjectTreeDrawer: React.FC<ProjectTreeDrawerProps> = React.memo(({
                   if (entry.isDir) {
                     toggleFolder(entry.relPath);
                   } else {
-                    onPreviewFile(rootPath, entry.fullPath);
-                    onClose();
+                    previewFile(rootPath, entry.fullPath);
                   }
                 }}
                 onKeyDown={(e) => handleTreeItemKeyDown(e, row)}
@@ -907,6 +940,9 @@ export const ProjectTreeDrawer: React.FC<ProjectTreeDrawerProps> = React.memo(({
         </span>
       </div>
 
+      </div>
+      {maximized && (editorPath ? <FilePreviewPanel embedded minimap={minimap} language={language} cwd={editorCwdRef.current} filePath={editorPath} width={600} onResize={() => {}} onClose={() => { setEditorDirty(false); setEditorPath(null); }} onDirtyChange={setEditorDirty} /> : <div className="flex min-w-0 flex-1 items-center justify-center text-ui text-fg-faint">{t('选择文件以预览或编辑')}</div>)}
+      </div>
       {/* 右键菜单 */}
       {contextMenu && (
         <div
@@ -935,8 +971,7 @@ export const ProjectTreeDrawer: React.FC<ProjectTreeDrawerProps> = React.memo(({
               onClick={() => {
                 const target = contextMenu.entry;
                 setContextMenu(null);
-                onPreviewFile(rootPath, target.fullPath);
-                onClose();
+                previewFile(rootPath, target.fullPath);
               }}
               className={menuItemClass}
             >

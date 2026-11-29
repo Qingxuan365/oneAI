@@ -22,7 +22,7 @@ Working with several AI coding CLIs usually means a pile of terminal windows. It
 - **Multiple accounts**: run several Codex, Claude Code and Kimi Code accounts in parallel. An account is only a config directory plus environment variables, and OneAI never reads or copies your credentials.
 - **Analytics Dashboard**: sidebar Dashboard (`Ctrl + Shift + D`) with multi-range KPI cards, a rolling 12-month activity heatmap, token / cost / session trends, Top 5 drill-downs, token composition, multi-group live account quotas and a sortable model table (plus the legacy weekly usage panel via `Ctrl + Shift + U`), all read from local session records.
 - **Session history**: browse and resume past Claude Code, Codex and Kimi Code sessions.
-- **Project tree & file preview**: open the right-side project directory tree drawer (`Ctrl + Shift + E`) to browse, filter and insert relative paths into the terminal, or Ctrl + click a path for a read-only preview with syntax highlighting and a code minimap.
+- **Project tree & file preview**: open the right-side project directory tree drawer (`Ctrl + Shift + E`) to browse, filter and insert relative paths into the terminal, or Ctrl + click a path for a preview with syntax highlighting and a code minimap. Maximize the drawer to browse files beside their contents; UTF-8 Markdown and TXT files support source editing and saving with external-change conflict checks.
 - **Any CLI**: installed CLIs are detected from your `PATH`, and any other command can be added as a custom CLI.
 - **Appearance & ambiance**: macOS Liquid Glass visual design with three glass materials, 25 themes (light, dark, eye-care and editor palettes), 6 built-in macOS-style wallpapers or custom local backgrounds, and toggleable workspace rain & snow ambient effects.
 - **English, Simplified Chinese and Traditional Chinese**, plus a short first-run guide with one-click installation for common CLIs.
@@ -81,6 +81,7 @@ npm run build:win -- --config.directories.output=release/ui-polish
 npm run check:ui     # UI regression check in a hidden Electron window (themes, layout, keyboard, terminal, settings, onboarding)
 npm run check:main   # main-process and shared logic unit tests (PTY, TOML, music, summaries, file preview)
 npm run check:i18n   # every UI string has an English translation
+node scripts/check-ambient.mjs  # shared rain/snow clock: focus, visibility, reduced motion
 ```
 
 Check artifacts are written to `.tmp/ui-polish/`.

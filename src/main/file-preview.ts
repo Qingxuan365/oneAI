@@ -4,6 +4,7 @@ import path from 'node:path';
 import { isPathInside, isSamePath, normalizePathKey } from './fs-utils';
 import type { FilePreviewResult } from '../shared/types';
 import { t } from './i18n';
+import { TextDecoder } from 'node:util';
 
 export type { FilePreviewResult };
 
@@ -97,6 +98,41 @@ export async function readPreview(cwd: string, candidate: string): Promise<FileP
   }
 }
 
+// Serialize saves so two editor requests cannot both pass the original-content check.
+let saveQueue: Promise<unknown> = Promise.resolve();
+export function savePreview(cwd: string, candidate: string, content: string, original: string): Promise<{ ok: boolean; message?: string }> {
+  const operation = saveQueue.then(async () => {
+    try {
+      if (typeof content !== 'string' || typeof original !== 'string' || Buffer.byteLength(content) > MAX_TEXT_BYTES) throw new Error(t('文件过大或内容无效，无法保存'));
+      const root = await fs.promises.realpath(cwd);
+      const target = await fs.promises.realpath(path.resolve(root, candidate));
+      if (!isPathInside(root, target) || !/\.(md|markdown|txt)$/i.test(target)) throw new Error(t('仅支持编辑工作目录内的 Markdown 和 TXT 文件'));
+      const handle = await fs.promises.open(target, 'r+');
+      try {
+        const stat = await handle.stat();
+        if (!stat.isFile() || stat.size > MAX_TEXT_BYTES) throw new Error(t('文件过大或内容无效，无法保存'));
+        const bytes = await handle.readFile();
+        // Fatal decoding prevents silently damaging legacy-encoded text. Preserve BOM as content.
+        const current = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
+        if (current.includes('\0')) throw new Error(t('文件过大或内容无效，无法保存'));
+        if (current !== original) throw new Error(t('文件已被外部修改，请保留编辑内容并重新读取文件'));
+        const next = Buffer.from(content, 'utf8');
+        let offset = 0;
+        while (offset < next.length) {
+          const { bytesWritten } = await handle.write(next, offset, next.length - offset, offset);
+          if (!bytesWritten) throw new Error(t('保存失败'));
+          offset += bytesWritten;
+        }
+        await handle.truncate(next.length);
+        await handle.sync();
+        return { ok: true };
+      } finally { await handle.close(); }
+    } catch (error) { return { ok: false, message: error instanceof Error ? error.message : String(error) }; }
+  });
+  saveQueue = operation.catch(() => {});
+  return operation;
+}
+
 export function setupFilePreview() {
   ipcMain.handle('preview:resolve', async (_event, cwd: string, candidates: unknown) => {
     const list = Array.isArray(candidates) ? candidates.slice(0, 20) : [];
@@ -109,4 +145,5 @@ export function setupFilePreview() {
   });
   ipcMain.handle('preview:allow-dropped', (_event, paths: unknown) => allowPreviewFilePaths(paths));
   ipcMain.handle('preview:read', (_event, cwd: string, filePath: string) => readPreview(cwd, filePath));
+  ipcMain.handle('preview:save', (_event, cwd: string, filePath: string, content: string, original: string) => savePreview(cwd, filePath, content, original));
 }

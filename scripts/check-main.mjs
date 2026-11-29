@@ -106,7 +106,7 @@ try {
         import { getLanguage, setLanguage, t } from './src/main/i18n';
         import { isLocalOrLinkLocalHost, listTracks, parsePlaylist, readBodyTextCapped, resolveAllowedTrack, serveMusicTrack } from './src/main/music-library';
         import { readTaskSummaries, readSessionDirectory } from './src/main/task-summary';
-        import { allowPreviewFilePaths, readPreview, resolveInside } from './src/main/file-preview';
+        import { allowPreviewFilePaths, readPreview, resolveInside, savePreview } from './src/main/file-preview';
         import { copyProjectFile, listProjectDirectory } from './src/main/project-tree';
         import { listLocalGitBranches, readGitBranch, switchLocalGitBranch } from './src/main/git-branch';
         import { commitGitChanges, parseGitStatusPorcelain, readGitChangeDiff, readGitStatus } from './src/main/git-commit';
@@ -664,6 +664,27 @@ try {
           assert.equal(await resolveInside(cwd, extSecret), null);
           const imgPreview = await readPreview(cwd, extImg);
           assert.equal(imgPreview.kind, 'image');
+
+          assert.equal((await savePreview(cwd, 'notes.md', '# edited', '# hello')).ok, true);
+          assert.equal(await fsp.readFile(insideText, 'utf8'), '# edited');
+          assert.equal((await savePreview(cwd, 'notes.md', 'stale', '# hello')).ok, false);
+          assert.equal((await savePreview(cwd, extSecret, 'bad', 'top-secret')).ok, false);
+          await fsp.writeFile(path.join(cwd, 'script.ts'), 'code');
+          assert.equal((await savePreview(cwd, 'script.ts', 'bad', 'code')).ok, false);
+          const competing = await Promise.all([savePreview(cwd, 'notes.md', 'first', '# edited'), savePreview(cwd, 'notes.md', 'second', '# edited')]);
+          assert.equal(competing.filter((result) => result.ok).length, 1);
+          await fsp.writeFile(path.join(cwd, 'legacy.txt'), Buffer.from([0xff, 0xfe, 0x61]));
+          assert.equal((await savePreview(cwd, 'legacy.txt', 'bad', 'bad')).ok, false);
+          assert.deepEqual(await fsp.readFile(path.join(cwd, 'legacy.txt')), Buffer.from([0xff, 0xfe, 0x61]));
+          assert.equal((await savePreview(cwd, 'notes.md', 'x'.repeat(1024 * 1024 + 1), 'first')).ok, false);
+          assert.equal((await savePreview(cwd, 'notes.md', '', 'first')).ok, true);
+          assert.equal(await fsp.readFile(insideText, 'utf8'), '');
+
+          const bomText = String.fromCharCode(0xfeff) + 'first' + String.fromCharCode(13, 10);
+          const nextBomText = bomText + 'second';
+          await fsp.writeFile(path.join(cwd, 'bom.txt'), bomText);
+          assert.equal((await savePreview(cwd, 'bom.txt', nextBomText, bomText)).ok, true);
+          assert.equal(await fsp.readFile(path.join(cwd, 'bom.txt'), 'utf8'), nextBomText);
 
           // quoteTerminalPath & folderKey
           assert.equal(folderKey('D:/GitHub/OneAI///'), 'd:\\\\github\\\\oneai');

@@ -263,6 +263,7 @@ export interface ElectronTerminalAPI {
   setActiveSession?: (id: string | null, cliId?: string | null) => void;
   resolvePreviewPaths?: (cwd: string, candidates: string[]) => Promise<Array<string | null>>;
   allowDroppedPreview?: (paths: string[]) => Promise<boolean>;
+  savePreviewFile?: (cwd: string, filePath: string, content: string, original: string) => Promise<{ ok: boolean; message?: string }>;
   readPreviewFile?: (cwd: string, filePath: string) => Promise<FilePreviewResult>;
   listDirectory?: (rootPath: string, relDir?: string) => Promise<DirectoryListResult>;
   copyProjectFile?: (rootPath: string, relPath: string) => Promise<boolean>;
