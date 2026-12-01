@@ -12,6 +12,7 @@ interface ModalProps {
   widthClass?: string;
   /** 为 true 时禁止通过 Esc、遮罩和关闭按钮退出（提交进行中） */
   closeDisabled?: boolean;
+  initialFocusRef?: React.RefObject<HTMLElement>;
   footer?: React.ReactNode;
   /** 传入后内容区不加默认内边距与滚动，由调用方自行布局 */
   bare?: boolean;
@@ -33,7 +34,7 @@ const FOCUSABLE_SELECTOR = [
 
 /** 所有弹窗共用的外壳：统一遮罩、标题栏、Esc 关闭、焦点陷阱（Tab 循环），并在关闭后把焦点还给触发元素。 */
 export const Modal: React.FC<ModalProps> = ({
-  isOpen, onClose, title, titleId, icon, widthClass = 'max-w-md', closeDisabled = false, footer, bare = false, variant = 'center', headerActions, drawerLeft, children,
+  isOpen, onClose, title, titleId, icon, widthClass = 'max-w-md', closeDisabled = false, initialFocusRef, footer, bare = false, variant = 'center', headerActions, drawerLeft, children,
 }) => {
   const panelRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef({ onClose, closeDisabled });
@@ -43,7 +44,8 @@ export const Modal: React.FC<ModalProps> = ({
   useEffect(() => {
     if (!isOpen) return;
     const previous = document.activeElement as HTMLElement | null;
-    if (!panelRef.current?.contains(document.activeElement)) panelRef.current?.focus();
+    if (initialFocusRef?.current) initialFocusRef.current.focus();
+    else if (!panelRef.current?.contains(document.activeElement)) panelRef.current?.focus();
     const onKeyDown = (e: KeyboardEvent) => {
       const panel = panelRef.current;
       if (!panel) return;
@@ -82,7 +84,7 @@ export const Modal: React.FC<ModalProps> = ({
       window.removeEventListener('keydown', onKeyDown, true);
       if (previous?.isConnected) previous.focus();
     };
-  }, [isOpen, workspaceDrawer]);
+  }, [isOpen, workspaceDrawer, initialFocusRef]);
 
   if (!isOpen) return null;
   const drawer = variant === 'drawer';

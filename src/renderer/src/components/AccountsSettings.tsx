@@ -1,8 +1,10 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { FolderOpen, LogIn, Pencil, Plus, RotateCw, Trash2 } from 'lucide-react';
 import { Account, LoginStatus } from '../types';
 import { getLanguage, t } from '../i18n';
-import { ACCOUNT_CLIS, defaultConfigDir, exampleConfigDir, toSessionAccount, validateAccount } from '../accounts';
+import { ACCOUNT_CLIS, accountCli, defaultConfigDir, suggestConfigDir, toSessionAccount, validateAccount } from '../accounts';
+import { Modal } from './Modal';
 
 interface AccountsSettingsProps {
   isActive: boolean;                       // 页面可见时才检查登录状态
@@ -46,11 +48,16 @@ function StatusBadge({ entry }: { entry: StatusEntry | undefined }) {
     : <span className="text-xs text-warning">{t('未登录')}</span>;
 }
 
-/** 设置 → 账号：为 Codex / Claude Code 维护多个账号。每个账号是一个独立的配置目录，登录由 CLI 自己完成。 */
+/** 设置 → 账号：为支持的 CLI 维护多个账号，登录由 CLI 自己完成。 */
 export const AccountsSettings: React.FC<AccountsSettingsProps> = ({ isActive, accounts, onChange, onLogin, taskCounts = {} }) => {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [error, setError] = useState('');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [addedAccountId, setAddedAccountId] = useState<string | null>(null);
+  const nameRef = useRef<HTMLInputElement>(null);
+  const errorRef = useRef<HTMLDivElement>(null);
+  const loginRef = useRef<HTMLButtonElement>(null);
+  const draftCli = draft && accountCli(draft.cliId);
   const [statuses, setStatuses] = useState<Record<string, StatusEntry>>(() => {
     const now = Date.now();
     const initial: Record<string, StatusEntry> = {};
@@ -100,8 +107,19 @@ export const AccountsSettings: React.FC<AccountsSettingsProps> = ({ isActive, ac
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isActive]);
 
+  useEffect(() => {
+    if (!addedAccountId) return;
+    const button = loginRef.current;
+    button?.closest('li')?.scrollIntoView({ block: 'nearest' });
+    button?.focus({ preventScroll: true });
+  }, [addedAccountId]);
+
+  useEffect(() => {
+    if (error) errorRef.current?.scrollIntoView({ block: 'nearest' });
+  }, [error]);
+
   const openAdd = (cliId: Account['cliId']) => {
-    setDraft({ cliId, name: '', configDir: '', env: '' });
+    setDraft({ cliId, name: '', configDir: suggestConfigDir(cliId, accounts), env: '' });
     setError('');
   };
 
@@ -110,9 +128,20 @@ export const AccountsSettings: React.FC<AccountsSettingsProps> = ({ isActive, ac
     setError('');
   };
 
+  const closeEditor = () => {
+    setDraft(null);
+    setError('');
+  };
+
+  const updateDraft = (patch: Partial<Pick<Draft, 'name' | 'configDir' | 'env'>>) => {
+    setDraft((current) => current && { ...current, ...patch });
+    setError('');
+  };
+
   const chooseDirectory = async () => {
-    const selected = await window.electronAPI?.selectWorkspaceDirectory?.(draft?.configDir || undefined);
-    if (selected && draft) setDraft({ ...draft, configDir: selected });
+    if (!draft) return;
+    const selected = await window.electronAPI?.selectWorkspaceDirectory?.(draft.configDir || undefined);
+    if (selected) updateDraft({ configDir: selected });
   };
 
   const save = () => {
@@ -130,13 +159,15 @@ export const AccountsSettings: React.FC<AccountsSettingsProps> = ({ isActive, ac
       env: draft.env.trim() || undefined,
     };
     onChange(draft.id ? accounts.map((a) => (a.id === saved.id ? saved : a)) : [...accounts, saved]);
-    setDraft(null);
+    closeEditor();
+    if (!draft.id) setAddedAccountId(saved.id);
     void checkStatus(saved, true);
   };
 
   const remove = (account: Account) => {
     loginStatusCache.delete(account.id);
     onChange(accounts.filter((a) => a.id !== account.id));
+    if (addedAccountId === account.id) setAddedAccountId(null);
     setConfirmDeleteId(null);
     setStatuses((prev) => {
       const next = { ...prev };
@@ -147,22 +178,21 @@ export const AccountsSettings: React.FC<AccountsSettingsProps> = ({ isActive, ac
 
   return (
     <>
-      <section className="rounded-md border border-line bg-muted px-3.5 py-3" aria-label={t('添加账号步骤')} data-account-guide>
-        <h3 className="text-ui font-semibold text-fg">{t('添加步骤')}</h3>
+      <details className="rounded-md border border-line bg-muted px-3 py-2" data-account-guide>
+        <summary className="cursor-pointer text-ui text-fg-muted hover:text-fg">{t('添加账号步骤')}</summary>
         <ol className="mt-2 list-decimal space-y-1.5 pl-5 text-xs leading-relaxed text-fg-muted">
-          <li>{t('在下方对应 CLI 一栏点「添加账号」，填写账号名称（如 work、个人），配置目录选一个新的空文件夹（如 {example}），每个账号一个，不存在会自动创建，然后保存。', { example: exampleConfigDir('codex', 'work') })}</li>
+          <li>{t('在对应 CLI 下点「添加账号」，填写名称，采用建议目录或指定其他目录，然后保存。')}</li>
           <li>{t('点该账号右侧的「登录」，会新开一个终端任务运行登录命令，按终端里的提示在浏览器中登录这个账号。')}</li>
           <li>{t('登录完成后回到这里，点账号右侧的刷新图标，状态变为「已登录」即可使用。')}</li>
-          <li>{t('使用时：点侧栏文件夹的「+」，在 CLI 下方选「用 账号名 新建」；或在「自定义命令与目录」弹窗里选账号。顶栏额度会跟随该账号。')}</li>
+          <li>{t('打开侧栏文件夹的「+」菜单，在对应 CLI 下用该账号新建任务。也可在新建任务弹窗中选择账号。')}</li>
         </ol>
         <p className="mt-2 text-xs leading-relaxed text-fg-faint">
           {t('默认账号（原来就登录的那个）不用添加。每个账号的凭据和会话记录只保存在自己的配置目录里；OneAI 只在启动任务时设置环境变量，不复制、不读取凭据。')}
         </p>
-      </section>
+      </details>
 
       {ACCOUNT_CLIS.map((cli) => {
         const list = accounts.filter((account) => account.cliId === cli.id);
-        const editingHere = draft?.cliId === cli.id;
         return (
           <section key={cli.id} className="space-y-2.5" aria-label={t('{name} 账号', { name: cli.name })}>
             <div className="flex items-center justify-between gap-3">
@@ -170,7 +200,7 @@ export const AccountsSettings: React.FC<AccountsSettingsProps> = ({ isActive, ac
                 {cli.name}
                 <span className="ml-2 text-xs font-normal text-fg-faint">{t('环境变量 {name}', { name: cli.envVar })}</span>
               </h3>
-              <button type="button" onClick={() => openAdd(cli.id)} disabled={editingHere && !draft?.id} className="btn-secondary px-2.5 py-1 text-xs">
+              <button type="button" onClick={() => openAdd(cli.id)} className="btn-secondary shrink-0 px-2.5 py-1 text-xs">
                 <Plus size={12} />{t('添加账号')}
               </button>
             </div>
@@ -200,7 +230,10 @@ export const AccountsSettings: React.FC<AccountsSettingsProps> = ({ isActive, ac
                     </span>
                   ) : (
                     <span className="flex shrink-0 items-center gap-1">
-                      <button type="button" onClick={() => { loginStatusCache.delete(account.id); onLogin(account); }} className="btn-secondary px-2.5 py-1 text-xs" title={t('在该账号环境下新开终端运行 {command}', { command: cli.loginCommand })}>
+                      <button type="button" ref={addedAccountId === account.id ? loginRef : undefined}
+                        onClick={() => { setAddedAccountId(null); loginStatusCache.delete(account.id); onLogin(account); }}
+                        className={`${addedAccountId === account.id ? 'btn-primary' : 'btn-secondary'} px-2.5 py-1 text-xs`}
+                        title={t('在该账号环境下新开终端运行 {command}', { command: cli.loginCommand })}>
                         <LogIn size={12} />{t('登录')}
                       </button>
                       <button type="button" onClick={() => void checkStatus(account, true)} className="icon-btn" title={t('刷新登录状态')} aria-label={t('刷新 {name} 的登录状态', { name: account.name })}>
@@ -217,43 +250,58 @@ export const AccountsSettings: React.FC<AccountsSettingsProps> = ({ isActive, ac
                 </li>
               ))}
             </ul>
-
-            {editingHere && draft && (
-              <form
-                aria-label={draft.id ? t('编辑账号') : t('添加账号')}
-                onSubmit={(e) => { e.preventDefault(); save(); }}
-                className="space-y-3 rounded-md border border-accent/40 bg-canvas p-3"
-              >
-                {error && <div role="alert" className="rounded-md border border-danger/30 bg-danger/10 px-3 py-2 text-xs text-danger">{error}</div>}
-                <div>
-                  <label htmlFor="account-name" className={label}>{t('账号名称')}</label>
-                  <input id="account-name" autoFocus className="input select-text" value={draft.name} placeholder={t('例如：alt、工作、个人')}
-                    onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
-                </div>
-                <div>
-                  <label htmlFor="account-dir" className={label}>{t('配置目录（{name}）', { name: cli.envVar })}</label>
-                  <div className="flex gap-2">
-                    <input id="account-dir" className="input min-w-0 flex-1 select-text font-mono" value={draft.configDir}
-                      placeholder={t('例如：{path}', { path: exampleConfigDir(cli.id) })} onChange={(e) => setDraft({ ...draft, configDir: e.target.value })} />
-                    <button type="button" onClick={() => void chooseDirectory()} className="btn-secondary"><FolderOpen size={14} />{t('选择文件夹')}</button>
-                  </div>
-                  <p className="mt-1.5 text-xs text-fg-faint">{t('目录不存在时启动任务会自动创建；请为每个账号使用不同的目录。')}</p>
-                </div>
-                <div>
-                  <label htmlFor="account-env" className={label}>{t('附加环境变量（可选）')}</label>
-                  <textarea id="account-env" rows={3} className="input select-text font-mono" value={draft.env} placeholder={t('每行一个：KEY=VALUE\n例如代理：HTTPS_PROXY=http://127.0.0.1:7890')}
-                    onChange={(e) => setDraft({ ...draft, env: e.target.value })} />
-                  <p className="mt-1.5 text-xs text-fg-faint">{t('以明文保存在本机应用设置中，不要填写密钥；{name} 由上面的配置目录决定，不会被覆盖。', { name: cli.envVar })}</p>
-                </div>
-                <div className="flex justify-end gap-2">
-                  <button type="button" onClick={() => { setDraft(null); setError(''); }} className="btn-secondary">{t('取消')}</button>
-                  <button type="submit" className="btn-primary">{t('保存')}</button>
-                </div>
-              </form>
-            )}
           </section>
         );
       })}
+      {draft && draftCli && createPortal(
+        <div className="workbench-ui">
+          <Modal
+            isOpen
+            onClose={closeEditor}
+            titleId="account-editor-title"
+            title={draft.id ? t('编辑 {name} 账号', { name: draftCli.name }) : t('添加 {name} 账号', { name: draftCli.name })}
+            widthClass="max-w-lg"
+            initialFocusRef={nameRef}
+            footer={(
+              <>
+                <button type="button" onClick={closeEditor} className="btn-secondary">{t('取消')}</button>
+                <button type="submit" form="account-editor-form" className="btn-primary">{t('保存')}</button>
+              </>
+            )}
+          >
+            <form id="account-editor-form" aria-labelledby="account-editor-title" className="space-y-4"
+              onSubmit={(e) => { e.preventDefault(); save(); }}>
+              {error && <div ref={errorRef} role="alert" className="rounded-md border border-danger/30 bg-danger/10 px-3 py-2 text-xs text-danger">{error}</div>}
+              <div>
+                <label htmlFor="account-name" className={label}>{t('账号名称')}</label>
+                <input id="account-name" ref={nameRef} className="input select-text" value={draft.name} placeholder={t('例如：alt、工作、个人')}
+                  onChange={(e) => updateDraft({ name: e.target.value })} />
+              </div>
+              <div>
+                <label htmlFor="account-dir" className={label}>{t('配置目录（{name}）', { name: draftCli.envVar })}</label>
+                <div className="flex gap-2">
+                  <input id="account-dir" className="input min-w-0 flex-1 select-text font-mono" value={draft.configDir}
+                    aria-describedby="account-dir-help" onChange={(e) => updateDraft({ configDir: e.target.value })} />
+                  <button type="button" onClick={() => void chooseDirectory()} className="btn-secondary shrink-0"><FolderOpen size={14} />{t('选择文件夹')}</button>
+                </div>
+                <p id="account-dir-help" className="mt-2 text-xs leading-relaxed text-fg-faint">
+                  {draft.id ? t('目录不存在时启动任务会自动创建；请为每个账号使用不同的目录。') : t('可直接使用建议目录，也可改用已有配置。目录不存在时会自动创建。')}
+                </p>
+              </div>
+              <details className="rounded-md border border-line bg-muted px-3 py-2">
+                <summary className="cursor-pointer text-xs text-fg-muted hover:text-fg">{t('附加环境变量（可选）')}</summary>
+                <textarea id="account-env" aria-label={t('附加环境变量（可选）')} aria-describedby="account-env-help" rows={3}
+                  className="input mt-2 select-text font-mono" value={draft.env} placeholder={t('每行一个：KEY=VALUE\n例如代理：HTTPS_PROXY=http://127.0.0.1:7890')}
+                  onChange={(e) => updateDraft({ env: e.target.value })} />
+                <p id="account-env-help" className="mt-2 text-xs leading-relaxed text-fg-faint">
+                  {t('以明文保存在本机应用设置中，不要填写密钥；{name} 由上面的配置目录决定，不会被覆盖。', { name: draftCli.envVar })}
+                </p>
+              </details>
+            </form>
+          </Modal>
+        </div>,
+        document.body,
+      )}
     </>
   );
 };

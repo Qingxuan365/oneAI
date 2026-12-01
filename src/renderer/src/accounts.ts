@@ -31,6 +31,20 @@ export function exampleConfigDir(cliId: Account['cliId'], suffix = 'alt'): strin
   return `${homeDir()}\\${DEFAULT_DIR_NAMES[cliId]}-${suffix}`;
 }
 
+function configDirKey(dir: string): string {
+  return folderKey(dir.trim().replace(/^~(?=[\\/]|$)/, homeDir()));
+}
+
+/** 建议一个尚未被同一 CLI 的已配置账号使用的目录。 */
+export function suggestConfigDir(cliId: Account['cliId'], accounts: Account[]): string {
+  const used = new Set(accounts.filter((account) => account.cliId === cliId).map((account) => configDirKey(account.configDir)));
+  let dir = exampleConfigDir(cliId);
+  for (let index = 2; used.has(configDirKey(dir)); index++) {
+    dir = exampleConfigDir(cliId, `alt-${index}`);
+  }
+  return dir;
+}
+
 export function accountCli(id: string) {
   return ACCOUNT_CLIS.find((cli) => cli.id === id);
 }
@@ -75,10 +89,9 @@ export function validateAccount(draft: Pick<Account, 'cliId' | 'name' | 'configD
   if (others.some((a) => a.cliId === draft.cliId && a.name.trim().toLowerCase() === name.toLowerCase())) return t('同一 CLI 下已有同名账号。');
   if (!dir) return t('请填写配置目录。');
   if (!/^(~([\\/]|$)|[A-Za-z]:[\\/]|\\\\)/.test(dir)) return t('配置目录必须是绝对路径（如 {example}），或以 ~ 开头。', { example: exampleConfigDir(draft.cliId) });
-  const expandKey = (p: string) => folderKey(p.trim().replace(/^~(?=[\\/]|$)/, homeDir()));
-  const expanded = expandKey(dir);
+  const expanded = configDirKey(dir);
   if (expanded === folderKey(defaultConfigDir(draft.cliId))) return t('该目录是默认账号的配置目录，请换一个新目录。');
-  if (others.some((a) => a.cliId === draft.cliId && expandKey(a.configDir) === expanded)) return t('该目录已被同一 CLI 的另一个账号使用。');
+  if (others.some((a) => a.cliId === draft.cliId && configDirKey(a.configDir) === expanded)) return t('该目录已被同一 CLI 的另一个账号使用。');
   const parsed = parseEnvLines(draft.env);
   if (parsed.error) return t('附加环境变量：{reason}', { reason: parsed.error });
   return '';
