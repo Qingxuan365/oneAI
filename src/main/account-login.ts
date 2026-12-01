@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { buildAccountEnv, SessionAccount } from './account-env';
+import { buildAccountEnv, mergeProcessEnv, SessionAccount } from './account-env';
 import type { LoginStatus } from '../shared/types';
 import { t } from './i18n';
 
@@ -48,7 +48,7 @@ export function checkAccountLogin(account: unknown): Promise<LoginStatus | { err
     ? ['powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `[Console]::OutputEncoding = [Text.Encoding]::UTF8; ${command}`]]
     : ['/bin/sh', ['-c', command]];
   return new Promise((resolve) => {
-    execFile(file, args, { env: { ...process.env, ...built.env }, windowsHide: true, timeout: 30000, encoding: 'utf8' }, (_error, stdout, stderr) => {
+    execFile(file, args, { env: mergeProcessEnv(process.env, built.env), windowsHide: true, timeout: 30000, encoding: 'utf8' }, (_error, stdout, stderr) => {
       // 未登录时 CLI 可能以非零状态退出，仍要解析输出
       resolve(parseStatus(cliId, `${stdout}\n${stderr}`));
     });

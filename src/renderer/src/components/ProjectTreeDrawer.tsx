@@ -626,7 +626,7 @@ export const ProjectTreeDrawer: React.FC<ProjectTreeDrawerProps> = React.memo(({
       bare
     >
       <div className="flex min-h-0 flex-1">
-      <div className={`flex min-h-0 flex-col ${maximized ? 'w-80 max-w-[45%] shrink-0' : 'w-full'}`}>
+      <div className={`flex min-h-0 flex-col ${maximized ? 'w-80 max-w-[45%] shrink-0 border-r border-line/70' : 'w-full'}`}>
       {editorDirty && <p className="px-3 py-2 text-xs text-warning">{t('请先保存或放弃当前修改')}</p>}
       {/* 顶部工具栏：项目路径、Git 分支、快捷操作与筛选框 */}
       <div className="shrink-0 space-y-2 border-b border-line px-3 py-2.5">
@@ -934,7 +934,7 @@ export const ProjectTreeDrawer: React.FC<ProjectTreeDrawerProps> = React.memo(({
       </div>
 
       {/* 底部提示 / 即时操作反馈 */}
-      <div className="flex shrink-0 items-center justify-between border-t border-line/70 bg-surface/65 px-3 py-1.5 text-2xs">
+      <div className={`flex shrink-0 items-center justify-between border-t border-line/70 px-3 py-1.5 text-2xs ${maximized ? 'bg-transparent' : 'bg-surface/65'}`}>
         <span className={statusErr ? 'text-danger' : statusOk ? 'text-success' : 'text-fg-faint'}>
           {statusText}
         </span>

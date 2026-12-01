@@ -1,4 +1,5 @@
 import React from 'react';
+import { createPortal } from 'react-dom';
 import { AlertTriangle, Info } from 'lucide-react';
 import { Modal } from './Modal';
 import { t } from '../i18n';
@@ -22,22 +23,25 @@ interface ConfirmDialogProps {
 export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({ options, onResolve }) => {
   if (!options) return null;
   const { title, message, confirmLabel = t('确定'), danger, notice } = options;
-  return (
-    <Modal
-      isOpen
-      onClose={() => onResolve(false)}
-      titleId="confirm-dialog-title"
-      title={title}
-      icon={danger ? <AlertTriangle size={16} className="text-warning" /> : <Info size={16} className="text-accent" />}
-      widthClass="max-w-sm"
-      footer={(
-        <>
-          {!notice && <button type="button" onClick={() => onResolve(false)} className="btn-secondary">{t('取消')}</button>}
-          <button type="button" autoFocus onClick={() => onResolve(true)} className={danger ? 'btn-danger' : 'btn-primary'}>{confirmLabel}</button>
-        </>
-      )}
-    >
-      <p className="whitespace-pre-line text-ui leading-relaxed text-fg-muted">{message}</p>
-    </Modal>
+  return createPortal(
+    <div className="workbench-ui">
+      <Modal
+        isOpen
+        onClose={() => onResolve(false)}
+        titleId="confirm-dialog-title"
+        title={title}
+        icon={danger ? <AlertTriangle size={16} className="text-warning" /> : <Info size={16} className="text-accent" />}
+        widthClass="max-w-sm"
+        footer={(
+          <>
+            {!notice && <button type="button" onClick={() => onResolve(false)} className="btn-secondary">{t('取消')}</button>}
+            <button type="button" autoFocus onClick={() => onResolve(true)} className={danger ? 'btn-danger' : 'btn-primary'}>{confirmLabel}</button>
+          </>
+        )}
+      >
+        <p className="whitespace-pre-line text-ui leading-relaxed text-fg-muted">{message}</p>
+      </Modal>
+    </div>,
+    document.body,
   );
 };

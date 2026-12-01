@@ -495,17 +495,22 @@ app.whenReady().then(async () => {
         const taskRing = taskRow?.querySelector('[data-task-neon="running"]');
         const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
         if (status === 'running') {
-          check('running topbar glass beam sweeps cleanly below header while keeping 44px height', neonTrack?.dataset.topbarNeon === 'running'
+          check('running topbar glass beam sweeps cleanly below header while keeping 44px height and no shadow', neonTrack?.dataset.topbarNeon === 'running'
             && neonTrack.classList.contains('is-running')
             && Math.round(document.querySelector('header').getBoundingClientRect().height) === 44
+            && Math.round(neonTrack.getBoundingClientRect().height) === 2
             && neonTrack.getBoundingClientRect().top >= document.querySelector('header').getBoundingClientRect().bottom - 0.5
+            && getComputedStyle(neonBeam).boxShadow === 'none'
             && (reducedMotion || (getComputedStyle(neonBeam).animationName === 'topbar-glass-sweep'
               && getComputedStyle(neonBeam).animationDuration === '4s')));
-          check('running sidebar task row shows orbiting accent ring without white inner sweep', Boolean(taskRow?.classList.contains('task-neon-running'))
+          const taskCircuit = document.querySelector('[data-folder-task-pulse="task"]');
+          check('running sidebar task row shows continuous folder-to-card glow circuit without white inner sweep', Boolean(taskRow?.classList.contains('task-neon-running'))
             && Boolean(taskRing)
+            && Boolean(taskCircuit)
             && getComputedStyle(taskRow, '::after').content === 'none'
             && getComputedStyle(taskRow, '::after').animationName === 'none'
-            && (reducedMotion || getComputedStyle(taskRing, '::before').animationName === 'task-neon-spin'));
+            && getComputedStyle(taskRing, '::before').animationName === 'none'
+            && (reducedMotion || getComputedStyle(taskCircuit).animationName === 'folder-task-circuit-flow'));
         } else {
           check(status + ' topbar glass beam stays idle', neonTrack?.dataset.topbarNeon === 'idle'
             && !neonTrack.classList.contains('is-running')
@@ -818,34 +823,29 @@ app.whenReady().then(async () => {
       const pulse = id => document.querySelector('[data-folder-task-pulse="side-' + id + '"]');
       const runningPulse = pulse('b');
       const connector = runningPulse.ownerSVGElement;
-      const trunk = connector.querySelector('path:not([data-folder-task-pulse])');
+      const trunk = connector.querySelector('[data-folder-task-trunk]');
       const cardBounds = row('b').getBoundingClientRect();
       const pulseBounds = connector.getBoundingClientRect();
-      const branchStart = runningPulse.getPointAtLength(0);
-      const endpoint = runningPulse.getPointAtLength(runningPulse.getTotalLength());
+      const circuitStart = runningPulse.getPointAtLength(0);
+      const circuitEnd = runningPulse.getPointAtLength(runningPulse.getTotalLength());
       const trunkStart = trunk.getPointAtLength(0);
       const trunkEnd = trunk.getPointAtLength(trunk.getTotalLength());
-      check('continuous folder connector starts at the folder and reaches each running card center', Boolean(pulse('c')) && !pulse('a')
-        && trunkStart.y === 0 && trunkStart.x === branchStart.x && trunkEnd.y >= branchStart.y
-        && Math.abs(pulseBounds.y + endpoint.y - (cardBounds.y + cardBounds.height / 2)) <= 2
-        && Math.abs(pulseBounds.x + endpoint.x - cardBounds.x) <= 2);
+      const circuitLength = runningPulse.getTotalLength();
+      const expectedMinLoop = (cardBounds.width + cardBounds.height) * 1.8;
+      check('continuous folder circuit starts at the folder, turns right into the card and loops around the running card border', Boolean(pulse('c')) && !pulse('a')
+        && trunkStart.y === 0 && Math.abs(trunkStart.x - circuitStart.x) <= 0.5 && trunkEnd.y >= cardBounds.y - pulseBounds.y
+        && circuitStart.y === 0
+        && Math.abs(pulseBounds.y + circuitEnd.y - (cardBounds.y + cardBounds.height / 2)) <= 2.5
+        && Math.abs(pulseBounds.x + circuitEnd.x - cardBounds.x) <= 2.5
+        && circuitLength >= expectedMinLoop);
       const pulseStyle = getComputedStyle(runningPulse);
-      const gradient = connector.querySelector('linearGradient');
-      connector.pauseAnimations();
-      connector.setCurrentTime(0.2);
-      const startFlow = gradient.gradientTransform.animVal.getItem(0).matrix;
-      const startPosition = [startFlow.e, startFlow.f];
-      connector.setCurrentTime(0.6);
-      const endFlow = gradient.gradientTransform.animVal.getItem(0).matrix;
-      const flowsTowardCard = endFlow.e > startPosition[0] && endFlow.f > startPosition[1];
-      connector.unpauseAnimations();
-      check('the entire connector carries a repeating gradient toward the task or a solid stroke under reduced motion',
-        pulseStyle.strokeDasharray === 'none' && getComputedStyle(trunk).stroke === pulseStyle.stroke &&
-        (window.matchMedia('(prefers-reduced-motion: reduce)').matches
-          ? !pulseStyle.stroke.startsWith('url(')
-          : pulseStyle.stroke.startsWith('url(') && gradient.getAttribute('spreadMethod') === 'repeat'
-            && flowsTowardCard && gradient.querySelector('animateTransform').getAttribute('repeatCount') === 'indefinite'
-            && [...gradient.querySelectorAll('stop')].every(stop => getComputedStyle(stop).stopColor !== 'rgba(0, 0, 0, 0)')));
+      const flowFrom = parseFloat(runningPulse.style.getPropertyValue('--flow-from'));
+      const flowTo = parseFloat(runningPulse.style.getPropertyValue('--flow-to'));
+      check('the continuous folder-to-card circuit animates dashoffset forward around the card or hides beam under reduced motion',
+        flowFrom > flowTo && (window.matchMedia('(prefers-reduced-motion: reduce)').matches
+          ? pulseStyle.display === 'none'
+          : pulseStyle.strokeDasharray !== 'none' && pulseStyle.animationName === 'folder-task-circuit-flow'
+            && pulseStyle.animationIterationCount === 'infinite'));
       window.drawSidebar(false, 0, false, null, true, ['side-b', 'side-c']); await tick();
       check('running tasks keep neon ring while Dashboard is active',
         !row('a').querySelector('[data-task-neon]')
@@ -1151,10 +1151,14 @@ app.whenReady().then(async () => {
       check('the default account directory cannot be reused for a new account', alertText().includes('默认账号'));
       await fill('alt', '~/.codex'); submit(); await tick();
       check('a ~ path that points at the default account directory is rejected too', alertText().includes('默认账号'));
-      editor().querySelector('summary').click(); await tick();
-      check('optional environment fields can be expanded', editor().querySelector('details').open);
+      await fill('alt', 'C:/Users/tester/./.codex/../.codex'); submit(); await tick();
+      check('path traversal resolving to default account directory is rejected', alertText().includes('默认账号'));
+      await fill('alt', '~'); submit(); await tick();
+      check('home directory itself cannot be used as config directory', alertText().includes('主目录'));
+      await fill('alt', 'C:/'); submit(); await tick();
+      check('drive root cannot be used as config directory', alertText().includes('盘符根目录'));
       await fill('alt', 'C:/Users/me/.codex-logged', 'bad line'); submit(); await tick();
-      check('invalid extra env line is rejected', alertText().includes('KEY=VALUE'));
+      check('invalid extra env line is rejected and expands the env section automatically', alertText().includes('KEY=VALUE') && editor().querySelector('details').open);
       await fill('alt', 'C:/Users/me/.codex-logged', 'HTTPS_PROXY=http://127.0.0.1:7890'); submit(); await tick(300);
       const saved = window.currentAccounts();
       check('saved account is stored with its CLI, dir and env', saved.length === 1 && saved[0].cliId === 'codex' && saved[0].configDir === 'C:/Users/me/.codex-logged' && saved[0].env.includes('HTTPS_PROXY'));
@@ -1163,14 +1167,15 @@ app.whenReady().then(async () => {
       addBtn('Codex').click(); await tick();
       await fill('ALT', 'C:/Users/me/.codex-other'); submit(); await tick();
       check('duplicate account name is rejected case-insensitively', alertText().includes('同名'));
-      await fill('alt2', 'c:/users/me/.codex-logged/'); submit(); await tick();
-      check('duplicate config dir is rejected', alertText().includes('已被'));
+      await fill('alt2', 'c:/users/me/./.codex-logged/sub/..'); submit(); await tick();
+      check('duplicate config dir with dot segments is rejected', alertText().includes('已被'));
       [...editor().querySelectorAll('button')].find(b => b.textContent.trim() === '取消').click(); await tick();
       check('cancel closes the form without adding', !editor() && window.currentAccounts().length === 1);
       loginButton().click();
       check('login button asks the app to start the login task', window.events.includes('login:alt'));
       li().querySelector('button[aria-label^="编辑"]').click(); await tick();
-      await fill('alt-renamed', 'C:/Users/me/.codex-logged'); submit(); await tick(300);
+      check('editing an account with extra env opens the env section and shows configured count', editor().querySelector('details').open && editor().querySelector('summary').textContent.includes('已配置 1 项'));
+      await fill('alt-renamed', 'C:/Users/me/.codex-logged', 'HTTPS_PROXY=http://127.0.0.1:7890'); submit(); await tick(300);
       check('editing keeps the account id and updates the name', window.currentAccounts().length === 1 && window.currentAccounts()[0].id === saved[0].id && window.currentAccounts()[0].name === 'alt-renamed');
       addBtn('Kimi Code').click(); await tick();
       setValue(document.getElementById('account-name'), 'kimi-b'); await tick();
@@ -1181,8 +1186,11 @@ app.whenReady().then(async () => {
       check('the next account suggestion skips directories assigned to existing accounts', dirValue() === 'C:/Users/tester/.kimi-code-alt-2');
       [...editor().querySelectorAll('button')].find(b => b.textContent.trim() === '取消').click(); await tick();
       li().querySelector('button[aria-label^="删除"]').click(); await tick();
-      check('delete asks for confirmation first', li().textContent.includes('确认删除') && window.currentAccounts().length === 2);
-      [...li().querySelectorAll('button')].find(b => b.textContent.includes('确认删除')).click(); await tick();
+      const confirmDeleteBtn = [...li().querySelectorAll('button')].find(b => b.textContent.includes('确认删除'));
+      const cancelDeleteBtn = [...li().querySelectorAll('button')].find(b => b.textContent.trim() === '取消');
+      const panelRect = document.querySelector('[role="tabpanel"]').getBoundingClientRect();
+      check('delete asks for confirmation first and keeps confirm/cancel buttons within panel bounds', Boolean(confirmDeleteBtn) && Boolean(cancelDeleteBtn) && confirmDeleteBtn.getBoundingClientRect().right <= panelRect.right + 1 && cancelDeleteBtn.getBoundingClientRect().right <= panelRect.right + 1 && window.currentAccounts().length === 2);
+      confirmDeleteBtn.click(); await tick();
       check('confirmed delete removes only that account', window.currentAccounts().length === 1 && window.currentAccounts()[0].cliId === 'kimi');
       // 设置 → CLI：自动检测结果与自定义 CLI
       const cliTab = [...document.querySelectorAll('[role="tab"]')].find(t => t.textContent.trim() === 'CLI');
@@ -2158,6 +2166,7 @@ app.whenReady().then(async () => {
       const sidebarRect = sidebarProbe.getBoundingClientRect();
       const sidebarHit = document.elementFromPoint(sidebarRect.x + 5, sidebarRect.y + 5);
       check('maximized tree leaves sidebar clear and clickable outside overlay', treeDlg.parentElement.getBoundingClientRect().left === 240 && sidebarHit === sidebarProbe && treeDlg.getAttribute('aria-modal') !== 'true');
+      check('maximized tree uses workspace surface without modal backdrop or popover shadow', treeDlg.classList.contains('glass-surface') && !treeDlg.classList.contains('glass-popover') && !treeDlg.parentElement.classList.contains('modal-overlay') && getComputedStyle(treeDlg).boxShadow === 'none');
       sidebarHit.click(); sidebarProbe.focus();
       const sidebarTab = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
       sidebarProbe.dispatchEvent(sidebarTab);

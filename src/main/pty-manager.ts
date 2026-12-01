@@ -3,7 +3,7 @@ import { BrowserWindow } from 'electron';
 import * as os from 'node:os';
 import fs from 'node:fs';
 import { execFile, execFileSync } from 'node:child_process';
-import { buildAccountEnv, SessionAccount } from './account-env';
+import { buildAccountEnv, mergeProcessEnv, SessionAccount } from './account-env';
 import { setBoundedMap } from './fs-utils';
 import { SessionCreateResult, SessionSnapshot } from '../shared/types';
 import { t } from './i18n';
@@ -349,12 +349,11 @@ export class PtyManager {
         cols: Math.max(20, resolvedOptions.cols || 120),
         rows: Math.max(10, resolvedOptions.rows || 32),
         cwd: workDir,
-        env: {
-          ...process.env,
+        env: mergeProcessEnv(process.env, {
           ...accountEnv,
           TERM: 'xterm-256color',
           COLORTERM: 'truecolor',
-        } as Record<string, string>,
+        }),
         useConpty: isWindows,
         // Pi 在开启原始输入前就写入鼠标追踪序列，系统自带 ConPTY 会吞掉这类序列，导致滚轮无法滚动 Pi 的全屏视窗；
         // node-pty 自带的 conpty.dll（OpenConsole）会原样透传，因此仅 Pi 会话使用它。

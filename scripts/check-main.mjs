@@ -122,6 +122,8 @@ try {
         import { BUILTIN_MACOS_WALLPAPERS, clampBackgroundBlur, clampBackgroundOpacity } from './src/renderer/src/workspaceBackgrounds';
         import { clampRainIntensity } from './src/renderer/src/components/WorkspaceRain';
         import { clampSnowIntensity } from './src/renderer/src/components/WorkspaceSnow';
+        import { buildAccountEnv, inspectAccountDir, mergeProcessEnv, suggestUnusedAccountDir } from './src/main/account-env';
+        import { countEnvLines, normalizeAccountDirPath, validateAccount } from './src/renderer/src/accounts';
         import { setLanguage as setRendererLanguage } from './src/renderer/src/i18n';
         import { quotaCliOf, sanitizeCustomClis, toCliDef } from './src/renderer/src/customClis';
         import { summaryFormatOf } from './src/renderer/src/taskSummary';
@@ -1472,6 +1474,96 @@ try {
           assert.equal(quotaCliOf(toCliDef(wrapped)), 'claude');
           assert.equal(quotaCliOf(toCliDef(plain)), 'custom-b');
           assert.equal(quotaCliOf({ id: 'opencode' }), 'opencode');
+        });
+
+        test('account env protects target home variable case-insensitively and merges Windows env without duplicate keys', () => {
+          const accDir = path.join(fixtureRoot, 'acc-case-env');
+          const built = buildAccountEnv({
+            cliId: 'codex',
+            configDir: accDir,
+            env: {
+              codex_home: path.join(fixtureRoot, 'hijack'),
+              Codex_Home: path.join(fixtureRoot, 'hijack-2'),
+              https_proxy: 'http://127.0.0.1:7890',
+              HTTPS_PROXY: 'http://127.0.0.1:7891',
+            },
+          });
+          assert.equal('env' in built, true);
+          if ('env' in built) {
+            assert.equal(built.env.CODEX_HOME, path.resolve(accDir));
+            assert.equal('codex_home' in built.env, false);
+            assert.equal('Codex_Home' in built.env, false);
+            assert.equal(built.env.HTTPS_PROXY, 'http://127.0.0.1:7891');
+            assert.equal('https_proxy' in built.env, false);
+            const merged = mergeProcessEnv({ codex_home: 'C:/old', PATH: 'C:/bin' }, built.env, true);
+            assert.equal(merged.CODEX_HOME, path.resolve(accDir));
+            assert.equal('codex_home' in merged, false);
+            assert.equal(merged.PATH, 'C:/bin');
+          }
+        });
+
+        test('account directory inspection and path validation reject traversal, roots and incomplete UNC paths', () => {
+          const missingDir = path.join(fixtureRoot, 'acc-inspect-missing');
+          const emptyDir = path.join(fixtureRoot, 'acc-inspect-empty');
+          const filledDir = path.join(fixtureRoot, 'acc-inspect-filled');
+          const filePath = path.join(fixtureRoot, 'acc-inspect-file.txt');
+          fs.mkdirSync(emptyDir, { recursive: true });
+          fs.mkdirSync(filledDir, { recursive: true });
+          fs.writeFileSync(path.join(filledDir, 'auth.json'), '{}');
+          fs.writeFileSync(filePath, 'not a dir');
+
+          assert.deepEqual(inspectAccountDir(missingDir), {
+            resolved: path.resolve(missingDir),
+            exists: false,
+            isDirectory: false,
+            isFile: false,
+            hasEntries: false,
+          });
+          assert.equal(inspectAccountDir(emptyDir).isDirectory, true);
+          assert.equal(inspectAccountDir(emptyDir).hasEntries, false);
+          assert.equal(inspectAccountDir(filledDir).hasEntries, true);
+          assert.equal(inspectAccountDir(filePath).isFile, true);
+          assert.equal(inspectAccountDir(filePath).isDirectory, false);
+
+          const suggested = suggestUnusedAccountDir('codex', []);
+          assert.equal(typeof suggested, 'string');
+          assert.equal(fs.existsSync(suggested!), false);
+
+          const prevWindow = (globalThis as any).window;
+          (globalThis as any).window = {
+            electronAPI: {
+              getHomeDir: () => 'C:/Users/tester',
+              getDefaultAccountDirs: () => ({
+                codex: 'D:/custom-codex-home',
+                claude: 'C:/Users/tester/.claude',
+                kimi: 'C:/Users/tester/.kimi-code',
+              }),
+            },
+          };
+          try {
+            setRendererLanguage('zh-CN');
+            assert.equal(normalizeAccountDirPath('C:/Users/tester/./.codex/../.codex-alt', 'C:/Users/tester').key, 'c:\\\\users\\\\tester\\\\.codex-alt');
+            assert.equal(normalizeAccountDirPath('\\\\\\\\nas\\\\share\\\\codex-alt', 'C:/Users/tester').valid, true);
+            assert.equal(normalizeAccountDirPath('\\\\\\\\nas', 'C:/Users/tester').invalidUnc, true);
+            assert.equal(countEnvLines('# comment\\n\\nHTTPS_PROXY=http://127.0.0.1:7890\\nFOO=bar'), 2);
+
+            assert.match(validateAccount({ cliId: 'codex', name: 'a', configDir: '~', env: '' }, []), /主目录/);
+            assert.match(validateAccount({ cliId: 'codex', name: 'a', configDir: 'C:/Users/tester/.codex/..', env: '' }, []), /主目录/);
+            assert.match(validateAccount({ cliId: 'codex', name: 'a', configDir: 'C:/', env: '' }, []), /盘符根目录/);
+            assert.match(validateAccount({ cliId: 'codex', name: 'a', configDir: 'C:/foo/..', env: '' }, []), /盘符根目录/);
+            assert.match(validateAccount({ cliId: 'codex', name: 'a', configDir: '\\\\\\\\only-server', env: '' }, []), /网络路径不完整/);
+            assert.match(validateAccount({ cliId: 'codex', name: 'a', configDir: 'D:/custom-codex-home/./sub/..', env: '' }, []), /默认账号/);
+            assert.match(
+              validateAccount(
+                { cliId: 'claude', name: 'b', configDir: 'C:/Users/tester/./.claude-alt//sub/..', env: '' },
+                [{ id: 'acc-1', cliId: 'claude', name: 'a', configDir: '~/.claude-alt' }],
+              ),
+              /已被/,
+            );
+            assert.equal(validateAccount({ cliId: 'codex', name: 'ok', configDir: '\\\\\\\\nas\\\\share\\\\codex-alt', env: '' }, []), '');
+          } finally {
+            (globalThis as any).window = prevWindow;
+          }
         });
       `,
     },

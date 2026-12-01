@@ -40,7 +40,10 @@ interface SnowPalette {
   glow: [string, string, string];
   flakeStroke: string;
   flakeFill: string;
-  settled: string;
+  settledTop: string;
+  settledBottom: string;
+  settledRim: string;
+  settledSparkle: string;
 }
 
 interface SnowColumn {
@@ -53,6 +56,7 @@ interface SnowBank {
   left: number;
   right: number;
   y: number;
+  columnWidth: number;
   columns: SnowColumn[];
 }
 
@@ -64,26 +68,73 @@ const CELL_SIMPLE = 3; // 3 个：简化六角雪片，预烘焙三种朝向（�
 const CELL_DENDRITE = 6; // 1 个：精细树枝状六角雪片
 const CELL_FLUFFY = 7; // 2 个：蓬松团状雪片
 const ATLAS_CELLS = 9;
-const SNOW_BANK_COLUMN_WIDTH = 20;
-const SNOW_BANK_HOLD_SEC = 2.5;
-const MAX_TEXT_BANK_DEPTH = 7;
+const FLOOR_COLUMN_WIDTH = 14;
+const TEXT_COLUMN_WIDTH = 10;
+const SNOW_BANK_HOLD_SEC = 7.5;
+const MAX_TEXT_BANK_DEPTH = 6.5;
 const FLAKE_ALPHA_BUCKETS = [0.72, 0.86, 1] as const;
+const DEPOSIT_KERNEL: readonly (readonly [number, number])[] = [
+  [-2, 0.16],
+  [-1, 0.48],
+  [0, 1.0],
+  [1, 0.48],
+  [2, 0.16],
+];
 
-function resizeBank(bank: SnowBank, left: number, right: number, y: number) {
+function resizeBank(bank: SnowBank, left: number, right: number, y: number, columnWidth = bank.columnWidth) {
   bank.left = left;
   bank.right = right;
   bank.y = y;
-  const count = Math.max(3, Math.ceil((right - left) / SNOW_BANK_COLUMN_WIDTH) + 1);
+  bank.columnWidth = columnWidth;
+  const count = Math.max(4, Math.ceil((right - left) / columnWidth) + 1);
   if (bank.columns.length !== count) {
     bank.columns = Array.from({ length: count }, (_, i) => bank.columns[i] ?? { depth: 0, visibleDepth: 0, meltAfter: 0 });
   }
 }
 
-function columnAt(bank: SnowBank, x: number) {
+function columnIndexAt(bank: SnowBank, x: number): number {
   const span = Math.max(1e-3, bank.right - bank.left);
   const rawIndex = Math.round(((x - bank.left) / span) * (bank.columns.length - 1));
-  const index = Math.max(0, Math.min(bank.columns.length - 1, rawIndex));
-  return bank.columns[index];
+  return Math.max(0, Math.min(bank.columns.length - 1, rawIndex));
+}
+
+/** 每列自然起伏包络（0.52 ~ 1.0），避免雪下满时被统一上限削成生硬的平顶直线 */
+function moundProfile(index: number, count: number): number {
+  const edge = Math.min(index, count - 1 - index);
+  const edgeTaper = edge === 0 ? 0.18 : edge === 1 ? 0.56 : edge === 2 ? 0.84 : 1;
+  const wave = 0.72 + 0.18 * Math.sin(index * 0.52 + 0.4) + 0.10 * Math.cos(index * 1.13);
+  return Math.max(0.15, Math.min(1, wave * edgeTaper));
+}
+
+/** 雪花落地按高斯核铺展到邻列并按安息角柔和流平，形成蓬松连绵的雪坡而非孤立尖包 */
+function depositSnow(bank: SnowBank, index: number, amount: number, maxDepth: number, holdUntil: number) {
+  const { columns } = bank;
+  for (let k = 0; k < DEPOSIT_KERNEL.length; k++) {
+    const [offset, weight] = DEPOSIT_KERNEL[k];
+    const target = index + offset;
+    if (target < 0 || target >= columns.length) continue;
+    const col = columns[target];
+    const cap = maxDepth * moundProfile(target, columns.length);
+    if (col.depth < cap) {
+      col.depth = Math.min(cap, col.depth + amount * weight);
+    }
+    col.meltAfter = Math.max(col.meltAfter, holdUntil);
+  }
+  // 局部安息角松弛：削平相邻列过陡落差
+  const lo = Math.max(1, index - 2);
+  const hi = Math.min(columns.length - 2, index + 2);
+  for (let i = lo; i <= hi; i++) {
+    const cur = columns[i];
+    const avg = (columns[i - 1].depth + columns[i + 1].depth) * 0.5;
+    if (cur.depth - avg > 2.2) {
+      const transfer = (cur.depth - avg - 2.2) * 0.32;
+      cur.depth -= transfer;
+      const leftCap = maxDepth * moundProfile(i - 1, columns.length);
+      const rightCap = maxDepth * moundProfile(i + 1, columns.length);
+      columns[i - 1].depth = Math.min(leftCap, columns[i - 1].depth + transfer * 0.5);
+      columns[i + 1].depth = Math.min(rightCap, columns[i + 1].depth + transfer * 0.5);
+    }
+  }
 }
 
 export function clampSnowIntensity(value: unknown, fallback = 0): number {
@@ -110,7 +161,10 @@ function resolveSnowPalette(theme: ThemeId): SnowPalette {
       ],
       flakeStroke: `rgb(${accent} / 0.62)`,
       flakeFill: `rgb(${accent} / 0.20)`,
-      settled: `rgb(${accent} / 0.31)`,
+      settledTop: 'rgba(255, 255, 255, 0.94)',
+      settledBottom: 'rgba(186, 210, 236, 0.56)',
+      settledRim: `rgb(${accent} / 0.34)`,
+      settledSparkle: 'rgba(255, 255, 255, 0.95)',
     };
   }
   return {
@@ -126,7 +180,10 @@ function resolveSnowPalette(theme: ThemeId): SnowPalette {
     ],
     flakeStroke: 'rgb(248 252 255 / 0.92)',
     flakeFill: 'rgb(235 246 255 / 0.30)',
-    settled: 'rgb(230 244 255 / 0.70)',
+    settledTop: 'rgba(244, 250, 255, 0.86)',
+    settledBottom: 'rgba(166, 198, 232, 0.36)',
+    settledRim: 'rgba(255, 255, 255, 0.82)',
+    settledSparkle: 'rgba(255, 255, 255, 0.92)',
   };
 }
 
@@ -316,7 +373,7 @@ export const WorkspaceSnow: React.FC<WorkspaceSnowProps> = React.memo(({ intensi
     let width = Math.max(1, window.innerWidth);
     let height = Math.max(1, window.innerHeight);
     let flakes: SnowFlake[] = [];
-    const floor: SnowBank = { left: 0, right: width, y: height, columns: [] };
+    const floor: SnowBank = { left: 0, right: width, y: height, columnWidth: FLOOR_COLUMN_WIDTH, columns: [] };
     let surfaces: readonly StatusTextSurface[] = [];
     let textBanks = new Map<Text, SnowBank>();
     let elapsed = 0;
@@ -337,47 +394,164 @@ export const WorkspaceSnow: React.FC<WorkspaceSnowProps> = React.memo(({ intensi
       }
     };
 
-    const appendSnowBank = (ctx: CanvasRenderingContext2D, bank: SnowBank, dt: number) => {
-      const { left, right, y, columns } = bank;
-      let hasSnow = false;
+    let floorGrad: { y: number; h: number; fill: CanvasGradient | string } | null = null;
+    let textGrad: { y: number; fill: CanvasGradient | string } | null = null;
+
+    const resolveBankFill = (
+      ctx: CanvasRenderingContext2D,
+      y: number,
+      spanHeight: number,
+      isFloor: boolean,
+    ): CanvasGradient | string => {
+      const h = Math.max(4, Math.ceil(spanHeight));
+      if (isFloor && floorGrad && floorGrad.y === y && Math.abs(floorGrad.h - h) < 2) {
+        return floorGrad.fill;
+      }
+      if (!isFloor && textGrad && Math.abs(textGrad.y - y) < 1) {
+        return textGrad.fill;
+      }
+      const grad = typeof ctx.createLinearGradient === 'function'
+        ? ctx.createLinearGradient(0, y - h, 0, y)
+        : null;
+      let fill: CanvasGradient | string = palette.settledTop;
+      if (grad && typeof grad.addColorStop === 'function') {
+        grad.addColorStop(0, palette.settledTop);
+        grad.addColorStop(0.65, palette.settledTop);
+        grad.addColorStop(1, palette.settledBottom);
+        fill = grad;
+      }
+      if (isFloor) floorGrad = { y, h, fill };
+      else textGrad = { y, fill };
+      return fill;
+    };
+
+    const advanceSnowBank = (bank: SnowBank, dt: number): number => {
+      const { columns } = bank;
+      let maxVisible = 0;
       for (let i = 0; i < columns.length; i++) {
         const column = columns[i];
-        if (elapsed > column.meltAfter && column.depth > 0) {
-          column.depth = Math.max(0, column.depth - (1.8 + column.depth * 0.28) * dt);
+        if (dt > 0) {
+          if (elapsed > column.meltAfter && column.depth > 0) {
+            column.depth = Math.max(0, column.depth - (0.38 + column.depth * 0.12) * dt);
+          }
+          const delta = column.depth - column.visibleDepth;
+          if (Math.abs(delta) > 0.01) {
+            const rate = delta > 0 ? 4.2 : 3.0;
+            column.visibleDepth += delta * Math.min(1, rate * dt);
+          } else {
+            column.visibleDepth = column.depth;
+          }
         }
-        column.visibleDepth = Math.min(column.depth, column.visibleDepth + 7 * dt);
-        if (column.visibleDepth > 0.05) hasSnow = true;
+        if (column.visibleDepth > maxVisible) maxVisible = column.visibleDepth;
       }
-      if (!hasSnow) return false;
+      return maxVisible;
+    };
 
+    const traceSnowSpans = (ctx: CanvasRenderingContext2D, bank: SnowBank, closedFill: boolean): boolean => {
+      const { left, right, y, columns } = bank;
+      if (columns.length < 2) return false;
       const step = (right - left) / (columns.length - 1);
-      // 跳过连续无积雪的平坦段落，只为有厚度的积雪丘陵生成曲线，降低 4K 路径顶点数
+      let traced = false;
       let i = 0;
       while (i < columns.length) {
-        if (columns[i].visibleDepth <= 0.05) {
+        if (columns[i].visibleDepth <= 0.08) {
           i++;
           continue;
         }
         const start = Math.max(0, i - 1);
         let end = i;
-        while (end + 1 < columns.length && columns[end + 1].visibleDepth > 0.05) end++;
+        while (end + 1 < columns.length && columns[end + 1].visibleDepth > 0.08) end++;
         const stop = Math.min(columns.length - 1, end + 1);
-
         const startX = left + start * step;
-        ctx.moveTo(startX, y);
-        ctx.lineTo(startX, y - columns[start].visibleDepth);
+        traced = true;
+        if (closedFill) {
+          ctx.moveTo(startX, y);
+          ctx.lineTo(startX, y - columns[start].visibleDepth);
+        } else {
+          ctx.moveTo(startX, y - columns[start].visibleDepth);
+        }
         for (let j = start + 1; j <= stop; j++) {
           const x = left + j * step;
           const middleX = x - step * 0.5;
-          const previousY = y - columns[j - 1].visibleDepth;
+          const prevY = y - columns[j - 1].visibleDepth;
           const nextY = y - columns[j].visibleDepth;
-          ctx.bezierCurveTo(middleX, previousY, middleX, nextY, x, nextY);
+          ctx.bezierCurveTo(middleX, prevY, middleX, nextY, x, nextY);
         }
-        ctx.lineTo(left + stop * step, y);
-        ctx.closePath();
+        if (closedFill) {
+          ctx.lineTo(left + stop * step, y);
+          ctx.closePath();
+        }
         i = stop + 1;
       }
-      return true;
+      return traced;
+    };
+
+    /** 更新并合批绘制底部雪坡与状态栏文字积雪（复用缓存渐变，零每帧渐变对象分配） */
+    const renderAllSnowBanks = (ctx: CanvasRenderingContext2D, dt: number) => {
+      // 1. 底部地面雪坡：1 次 fill + 1 次雪脊 stroke + 1 次冰晶微光 fill
+      const floorMax = advanceSnowBank(floor, dt);
+      if (floorMax > 0.08) {
+        ctx.beginPath();
+        if (traceSnowSpans(ctx, floor, true)) {
+          ctx.fillStyle = resolveBankFill(ctx, floor.y, floorMax, true);
+          ctx.fill();
+          ctx.beginPath();
+          traceSnowSpans(ctx, floor, false);
+          ctx.strokeStyle = palette.settledRim;
+          ctx.lineWidth = 1.25;
+          ctx.lineCap = 'round';
+          ctx.stroke();
+        }
+        if (floorMax >= 3.2 && floor.columns.length >= 4) {
+          const step = (floor.right - floor.left) / (floor.columns.length - 1);
+          ctx.fillStyle = palette.settledSparkle;
+          ctx.beginPath();
+          let hasSparkle = false;
+          for (let colIdx = 2; colIdx < floor.columns.length - 2; colIdx += 3) {
+            const d = floor.columns[colIdx].visibleDepth;
+            if (d < 3.2) continue;
+            const glint = Math.sin(elapsed * 1.4 + colIdx * 2.3);
+            if (glint < 0.55) continue;
+            const sx = floor.left + colIdx * step;
+            const sy = floor.y - d * (0.42 + ((colIdx * 37) % 10) * 0.04);
+            const sr = 0.65 + (glint - 0.55) * 0.9;
+            ctx.moveTo(sx + sr, sy);
+            ctx.arc(sx, sy, sr, 0, Math.PI * 2);
+            hasSparkle = true;
+          }
+          if (hasSparkle) ctx.fill();
+        }
+      }
+
+      // 2. 所有状态栏文字积雪合批成 1 次 fill + 1 次 stroke（无论有多少段文字）
+      if (textBanks.size > 0) {
+        let textMax = 0;
+        let textY = height;
+        for (const bank of textBanks.values()) {
+          const m = advanceSnowBank(bank, dt);
+          if (m > textMax) {
+            textMax = m;
+            textY = bank.y;
+          }
+        }
+        if (textMax > 0.08) {
+          ctx.beginPath();
+          let hasTextSnow = false;
+          for (const bank of textBanks.values()) {
+            hasTextSnow = traceSnowSpans(ctx, bank, true) || hasTextSnow;
+          }
+          if (hasTextSnow) {
+            ctx.fillStyle = resolveBankFill(ctx, textY, MAX_TEXT_BANK_DEPTH, false);
+            ctx.fill();
+            ctx.beginPath();
+            for (const bank of textBanks.values()) traceSnowSpans(ctx, bank, false);
+            ctx.strokeStyle = palette.settledRim;
+            ctx.lineWidth = 0.95;
+            ctx.lineCap = 'round';
+            ctx.stroke();
+          }
+        }
+      }
     };
 
     reconcileRef.current = () => {
@@ -391,7 +565,7 @@ export const WorkspaceSnow: React.FC<WorkspaceSnowProps> = React.memo(({ intensi
       onResize: (nextWidth, nextHeight) => {
         width = nextWidth;
         height = nextHeight;
-        resizeBank(floor, 0, width, height);
+        resizeBank(floor, 0, width, height, FLOOR_COLUMN_WIDTH);
         syncFlakePool(currentFactor());
       },
       onDraw: (ctx, drawWidth, drawHeight, scaleX, scaleY, dt, now) => {
@@ -405,14 +579,14 @@ export const WorkspaceSnow: React.FC<WorkspaceSnowProps> = React.memo(({ intensi
           const next = new Map<Text, SnowBank>();
           for (let s = 0; s < surfaces.length; s++) {
             const { node, left, right, y } = surfaces[s];
-            const bank = textBanks.get(node) ?? { left, right, y, columns: [] };
-            resizeBank(bank, left, right, y);
+            const bank = textBanks.get(node) ?? { left, right, y, columnWidth: TEXT_COLUMN_WIDTH, columns: [] };
+            resizeBank(bank, left, right, y, TEXT_COLUMN_WIDTH);
             next.set(node, bank);
           }
           textBanks = next;
         }
         const firstTextY = surfaces[0]?.y ?? height;
-        const hitThresholdY = firstTextY - (surfaces.length ? MAX_TEXT_BANK_DEPTH : 13);
+        const hitThresholdY = firstTextY - (surfaces.length ? MAX_TEXT_BANK_DEPTH : 18);
 
         if (dt > 0) {
           for (let i = 0; i < flakes.length; i++) {
@@ -434,12 +608,15 @@ export const WorkspaceSnow: React.FC<WorkspaceSnowProps> = React.memo(({ intensi
                 }
               }
               const bank = (hitNode && textBanks.get(hitNode)) || floor;
-              const column = columnAt(bank, f.x);
-              landed = tip >= bank.y - column.visibleDepth || landed;
-              const maxDepth = bank === floor ? 3 + factor * 10 : 2 + factor * (MAX_TEXT_BANK_DEPTH - 2);
-              if (landed && column.depth < maxDepth) {
-                column.depth = Math.min(maxDepth, column.depth + 0.65 + f.radius * 0.8);
-                column.meltAfter = elapsed + SNOW_BANK_HOLD_SEC;
+              if (bank.columns.length > 0) {
+                const colIndex = columnIndexAt(bank, f.x);
+                const column = bank.columns[colIndex];
+                landed = tip >= bank.y - column.visibleDepth || landed;
+                const maxDepth = bank === floor ? 4.5 + factor * 11.5 : 2.2 + factor * (MAX_TEXT_BANK_DEPTH - 2.2);
+                if (landed) {
+                  const amount = (bank === floor ? 0.55 : 0.42) + f.radius * 0.48;
+                  depositSnow(bank, colIndex, amount, maxDepth, elapsed + SNOW_BANK_HOLD_SEC);
+                }
               }
             }
             if (landed || f.x > width + margin || f.x < -margin) {
@@ -482,13 +659,7 @@ export const WorkspaceSnow: React.FC<WorkspaceSnowProps> = React.memo(({ intensi
         if (drewSpinner) ctx.setTransform(scaleX, 0, 0, scaleY, 0, 0);
 
         ctx.globalAlpha = 1;
-        ctx.beginPath();
-        let hasSnow = appendSnowBank(ctx, floor, dt);
-        for (const bank of textBanks.values()) hasSnow = appendSnowBank(ctx, bank, dt) || hasSnow;
-        if (hasSnow) {
-          ctx.fillStyle = palette.settled;
-          ctx.fill();
-        }
+        renderAllSnowBanks(ctx, dt);
       },
     });
 

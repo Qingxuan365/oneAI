@@ -6,6 +6,7 @@ import { ptyManager } from './pty-manager';
 import { quotaService } from './quota-service';
 import { setSystemStatsEnabled, startSystemStats } from './system-stats';
 import { checkAccountLogin } from './account-login';
+import { getDefaultAccountDirs, inspectAccountDir, resolveConfigDir, suggestUnusedAccountDir } from './account-env';
 import { setupGitBranch } from './git-branch';
 import { setupGitCommit } from './git-commit';
 import { setupGitConflicts } from './git-conflicts';
@@ -266,14 +267,26 @@ function setupIPC() {
     }
   });
   ipcMain.on('app:home-dir', (event) => { event.returnValue = app.getPath('home'); });
+  ipcMain.on('app:default-account-dirs', (event) => { event.returnValue = getDefaultAccountDirs(); });
   ipcMain.handle('cli:known', () => listKnownClis());
   ipcMain.handle('cli:detect', (_event, custom, refreshPath) => detectInstalledClis(Array.isArray(custom) ? custom : [], { refreshPath: refreshPath === true }));
   ipcMain.handle('window:is-maximized', () => mainWindow?.isMaximized() ?? false);
-  ipcMain.handle('workspace:select-directory', async (_event, currentPath?: string) => {
+  ipcMain.handle('workspace:select-directory', async (_event, currentPath?: string, customTitle?: string) => {
     if (!mainWindow) return null;
+    const resolved = resolveConfigDir(currentPath);
+    let defaultPath = app.getPath('home');
+    if (resolved) {
+      if (fs.existsSync(resolved)) {
+        defaultPath = resolved;
+      } else {
+        const parent = path.dirname(resolved);
+        if (parent && fs.existsSync(parent)) defaultPath = parent;
+      }
+    }
+    const dialogTitle = typeof customTitle === 'string' && customTitle.trim() ? customTitle.trim() : t('选择工作目录');
     const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow, {
-      title: t('选择工作目录'),
-      defaultPath: currentPath && fs.existsSync(currentPath) ? currentPath : app.getPath('home'),
+      title: dialogTitle,
+      defaultPath,
       properties: ['openDirectory'],
     });
     return canceled ? null : filePaths[0] || null;
@@ -350,6 +363,8 @@ function setupIPC() {
   });
 
   ipcMain.handle('account:login-status', (_event, account) => checkAccountLogin(account));
+  ipcMain.handle('account:suggest-dir', (_event, cliId, usedDirs) => suggestUnusedAccountDir(cliId, usedDirs));
+  ipcMain.handle('account:inspect-dir', (_event, dir) => inspectAccountDir(dir));
 
   // 多账号：渲染进程同步账号列表，额度服务按各账号的配置目录单独读取
   ipcMain.handle('quota:set-accounts', async (_event, accounts: Array<{ key: string; cliId: string; configDir: string }>) => {

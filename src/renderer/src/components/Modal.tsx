@@ -91,7 +91,7 @@ export const Modal: React.FC<ModalProps> = ({
 
   return (
     <div
-      className={`modal-overlay fixed ${workspaceDrawer ? 'z-40' : 'z-50'} flex bg-black/40 backdrop-blur-[6px] ${drawer ? 'inset-x-0 bottom-0 top-11 justify-end' : 'inset-0 items-center justify-center p-4'}`}
+      className={`${workspaceDrawer ? 'fixed inset-x-0 bottom-0 top-11 z-40 flex justify-end bg-canvas' : `modal-overlay fixed z-50 flex bg-black/40 backdrop-blur-[6px] ${drawer ? 'inset-x-0 bottom-0 top-11 justify-end' : 'inset-0 items-center justify-center p-4'}`}`}
       style={workspaceDrawer ? { left: drawerLeft } : undefined}
       onMouseDown={(e) => { if (e.target === e.currentTarget && !closeDisabled) onClose(); }}
     >
@@ -101,7 +101,7 @@ export const Modal: React.FC<ModalProps> = ({
         aria-modal={workspaceDrawer ? undefined : true}
         aria-labelledby={titleId}
         tabIndex={-1}
-        className={`${drawer ? 'drawer-panel h-full rounded-none border-y-0 border-r-0' : 'modal-panel max-h-[86vh] rounded-2xl border'} glass-popover flex w-full ${widthClass} flex-col overflow-hidden border-line-strong/80 text-fg outline-none`}
+        className={`${workspaceDrawer ? 'drawer-panel glass-surface h-full rounded-none border-0' : `${drawer ? 'drawer-panel h-full rounded-none border-y-0 border-r-0' : 'modal-panel max-h-[86vh] rounded-2xl border'} glass-popover border-line-strong/80`} flex w-full ${widthClass} flex-col overflow-hidden text-fg outline-none`}
       >
         <div className="flex h-12 shrink-0 items-center justify-between border-b border-line/70 pl-5 pr-3">
           <h2 id={titleId} className="flex min-w-0 items-center gap-2 text-sm font-semibold tracking-tight text-fg">

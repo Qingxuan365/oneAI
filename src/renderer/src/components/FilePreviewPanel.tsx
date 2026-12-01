@@ -155,7 +155,7 @@ export const FilePreviewPanel: React.FC<FilePreviewPanelProps> = React.memo(({ c
   return (
     <aside
       ref={asideRef}
-      className="glass-surface relative flex h-full shrink-0 flex-col border-l border-line/70"
+      className={`${embedded ? 'bg-transparent' : 'glass-surface border-l border-line/70'} relative flex h-full shrink-0 flex-col`}
       style={embedded ? { width: '100%', minWidth: 0, flex: 1 } : { width, maxWidth: `calc(100% - ${MIN_TERMINAL_WIDTH}px)` }}
       aria-label={t('文件预览')}
     >
@@ -168,7 +168,7 @@ export const FilePreviewPanel: React.FC<FilePreviewPanelProps> = React.memo(({ c
         onDoubleClick={() => onResetWidth?.()}
         className="absolute -left-1 top-0 z-10 h-full w-2 cursor-col-resize hover:bg-accent/30"
       />}
-      <header className="glass-panel flex h-10 shrink-0 items-center gap-2 border-b border-line/70 px-3">
+      <header className={`${embedded ? 'bg-transparent' : 'glass-panel'} flex h-10 shrink-0 items-center gap-2 border-b border-line/70 px-3`}>
         <span className="min-w-0 flex-1 truncate text-ui font-medium text-fg" title={filePath}>{name}</span>
         {result && 'size' in result && <span className="shrink-0 text-xs text-fg-faint">{formatSize(result.size)}</span>}
         {editable && <button type="button" className="icon-btn" aria-label={t('编辑文件')} title={t('编辑文件')} onClick={() => {

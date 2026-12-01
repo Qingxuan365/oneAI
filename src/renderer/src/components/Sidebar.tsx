@@ -24,10 +24,65 @@ import { t } from '../i18n';
 import { sortClisAlphabetically } from '../clis';
 import { defaultGreetingText, resolveGreetingSlot } from '../workGreeting';
 
+interface FolderTaskRoute {
+  id: string;
+  /** 从文件夹起点沿竖线向下、向右折入卡片左缘并顺时针环绕整张卡片的连续路径 */
+  d: string;
+  /** 路径总长（px），用于让不同深度的任务保持一致的流光速度 */
+  length: number;
+  /** 仅卡片外沿之前的竖线终点 y，用于合并主干高度 */
+  y: number;
+  /** 卡片左缘中点 x 与外沿右边界，用于 SVG 尺寸 */
+  x: number;
+  right: number;
+  bottom: number;
+}
+
+/** 构造「顶部 (1, 0) → 沿竖线向下 → 圆润拐弯向右 → 卡片左缘中点 → 顺时针绕卡片圆角边框一圈」的连续路径 */
+function buildTaskCircuitPath(
+  left: number,
+  top: number,
+  width: number,
+  height: number,
+  radius: number,
+): { d: string; length: number; cy: number } {
+  const x0 = 1;
+  const xCard = Math.max(x0 + 4, left);
+  const w = Math.max(20, width);
+  const h = Math.max(18, height);
+  const xRight = xCard + w;
+  const yTop = top;
+  const yBottom = top + h;
+  const cy = top + h / 2;
+  const r = Math.min(radius, w / 2, h / 2);
+  const cornerR = Math.min(4, (xCard - x0) / 2, Math.max(0, cy - 1));
+
+  const d = [
+    `M ${x0} 0`,
+    `V ${(cy - cornerR).toFixed(2)}`,
+    `Q ${x0} ${cy.toFixed(2)} ${(x0 + cornerR).toFixed(2)} ${cy.toFixed(2)}`,
+    `H ${xCard.toFixed(2)}`,
+    `V ${(yTop + r).toFixed(2)}`,
+    `A ${r} ${r} 0 0 1 ${(xCard + r).toFixed(2)} ${yTop.toFixed(2)}`,
+    `H ${(xRight - r).toFixed(2)}`,
+    `A ${r} ${r} 0 0 1 ${xRight.toFixed(2)} ${(yTop + r).toFixed(2)}`,
+    `V ${(yBottom - r).toFixed(2)}`,
+    `A ${r} ${r} 0 0 1 ${(xRight - r).toFixed(2)} ${yBottom.toFixed(2)}`,
+    `H ${(xCard + r).toFixed(2)}`,
+    `A ${r} ${r} 0 0 1 ${xCard.toFixed(2)} ${(yBottom - r).toFixed(2)}`,
+    `V ${cy.toFixed(2)}`,
+  ].join(' ');
+
+  // 进线长度（竖段 + 圆角 + 水平段）+ 圆角矩形整圈周长
+  const leadLen = Math.max(0, cy - cornerR) + (Math.PI * 0.5 * cornerR) + Math.max(0, xCard - x0 - cornerR);
+  const cardPerimeter = 2 * ((w - 2 * r) + (h - 2 * r)) + 2 * Math.PI * r;
+  return { d, length: Math.round((leadLen + cardPerimeter) * 10) / 10, cy };
+}
+
 function FolderTaskPulses({ runningIds, layoutKey }: { runningIds: string; layoutKey: string }) {
   const svg = useRef<SVGSVGElement>(null);
-  const gradientId = useId();
-  const [routes, setRoutes] = useState<Array<{ id: string; x: number; y: number }>>([]);
+  const uid = useId();
+  const [routes, setRoutes] = useState<FolderTaskRoute[]>([]);
 
   useLayoutEffect(() => {
     const list = svg.current?.parentElement;
@@ -36,58 +91,138 @@ function FolderTaskPulses({ runningIds, layoutKey }: { runningIds: string; layou
     const rows = Array.from(list.children).filter((node): node is HTMLElement =>
       node instanceof HTMLElement && running.has(node.dataset.taskId ?? ''));
     const measure = () => {
-      const next = rows.map((row) => ({
-        id: row.dataset.taskId!,
-        x: row.offsetLeft + 2,
-        y: 5 + row.offsetTop + row.offsetHeight / 2,
-      }));
+      const next: FolderTaskRoute[] = rows.map((row) => {
+        // 容器有 1px border-l，SVG 位于 -left-px -top-[5px]；加 1px 与容器外沿对齐，再内缩 0.75px 使描边正好贴在卡片圆角边框上
+        const cardLeft = row.offsetLeft + 1.75;
+        const cardTop = 5 + row.offsetTop + 0.75;
+        const cardWidth = Math.max(20, row.offsetWidth - 1.5);
+        const cardHeight = Math.max(18, row.offsetHeight - 1.5);
+        const radius = parseFloat(getComputedStyle(row).borderTopLeftRadius) || 8;
+        const { d, length, cy } = buildTaskCircuitPath(cardLeft, cardTop, cardWidth, cardHeight, radius);
+        return {
+          id: row.dataset.taskId!,
+          d,
+          length,
+          y: cy,
+          x: cardLeft,
+          right: cardLeft + cardWidth,
+          bottom: cardTop + cardHeight,
+        };
+      });
       setRoutes((previous) => previous.length === next.length
-        && previous.every((route, i) => route.id === next[i].id && route.x === next[i].x && route.y === next[i].y)
+        && previous.every((route, i) =>
+          route.id === next[i].id
+          && route.d === next[i].d
+          && route.length === next[i].length)
         ? previous : next);
     };
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(list);
     rows.forEach((row) => observer.observe(row));
-    const syncPlayback = () => {
-      const node = svg.current;
-      if (!node || typeof node.pauseAnimations !== 'function') return;
-      const focused = typeof document.hasFocus === 'function' ? document.hasFocus() : true;
-      if (document.hidden || !focused) node.pauseAnimations();
-      else node.unpauseAnimations();
-    };
-    syncPlayback();
-    window.addEventListener('focus', syncPlayback);
-    window.addEventListener('blur', syncPlayback);
-    document.addEventListener('visibilitychange', syncPlayback);
     return () => {
       observer.disconnect();
-      window.removeEventListener('focus', syncPlayback);
-      window.removeEventListener('blur', syncPlayback);
-      document.removeEventListener('visibilitychange', syncPlayback);
     };
   }, [runningIds, layoutKey]);
 
-  const yMax = Math.max(0, ...routes.map((route) => route.y));
-  const xMax = Math.max(1, ...routes.map((route) => route.x));
+  const yMax = Math.max(0, ...routes.map((route) => route.bottom));
+  const xMax = Math.max(1, ...routes.map((route) => route.right));
+  const trunkEndY = Math.max(0, ...routes.map((route) => route.y));
+  const gradId = `folder-neon-grad-${uid.replace(/[^a-zA-Z0-9_-]/g, '')}`;
+  const glowFilterId = `folder-neon-glow-${uid.replace(/[^a-zA-Z0-9_-]/g, '')}`;
+  const coreFilterId = `folder-neon-core-${uid.replace(/[^a-zA-Z0-9_-]/g, '')}`;
+
+  // 双向渐隐霓虹光束切片：相对光束总长 L 的 [tailInset, headInset] 占比，头短尾长、平滑叠加无阶梯
+  const coreLayers: ReadonlyArray<{ tail: number; head: number; opacity: number; width: number; primary?: boolean }> = [
+    { tail: 0.00, head: 0.00, opacity: 0.16, width: 2.3 },
+    { tail: 0.14, head: 0.03, opacity: 0.20, width: 2.0 },
+    { tail: 0.28, head: 0.06, opacity: 0.24, width: 1.85 },
+    { tail: 0.42, head: 0.09, opacity: 0.28, width: 1.7, primary: true },
+    { tail: 0.56, head: 0.12, opacity: 0.30, width: 1.55 },
+    { tail: 0.68, head: 0.16, opacity: 0.32, width: 1.4 },
+  ];
+
   return (
-    <svg ref={svg} width={xMax + 1} height={yMax + 1} data-folder-task-pulses aria-hidden="true"
-      className="pointer-events-none absolute -left-px -top-[5px] !mt-0 overflow-visible text-accent"
-      fill="none" stroke={`url(#${gradientId})`} strokeWidth="1.5" strokeLinecap="round">
+    <svg ref={svg} width={xMax + 2} height={yMax + 2} data-folder-task-pulses aria-hidden="true"
+      className="pointer-events-none absolute -left-px -top-[5px] z-[2] !mt-0 overflow-visible text-accent"
+      fill="none" strokeLinecap="round" strokeLinejoin="round">
       <defs>
-        <linearGradient id={gradientId} gradientUnits="userSpaceOnUse" x2="14" y2="24" spreadMethod="repeat">
-          <stop offset="0" className="folder-task-flow-base" />
-          <stop offset=".42" className="folder-task-flow-highlight" />
-          <stop offset=".68" className="folder-task-flow-middle" />
-          <stop offset="1" className="folder-task-flow-base" />
-          <animateTransform attributeName="gradientTransform" type="translate" from="0 0" to="14 24"
-            dur="1.4s" repeatCount="indefinite" />
+        <linearGradient id={gradId} gradientUnits="userSpaceOnUse" x1="0" y1="0" x2={xMax} y2={Math.max(40, yMax)}>
+          <stop offset="0%" className="folder-task-neon-stop-a" />
+          <stop offset="38%" className="folder-task-neon-stop-b" />
+          <stop offset="72%" className="folder-task-neon-stop-c" />
+          <stop offset="100%" className="folder-task-neon-stop-a" />
         </linearGradient>
+        <filter id={glowFilterId} filterUnits="userSpaceOnUse" x={-14} y={-14} width={xMax + 30} height={yMax + 30}>
+          <feGaussianBlur stdDeviation="2.0" />
+        </filter>
+        <filter id={coreFilterId} filterUnits="userSpaceOnUse" x={-8} y={-8} width={xMax + 18} height={yMax + 18}>
+          <feGaussianBlur stdDeviation="0.85" />
+        </filter>
       </defs>
-      <path d={`M 1 0 V ${yMax}`} className="folder-task-flow-line" />
-      {routes.map(({ id, x, y }) => (
-        <path key={id} data-folder-task-pulse={id} d={`M 1 ${y} H ${x}`} className="folder-task-flow-line" />
-      ))}
+      {/* 柔和常亮导轨底线：垂直主干 + 各运行中卡片的接入支线与圆角边框 */}
+      {trunkEndY > 0 && (
+        <path data-folder-task-trunk d={`M 1 0 V ${trunkEndY.toFixed(2)}`} className="folder-task-rail-line" />
+      )}
+      {routes.map((route) => {
+        const period = Math.max(220, route.length);
+        const beamLen = Math.min(132, Math.round(period * 0.24));
+        const duration = `${(period / 225).toFixed(2)}s`;
+        const sliceStyle = (tailFrac: number, headFrac: number): React.CSSProperties => {
+          // 区间位于 [s - beamLen + tailInset, s - headInset]，前端与尾端均平滑内缩
+          const tailInset = beamLen * tailFrac;
+          const headInset = beamLen * headFrac;
+          const len = Math.max(4, Math.round((beamLen - tailInset - headInset) * 10) / 10);
+          const from = Math.round((beamLen - tailInset) * 10) / 10;
+          const to = Math.round((from - period) * 10) / 10;
+          return {
+            strokeDasharray: `${len} ${Math.max(1, period - len)}`,
+            '--flow-from': `${from}px`,
+            '--flow-to': `${to}px`,
+            '--flow-duration': duration,
+          } as React.CSSProperties;
+        };
+        return (
+          <g key={route.id} data-folder-task-circuit={route.id}>
+            <path d={route.d} className="folder-task-rail-line" />
+            {/* 霓虹外光晕层：经高斯模糊向边框内外柔和扩散，消除任何生硬边缘 */}
+            <g filter={`url(#${glowFilterId})`} className="folder-task-flow-glow-group">
+              <path
+                d={route.d}
+                stroke={`url(#${gradId})`}
+                className="folder-task-flow-beam folder-task-flow-halo-outer"
+                style={sliceStyle(0.02, 0.04)}
+              />
+              <path
+                d={route.d}
+                stroke={`url(#${gradId})`}
+                className="folder-task-flow-beam folder-task-flow-halo-inner"
+                style={sliceStyle(0.24, 0.10)}
+              />
+            </g>
+            {/* 霓虹灯管渐变主体：6 层同源渐变双向渐隐叠加，过渡顺滑无断层 */}
+            {coreLayers.map((layer, index) => (
+              <path
+                key={index}
+                d={route.d}
+                data-folder-task-pulse={layer.primary ? route.id : undefined}
+                stroke={`url(#${gradId})`}
+                strokeWidth={layer.width}
+                strokeOpacity={layer.opacity}
+                className="folder-task-flow-beam"
+                style={sliceStyle(layer.tail, layer.head)}
+              />
+            ))}
+            {/* 灯管亮心：微柔羽化高光藏在光束亮心区内部，呈现通透霓虹灯管感 */}
+            <path
+              d={route.d}
+              filter={`url(#${coreFilterId})`}
+              className="folder-task-flow-beam folder-task-flow-filament"
+              style={sliceStyle(0.54, 0.16)}
+            />
+          </g>
+        );
+      })}
     </svg>
   );
 }
@@ -1290,7 +1425,7 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
                             data-task-id={task.id}
                             className={`relative flex items-center rounded-md bg-selected/60 text-ui ${isRunning ? 'task-neon-running' : ''}`}
                           >
-                            {isRunning && <span className="task-neon-ring" aria-hidden="true" data-task-neon="running" />}
+                            {isRunning && <span className="task-neon-ring task-neon-ring-connected" aria-hidden="true" data-task-neon="running" />}
                             {isActive && !isRunning && <span className="absolute inset-y-1.5 left-0 w-0.5 rounded-full bg-accent" aria-hidden="true" />}
                             <div className={`flex min-w-0 flex-1 flex-col justify-center pl-2.5 pr-2 ${hasSummary ? 'min-h-[2.75rem] gap-0.5 py-1' : 'h-8'}`}>
                               <div className="flex w-full min-w-0 items-center gap-2">
@@ -1372,7 +1507,7 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
                             dropEdge === 'before' ? 'shadow-[inset_0_2px_0_rgb(var(--color-accent))]' : dropEdge === 'after' ? 'shadow-[inset_0_-2px_0_rgb(var(--color-accent))]' : ''
                           }`}
                         >
-                          {isRunning && <span className="task-neon-ring" aria-hidden="true" data-task-neon="running" />}
+                          {isRunning && <span className="task-neon-ring task-neon-ring-connected" aria-hidden="true" data-task-neon="running" />}
                           {isActive && !isRunning && <span className="absolute inset-y-1.5 left-0 w-0.5 rounded-full bg-accent" aria-hidden="true" />}
                           <button
                             type="button"
@@ -1441,7 +1576,12 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
                         </div>
                       );
                     })}
-                    {runningIds && <FolderTaskPulses runningIds={runningIds} layoutKey={folderTasks.map((task) => task.id).join('\0')} />}
+                    {runningIds && (
+                      <FolderTaskPulses
+                        runningIds={runningIds}
+                        layoutKey={`${gitBranches[key] != null && gitChangeCounts[key] !== undefined ? 'g1' : 'g0'}\0${editing?.id ?? ''}\0${folderTasks.map((task) => task.id).join('\0')}`}
+                      />
+                    )}
                   </div>
                 )}
               </div>

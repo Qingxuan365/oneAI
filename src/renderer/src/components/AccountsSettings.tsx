@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { FolderOpen, LogIn, Pencil, Plus, RotateCw, Trash2 } from 'lucide-react';
 import { Account, LoginStatus } from '../types';
 import { getLanguage, t } from '../i18n';
-import { ACCOUNT_CLIS, accountCli, defaultConfigDir, suggestConfigDir, toSessionAccount, validateAccount } from '../accounts';
+import { ACCOUNT_CLIS, accountCli, countEnvLines, defaultConfigDir, parseEnvLines, suggestConfigDir, toSessionAccount, validateAccount } from '../accounts';
 import { Modal } from './Modal';
 
 interface AccountsSettingsProps {
@@ -48,16 +48,41 @@ function StatusBadge({ entry }: { entry: StatusEntry | undefined }) {
     : <span className="text-xs text-warning">{t('未登录')}</span>;
 }
 
+interface DirNotice {
+  dir: string;
+  isFile: boolean;
+  reusesExisting: boolean;
+}
+
 /** 设置 → 账号：为支持的 CLI 维护多个账号，登录由 CLI 自己完成。 */
 export const AccountsSettings: React.FC<AccountsSettingsProps> = ({ isActive, accounts, onChange, onLogin, taskCounts = {} }) => {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [error, setError] = useState('');
+  const [envOpen, setEnvOpen] = useState(false);
+  const [dirNotice, setDirNotice] = useState<DirNotice | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [addedAccountId, setAddedAccountId] = useState<string | null>(null);
   const nameRef = useRef<HTMLInputElement>(null);
   const errorRef = useRef<HTMLDivElement>(null);
   const loginRef = useRef<HTMLButtonElement>(null);
+  const mountedRef = useRef(true);
+  const checkSeqRef = useRef<Record<string, number>>({});
+  const latestSigRef = useRef<Map<string, string>>(new Map());
+  const dirTouchedRef = useRef(false);
+  const suggestTokenRef = useRef(0);
   const draftCli = draft && accountCli(draft.cliId);
+  const envLineCount = draft ? countEnvLines(draft.env) : 0;
+
+  // 同步当前存活账号的签名，供异步登录状态检查返回时过滤过期或已删除账号的结果
+  const currentSigs = new Map<string, string>();
+  for (const account of accounts) currentSigs.set(account.id, accountSig(account));
+  latestSigRef.current = currentSigs;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
+
   const [statuses, setStatuses] = useState<Record<string, StatusEntry>>(() => {
     const now = Date.now();
     const initial: Record<string, StatusEntry> = {};
@@ -79,6 +104,8 @@ export const AccountsSettings: React.FC<AccountsSettingsProps> = ({ isActive, ac
         return;
       }
     }
+    const seq = (checkSeqRef.current[account.id] ?? 0) + 1;
+    checkSeqRef.current[account.id] = seq;
     setStatuses((prev) => ({ ...prev, [account.id]: 'checking' }));
     let result: Exclude<StatusEntry, 'checking'>;
     try {
@@ -86,6 +113,9 @@ export const AccountsSettings: React.FC<AccountsSettingsProps> = ({ isActive, ac
     } catch (err) {
       result = { error: err instanceof Error ? err.message : t('检查失败') };
     }
+    if (!mountedRef.current) return;
+    if (checkSeqRef.current[account.id] !== seq) return;
+    if (latestSigRef.current.get(account.id) !== sig) return;
     loginStatusCache.set(account.id, { sig, at: Date.now(), result });
     setStatuses((prev) => ({ ...prev, [account.id]: result }));
   };
@@ -118,46 +148,103 @@ export const AccountsSettings: React.FC<AccountsSettingsProps> = ({ isActive, ac
     if (error) errorRef.current?.scrollIntoView({ block: 'nearest' });
   }, [error]);
 
+  // 探测当前输入的配置目录是否已存在文件或是普通文件，提醒用户避免误复用删号残留凭据
+  const draftDirTrimmed = draft?.configDir.trim() ?? '';
+  const isEditingDraft = Boolean(draft?.id);
+  useEffect(() => {
+    if (!draftDirTrimmed || !window.electronAPI?.inspectAccountDir) {
+      setDirNotice(null);
+      return;
+    }
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      try {
+        const info = await window.electronAPI?.inspectAccountDir?.(draftDirTrimmed);
+        if (cancelled || !info) return;
+        if (info.isFile) {
+          setDirNotice({ dir: draftDirTrimmed, isFile: true, reusesExisting: false });
+        } else if (!isEditingDraft && info.exists && info.isDirectory && info.hasEntries) {
+          setDirNotice({ dir: draftDirTrimmed, isFile: false, reusesExisting: true });
+        } else {
+          setDirNotice(null);
+        }
+      } catch {
+        if (!cancelled) setDirNotice(null);
+      }
+    }, 150);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [draftDirTrimmed, isEditingDraft]);
+
   const openAdd = (cliId: Account['cliId']) => {
-    setDraft({ cliId, name: '', configDir: suggestConfigDir(cliId, accounts), env: '' });
+    const initialDir = suggestConfigDir(cliId, accounts);
+    dirTouchedRef.current = false;
+    const token = ++suggestTokenRef.current;
+    setDraft({ cliId, name: '', configDir: initialDir, env: '' });
+    setEnvOpen(false);
+    setDirNotice(null);
     setError('');
+    const usedDirs = accounts.filter((a) => a.cliId === cliId).map((a) => a.configDir);
+    void window.electronAPI?.suggestAccountDir?.(cliId, usedDirs).then((suggested) => {
+      if (!mountedRef.current || suggestTokenRef.current !== token || dirTouchedRef.current || !suggested) return;
+      setDraft((current) => (current && !current.id && current.cliId === cliId ? { ...current, configDir: suggested } : current));
+    }).catch(() => {});
   };
 
   const openEdit = (account: Account) => {
+    dirTouchedRef.current = true;
+    suggestTokenRef.current += 1;
     setDraft({ id: account.id, cliId: account.cliId, name: account.name, configDir: account.configDir, env: account.env ?? '' });
+    setEnvOpen(Boolean(account.env?.trim()));
+    setDirNotice(null);
     setError('');
   };
 
   const closeEditor = () => {
+    suggestTokenRef.current += 1;
     setDraft(null);
+    setEnvOpen(false);
+    setDirNotice(null);
     setError('');
   };
 
   const updateDraft = (patch: Partial<Pick<Draft, 'name' | 'configDir' | 'env'>>) => {
+    if ('configDir' in patch) dirTouchedRef.current = true;
     setDraft((current) => current && { ...current, ...patch });
     setError('');
   };
 
   const chooseDirectory = async () => {
     if (!draft) return;
-    const selected = await window.electronAPI?.selectWorkspaceDirectory?.(draft.configDir || undefined);
-    if (selected) updateDraft({ configDir: selected });
+    try {
+      const selected = await window.electronAPI?.selectWorkspaceDirectory?.(draft.configDir || undefined, t('选择账号配置目录'));
+      if (selected) updateDraft({ configDir: selected });
+    } catch {}
   };
 
   const save = () => {
     if (!draft) return;
     const problem = validateAccount(draft, accounts.filter((a) => a.id !== draft.id));
     if (problem) {
+      if (parseEnvLines(draft.env).error) setEnvOpen(true);
       setError(problem);
+      return;
+    }
+    const trimmedDir = draft.configDir.trim();
+    if (dirNotice && dirNotice.dir === trimmedDir && dirNotice.isFile) {
+      setError(t('所选路径是已存在的文件，请改用文件夹路径。'));
       return;
     }
     const saved: Account = {
       id: draft.id ?? newAccountId(),
       cliId: draft.cliId,
       name: draft.name.trim(),
-      configDir: draft.configDir.trim(),
+      configDir: trimmedDir,
       env: draft.env.trim() || undefined,
     };
+    latestSigRef.current.set(saved.id, accountSig(saved));
     onChange(draft.id ? accounts.map((a) => (a.id === saved.id ? saved : a)) : [...accounts, saved]);
     closeEditor();
     if (!draft.id) setAddedAccountId(saved.id);
@@ -165,6 +252,8 @@ export const AccountsSettings: React.FC<AccountsSettingsProps> = ({ isActive, ac
   };
 
   const remove = (account: Account) => {
+    checkSeqRef.current[account.id] = (checkSeqRef.current[account.id] ?? 0) + 1;
+    latestSigRef.current.delete(account.id);
     loginStatusCache.delete(account.id);
     onChange(accounts.filter((a) => a.id !== account.id));
     if (addedAccountId === account.id) setAddedAccountId(null);
@@ -213,42 +302,47 @@ export const AccountsSettings: React.FC<AccountsSettingsProps> = ({ isActive, ac
                 </span>
                 <span className="shrink-0 text-xs text-fg-faint">{t('不设置环境变量')}</span>
               </li>
-              {list.map((account) => (
-                <li key={account.id} data-account-id={account.id} className="flex items-center justify-between gap-3 bg-muted px-3 py-2 text-ui text-fg-muted">
-                  <span className="min-w-0">
-                    <span className="flex items-center gap-2">
-                      <span className="truncate font-medium text-fg">{account.name}</span>
-                      <StatusBadge entry={statuses[account.id]} />
+              {list.map((account) => {
+                const confirmingDelete = confirmDeleteId === account.id;
+                return (
+                  <li key={account.id} data-account-id={account.id} className={`bg-muted px-3 py-2 text-ui text-fg-muted ${confirmingDelete ? 'space-y-2' : 'flex items-center justify-between gap-3'}`}>
+                    <span className="block min-w-0">
+                      <span className="flex items-center gap-2">
+                        <span className="truncate font-medium text-fg">{account.name}</span>
+                        <StatusBadge entry={statuses[account.id]} />
+                      </span>
+                      <span className="block truncate font-mono text-xs text-fg-faint" title={account.configDir}>{account.configDir}</span>
                     </span>
-                    <span className="block truncate font-mono text-xs text-fg-faint" title={account.configDir}>{account.configDir}</span>
-                  </span>
-                  {confirmDeleteId === account.id ? (
-                    <span className="flex shrink-0 items-center gap-1.5">
-                      <span className="text-xs text-danger">{taskCounts[account.id] ? t('只删除此配置，目录与凭据保留；使用此账号的 {n} 个任务将无法再启动', { n: taskCounts[account.id] }) : t('只删除此配置，目录与凭据保留')}</span>
-                      <button type="button" onClick={() => remove(account)} className="btn-danger px-2.5 py-1 text-xs">{t('确认删除')}</button>
-                      <button type="button" onClick={() => setConfirmDeleteId(null)} className="btn-secondary px-2.5 py-1 text-xs">{t('取消')}</button>
-                    </span>
-                  ) : (
-                    <span className="flex shrink-0 items-center gap-1">
-                      <button type="button" ref={addedAccountId === account.id ? loginRef : undefined}
-                        onClick={() => { setAddedAccountId(null); loginStatusCache.delete(account.id); onLogin(account); }}
-                        className={`${addedAccountId === account.id ? 'btn-primary' : 'btn-secondary'} px-2.5 py-1 text-xs`}
-                        title={t('在该账号环境下新开终端运行 {command}', { command: cli.loginCommand })}>
-                        <LogIn size={12} />{t('登录')}
-                      </button>
-                      <button type="button" onClick={() => void checkStatus(account, true)} className="icon-btn" title={t('刷新登录状态')} aria-label={t('刷新 {name} 的登录状态', { name: account.name })}>
-                        <RotateCw size={13} />
-                      </button>
-                      <button type="button" onClick={() => openEdit(account)} className="icon-btn" title={t('编辑')} aria-label={t('编辑 {name}', { name: account.name })}>
-                        <Pencil size={13} />
-                      </button>
-                      <button type="button" onClick={() => setConfirmDeleteId(account.id)} className="icon-btn enabled:hover:text-danger" title={t('删除')} aria-label={t('删除 {name}', { name: account.name })}>
-                        <Trash2 size={13} />
-                      </button>
-                    </span>
-                  )}
-                </li>
-              ))}
+                    {confirmingDelete ? (
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line/70 pt-2">
+                        <span className="min-w-0 flex-1 text-xs leading-relaxed text-danger">{taskCounts[account.id] ? t('只删除此配置，目录与凭据保留；使用此账号的 {n} 个任务将无法再启动', { n: taskCounts[account.id] }) : t('只删除此配置，目录与凭据保留')}</span>
+                        <span className="flex shrink-0 items-center gap-1.5">
+                          <button type="button" onClick={() => remove(account)} className="btn-danger px-2.5 py-1 text-xs">{t('确认删除')}</button>
+                          <button type="button" onClick={() => setConfirmDeleteId(null)} className="btn-secondary px-2.5 py-1 text-xs">{t('取消')}</button>
+                        </span>
+                      </div>
+                    ) : (
+                      <span className="flex shrink-0 items-center gap-1">
+                        <button type="button" ref={addedAccountId === account.id ? loginRef : undefined}
+                          onClick={() => { setAddedAccountId(null); loginStatusCache.delete(account.id); onLogin(account); }}
+                          className={`${addedAccountId === account.id ? 'btn-primary' : 'btn-secondary'} px-2.5 py-1 text-xs`}
+                          title={t('在该账号环境下新开终端运行 {command}', { command: cli.loginCommand })}>
+                          <LogIn size={12} />{t('登录')}
+                        </button>
+                        <button type="button" onClick={() => void checkStatus(account, true)} className="icon-btn" title={t('刷新登录状态')} aria-label={t('刷新 {name} 的登录状态', { name: account.name })}>
+                          <RotateCw size={13} />
+                        </button>
+                        <button type="button" onClick={() => openEdit(account)} className="icon-btn" title={t('编辑')} aria-label={t('编辑 {name}', { name: account.name })}>
+                          <Pencil size={13} />
+                        </button>
+                        <button type="button" onClick={() => setConfirmDeleteId(account.id)} className="icon-btn enabled:hover:text-danger" title={t('删除')} aria-label={t('删除 {name}', { name: account.name })}>
+                          <Trash2 size={13} />
+                        </button>
+                      </span>
+                    )}
+                  </li>
+                );
+              })}
             </ul>
           </section>
         );
@@ -287,9 +381,25 @@ export const AccountsSettings: React.FC<AccountsSettingsProps> = ({ isActive, ac
                 <p id="account-dir-help" className="mt-2 text-xs leading-relaxed text-fg-faint">
                   {draft.id ? t('目录不存在时启动任务会自动创建；请为每个账号使用不同的目录。') : t('可直接使用建议目录，也可改用已有配置。目录不存在时会自动创建。')}
                 </p>
+                {dirNotice && dirNotice.dir === draftDirTrimmed && dirNotice.isFile && (
+                  <p className="mt-1.5 text-xs leading-relaxed text-danger" data-account-dir-notice="file">
+                    {t('所选路径是已存在的文件，请改用文件夹路径。')}
+                  </p>
+                )}
+                {dirNotice && dirNotice.dir === draftDirTrimmed && dirNotice.reusesExisting && (
+                  <p className="mt-1.5 text-xs leading-relaxed text-warning" data-account-dir-notice="existing">
+                    {t('该目录已存在文件，保存后将直接复用其中的配置与登录信息。')}
+                  </p>
+                )}
               </div>
-              <details className="rounded-md border border-line bg-muted px-3 py-2">
-                <summary className="cursor-pointer text-xs text-fg-muted hover:text-fg">{t('附加环境变量（可选）')}</summary>
+              <details open={envOpen} className="rounded-md border border-line bg-muted px-3 py-2">
+                <summary
+                  onClick={(e) => { e.preventDefault(); setEnvOpen((open) => !open); }}
+                  className="cursor-pointer text-xs text-fg-muted hover:text-fg"
+                >
+                  {t('附加环境变量（可选）')}
+                  {envLineCount > 0 && <span className="ml-2 text-fg-faint">{t('已配置 {n} 项', { n: envLineCount })}</span>}
+                </summary>
                 <textarea id="account-env" aria-label={t('附加环境变量（可选）')} aria-describedby="account-env-help" rows={3}
                   className="input mt-2 select-text font-mono" value={draft.env} placeholder={t('每行一个：KEY=VALUE\n例如代理：HTTPS_PROXY=http://127.0.0.1:7890')}
                   onChange={(e) => updateDraft({ env: e.target.value })} />

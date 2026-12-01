@@ -214,7 +214,7 @@ export interface ElectronTerminalAPI {
   confirmWindowClose?: () => void;
   cancelWindowClose?: () => void;
   setCloseToTray?: (enabled: boolean) => void;
-  selectWorkspaceDirectory?: (currentPath?: string) => Promise<string | null>;
+  selectWorkspaceDirectory?: (currentPath?: string, title?: string) => Promise<string | null>;
   selectWorkspaceBackgroundImage?: (currentPath?: string) => Promise<WorkspaceBackgroundImageResult>;
   readWorkspaceBackgroundImage?: (filePath: string) => Promise<WorkspaceBackgroundImageResult>;
   listMusic?: (dir?: string) => Promise<{ directory: string; tracks: Array<{ name: string; path: string }> }>;
@@ -247,6 +247,8 @@ export interface ElectronTerminalAPI {
   setLanguage?: (language: string) => Promise<void>;
   /** 当前用户的主目录，新用户首次启动时作为默认文件夹 */
   getHomeDir?: () => string;
+  /** 各多账号 CLI 当前生效的默认配置目录（如 Codex 尊重 CODEX_HOME） */
+  getDefaultAccountDirs?: () => Record<Account['cliId'], string>;
   /** 按 PATH 检测已安装的 CLI；custom 为用户自定义 CLI，检测到的会一并返回（name 为空）；refreshPath 为 true 时先刷新系统 PATH */
   detectClis: (custom?: Array<{ id: string; command: string }>, refreshPath?: boolean) => Promise<Array<{ id: string; name: string; command: string }>>;
   createSession: (options: { id: string; command?: string; cwd?: string; shell?: boolean; account?: SessionAccount; cols?: number; rows?: number }) => Promise<SessionCreateResult>;
@@ -294,6 +296,10 @@ export interface ElectronTerminalAPI {
   commitGitChanges?: (dir: string, files: string[], message: string) => Promise<GitCommitResult>;
   /** 在该账号的环境下运行 CLI 的状态命令，判断是否已登录 */
   checkAccountLogin?: (account: SessionAccount) => Promise<LoginStatus | { error: string }>;
+  /** 为新增账号建议一个未被配置且磁盘上尚不存在的目录 */
+  suggestAccountDir?: (cliId: Account['cliId'], usedDirs: string[]) => Promise<string | null>;
+  /** 只读探测账号配置目录是否存在、是目录还是文件以及是否非空 */
+  inspectAccountDir?: (dir: string) => Promise<{ resolved: string | null; exists: boolean; isDirectory: boolean; isFile: boolean; hasEntries: boolean }>;
   onQuotaUpdate: (callback: (quotas: Record<string, QuotaData>) => void) => () => void;
   /** 状态栏关闭时停止整机资源采样，重新打开后恢复 */
   setSystemStatsEnabled?: (enabled: boolean) => void;

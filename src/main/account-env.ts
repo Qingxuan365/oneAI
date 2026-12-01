@@ -28,9 +28,108 @@ export function resolveConfigDir(dir: unknown): string | null {
 
 export const DEFAULT_CODEX_HOME = resolveConfigDir(process.env.CODEX_HOME) ?? path.join(os.homedir(), '.codex');
 
+/** 返回各支持多账号 CLI 当前生效的默认配置目录 */
+export function getDefaultAccountDirs(): Record<AccountCliId, string> {
+  const home = os.homedir();
+  return {
+    codex: DEFAULT_CODEX_HOME,
+    claude: path.join(home, '.claude'),
+    kimi: path.join(home, '.kimi-code'),
+  };
+}
+
+const DEFAULT_ACCOUNT_DIR_NAMES: Record<AccountCliId, string> = {
+  codex: '.codex',
+  claude: '.claude',
+  kimi: '.kimi-code',
+};
+
+function normalizedPathKey(target: string): string {
+  return path.resolve(target).replace(/[\\/]+$/, '').toLowerCase();
+}
+
+export interface AccountDirInspection {
+  resolved: string | null;
+  exists: boolean;
+  isDirectory: boolean;
+  isFile: boolean;
+  hasEntries: boolean;
+}
+
+/** 只读探测账号配置目录状态（是否已存在、是目录还是文件、目录是否已有内容），不读取任何凭据内容 */
+export function inspectAccountDir(dir: unknown): AccountDirInspection {
+  const resolved = resolveConfigDir(dir);
+  if (!resolved) {
+    return { resolved: null, exists: false, isDirectory: false, isFile: false, hasEntries: false };
+  }
+  try {
+    const stat = fs.statSync(resolved);
+    if (stat.isDirectory()) {
+      let hasEntries = false;
+      try {
+        hasEntries = fs.readdirSync(resolved).length > 0;
+      } catch {
+        hasEntries = false;
+      }
+      return { resolved, exists: true, isDirectory: true, isFile: false, hasEntries };
+    }
+    return { resolved, exists: true, isDirectory: false, isFile: true, hasEntries: false };
+  } catch {
+    return { resolved, exists: false, isDirectory: false, isFile: false, hasEntries: false };
+  }
+}
+
+/** 为新增账号建议一个既未被已配置账号占用、在磁盘上也不存在的配置目录，避免静默复用删号后残留的旧凭据 */
+export function suggestUnusedAccountDir(cliId: unknown, usedDirs: unknown): string | null {
+  if (!isAccountCli(cliId)) return null;
+  const used = new Set<string>();
+  const defaultDir = getDefaultAccountDirs()[cliId];
+  used.add(normalizedPathKey(defaultDir));
+  if (Array.isArray(usedDirs)) {
+    for (const item of usedDirs) {
+      const resolved = resolveConfigDir(item);
+      if (resolved) used.add(normalizedPathKey(resolved));
+    }
+  }
+  const home = os.homedir();
+  const base = DEFAULT_ACCOUNT_DIR_NAMES[cliId];
+  for (let index = 1; index <= 200; index++) {
+    const suffix = index === 1 ? 'alt' : `alt-${index}`;
+    const candidate = path.join(home, `${base}-${suffix}`);
+    if (used.has(normalizedPathKey(candidate))) continue;
+    if (fs.existsSync(candidate)) continue;
+    return candidate;
+  }
+  return path.join(home, `${base}-alt-${Date.now().toString(36)}`);
+}
+
+/**
+ * 合并基础环境变量与账号覆盖项：在 Windows 上按变量名大小写不敏感去重，
+ * 避免产生如 codex_home 与 CODEX_HOME 同时进入子进程环境块的冲突。
+ */
+export function mergeProcessEnv(
+  baseEnv: NodeJS.ProcessEnv | Record<string, string | undefined>,
+  overrides: Record<string, string>,
+  caseInsensitive: boolean = process.platform === 'win32',
+): Record<string, string> {
+  const result: Record<string, string> = {};
+  const overrideKeys = caseInsensitive
+    ? new Set(Object.keys(overrides).map((k) => k.toUpperCase()))
+    : null;
+  for (const [key, val] of Object.entries(baseEnv)) {
+    if (val === undefined) continue;
+    if (overrideKeys && overrideKeys.has(key.toUpperCase())) continue;
+    result[key] = val;
+  }
+  for (const [key, val] of Object.entries(overrides)) {
+    result[key] = val;
+  }
+  return result;
+}
+
 /**
  * 生成账号对应的终端环境变量，并确保配置目录存在（Codex 在目录不存在时直接报错退出）。
- * 配置目录变量最后写入，附加环境变量无法覆盖它。只创建目录，不读取、不复制任何凭据。
+ * 配置目录变量最后写入，附加环境变量无法以任何大小写形式覆盖它。只创建目录，不读取、不复制任何凭据。
  */
 export function buildAccountEnv(account: unknown): { env: Record<string, string> } | { error: string } {
   const value = account as Partial<SessionAccount> | null;
@@ -44,15 +143,25 @@ export function buildAccountEnv(account: unknown): { env: Record<string, string>
     return { error: t('无法创建账号配置目录 {dir}：{reason}', { dir, reason: error instanceof Error ? error.message : String(error) }) };
   }
 
+  const targetVar = ACCOUNT_ENV_VARS[value.cliId];
+  const targetVarUpper = targetVar.toUpperCase();
   const env: Record<string, string> = {};
+  const seenKeys = new Map<string, string>();
   if (value.env && typeof value.env === 'object') {
     for (const [key, val] of Object.entries(value.env)) {
       if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key) || typeof val !== 'string' || val.includes('\0')) {
         return { error: t('账号的附加环境变量无效：{key}', { key }) };
       }
+      const upper = key.toUpperCase();
+      if (upper === targetVarUpper) continue;
+      if (process.platform === 'win32') {
+        const prev = seenKeys.get(upper);
+        if (prev && prev !== key) delete env[prev];
+        seenKeys.set(upper, key);
+      }
       env[key] = val;
     }
   }
-  env[ACCOUNT_ENV_VARS[value.cliId]] = dir;
+  env[targetVar] = dir;
   return { env };
 }

@@ -1,6 +1,7 @@
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 let cachedHomeDir = null;
+let cachedDefaultAccountDirs = null;
 
 contextBridge.exposeInMainWorld('electronAPI', {
   isWindowMaximized: () => ipcRenderer.invoke('window:is-maximized'),
@@ -17,7 +18,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   confirmWindowClose: () => ipcRenderer.send('window:confirm-close'),
   cancelWindowClose: () => ipcRenderer.send('window:cancel-close'),
   setCloseToTray: (enabled) => ipcRenderer.send('window:set-close-to-tray', enabled),
-  selectWorkspaceDirectory: (currentPath) => ipcRenderer.invoke('workspace:select-directory', currentPath),
+  selectWorkspaceDirectory: (currentPath, title) => ipcRenderer.invoke('workspace:select-directory', currentPath, title),
   selectWorkspaceBackgroundImage: (currentPath) => ipcRenderer.invoke('workspace:select-background-image', currentPath),
   readWorkspaceBackgroundImage: (filePath) => ipcRenderer.invoke('workspace:read-background-image', filePath),
   loadWorkspaceState: () => ipcRenderer.sendSync('state:load'),
@@ -50,6 +51,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
   getHomeDir: () => {
     if (cachedHomeDir === null) cachedHomeDir = ipcRenderer.sendSync('app:home-dir');
     return cachedHomeDir;
+  },
+  getDefaultAccountDirs: () => {
+    if (cachedDefaultAccountDirs === null) cachedDefaultAccountDirs = ipcRenderer.sendSync('app:default-account-dirs');
+    return cachedDefaultAccountDirs;
   },
   createSession: (options) => ipcRenderer.invoke('terminal:create', options),
   acknowledgeSession: (id, seq) => ipcRenderer.send('terminal:acknowledge', { id, seq }),
@@ -91,6 +96,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   refreshQuota: (cliId) => ipcRenderer.invoke('quota:refresh', cliId),
   setQuotaAccounts: (accounts) => ipcRenderer.invoke('quota:set-accounts', accounts),
   checkAccountLogin: (account) => ipcRenderer.invoke('account:login-status', account),
+  suggestAccountDir: (cliId, usedDirs) => ipcRenderer.invoke('account:suggest-dir', cliId, usedDirs),
+  inspectAccountDir: (dir) => ipcRenderer.invoke('account:inspect-dir', dir),
   setTitleBarOverlay: (opts) => ipcRenderer.send('window:set-title-bar-overlay', opts),
   getGitBranches: (paths) => ipcRenderer.invoke('git:branches', paths),
   listLocalGitBranches: (dir) => ipcRenderer.invoke('git:list-local-branches', dir),

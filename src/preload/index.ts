@@ -23,6 +23,7 @@ export interface CreateSessionOptions {
 }
 
 let cachedHomeDir: string | null = null;
+let cachedDefaultAccountDirs: Record<'codex' | 'claude' | 'kimi', string> | null = null;
 
 contextBridge.exposeInMainWorld('electronAPI', {
   isWindowMaximized: () => ipcRenderer.invoke('window:is-maximized'),
@@ -39,7 +40,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   confirmWindowClose: () => ipcRenderer.send('window:confirm-close'),
   cancelWindowClose: () => ipcRenderer.send('window:cancel-close'),
   setCloseToTray: (enabled: boolean) => ipcRenderer.send('window:set-close-to-tray', enabled),
-  selectWorkspaceDirectory: (currentPath?: string) => ipcRenderer.invoke('workspace:select-directory', currentPath),
+  selectWorkspaceDirectory: (currentPath?: string, title?: string) => ipcRenderer.invoke('workspace:select-directory', currentPath, title),
   selectWorkspaceBackgroundImage: (currentPath?: string) => ipcRenderer.invoke('workspace:select-background-image', currentPath),
   readWorkspaceBackgroundImage: (filePath: string) => ipcRenderer.invoke('workspace:read-background-image', filePath),
   listMusic: (dir?: string) => ipcRenderer.invoke('music:list', dir),
@@ -72,6 +73,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
   getHomeDir: () => {
     if (cachedHomeDir === null) cachedHomeDir = ipcRenderer.sendSync('app:home-dir') as string;
     return cachedHomeDir;
+  },
+  getDefaultAccountDirs: () => {
+    if (cachedDefaultAccountDirs === null) cachedDefaultAccountDirs = ipcRenderer.sendSync('app:default-account-dirs') as Record<'codex' | 'claude' | 'kimi', string>;
+    return cachedDefaultAccountDirs;
   },
 
   // PTY 终端管理
@@ -157,6 +162,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   refreshQuota: (cliId?: string) => ipcRenderer.invoke('quota:refresh', cliId),
   setQuotaAccounts: (accounts: Array<{ key: string; cliId: string; configDir: string }>) => ipcRenderer.invoke('quota:set-accounts', accounts),
   checkAccountLogin: (account: SessionAccount) => ipcRenderer.invoke('account:login-status', account),
+  suggestAccountDir: (cliId: 'codex' | 'claude' | 'kimi', usedDirs: string[]) => ipcRenderer.invoke('account:suggest-dir', cliId, usedDirs),
+  inspectAccountDir: (dir: string) => ipcRenderer.invoke('account:inspect-dir', dir),
   setTitleBarOverlay: (opts: { color: string; symbolColor: string; height: number; backgroundColor?: string }) => ipcRenderer.send('window:set-title-bar-overlay', opts),
   getGitBranches: (paths: string[]) => ipcRenderer.invoke('git:branches', paths),
   listLocalGitBranches: (dir: string) => ipcRenderer.invoke('git:list-local-branches', dir),

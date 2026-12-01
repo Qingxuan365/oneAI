@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef, Suspense, lazy } from 'react';
+import { createPortal } from 'react-dom';
 import { Sidebar } from './components/Sidebar';
 import { Topbar } from './components/Topbar';
 import { StatusBar } from './components/StatusBar';
@@ -17,7 +18,7 @@ import { version as appVersion } from '../../../package.json';
 import { BUILTIN_CLIS, MODEL_PICKER_COMMANDS, sortClisAlphabetically } from './clis';
 import { summaryFormatOf, formatAgo } from './taskSummary';
 import { ensureFolder, folderKey, folderName, groupRecent, historySessionKey, loadAppState, moveBefore, nextTaskTitle, orderedTasks, scheduleSaveAppState, tasksInFolder } from './workspaceState';
-import { accountCli, quotaKey, sanitizeAccounts, toSessionAccount } from './accounts';
+import { accountCli, homeDir, quotaKey, sanitizeAccounts, toSessionAccount } from './accounts';
 import { quotaCliOf, sanitizeCustomClis, toCliDef } from './customClis';
 import { sanitizeMusicStreams } from './musicStreams';
 import { dateLocale, isLanguage, setLanguage, systemLanguage, t } from './i18n';
@@ -1443,7 +1444,15 @@ export const App: React.FC = () => {
       void notify(t('无法登录'), t('本机未检测到 {name} 命令。', { name: cli?.name ?? account.cliId }));
       return;
     }
-    const result = await handleCreateTask(account.cliId, t('登录 {name}', { name: account.name }), cli.loginCommand, workspacePathRef.current, undefined, account.id);
+    let loginCwd = workspacePathRef.current;
+    if (window.electronAPI?.inspectAccountDir) {
+      const info = await window.electronAPI.inspectAccountDir(loginCwd).catch(() => null);
+      if (info && !info.isDirectory) {
+        const fallback = homeDir();
+        if (fallback && fallback !== '~') loginCwd = fallback;
+      }
+    }
+    const result = await handleCreateTask(account.cliId, t('登录 {name}', { name: account.name }), cli.loginCommand, loginCwd, undefined, account.id);
     if (result.success) setIsSettingsOpen(false);
     else void notify(t('登录任务启动失败'), result.error || t('终端启动失败'));
   }, [handleCreateTask, notify]);
@@ -2065,16 +2074,21 @@ ${entry.cwd}`}
           />
         </Suspense>
       )}
-      <Modal
-        isOpen={workReminderVisible}
-        onClose={() => setWorkReminderVisible(false)}
-        titleId="work-reminder-title"
-        title={t('休息提醒')}
-        widthClass="max-w-sm"
-        footer={<button type="button" autoFocus onClick={() => setWorkReminderVisible(false)} className="btn-primary">{t('知道了')}</button>}
-      >
-        <p className="text-ui leading-relaxed text-fg-muted">{workReminderText(workedHours)}</p>
-      </Modal>
+      {workReminderVisible && createPortal(
+        <div className="workbench-ui">
+          <Modal
+            isOpen
+            onClose={() => setWorkReminderVisible(false)}
+            titleId="work-reminder-title"
+            title={t('休息提醒')}
+            widthClass="max-w-sm"
+            footer={<button type="button" autoFocus onClick={() => setWorkReminderVisible(false)} className="btn-primary">{t('知道了')}</button>}
+          >
+            <p className="text-ui leading-relaxed text-fg-muted">{workReminderText(workedHours)}</p>
+          </Modal>
+        </div>,
+        document.body,
+      )}
       <ConfirmDialog options={confirmOptions} onResolve={resolveConfirm} />
     </div>
   );
