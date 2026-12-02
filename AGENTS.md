@@ -55,12 +55,14 @@ d:/GitHub/OneAI/
 │   │   ├── i18n.ts            # 主进程文案翻译（t()），语言由渲染进程通过 IPC 同步
 │   │   ├── file-preview.ts    # 文件预览与 Markdown / TXT 编辑：异步路径解析、读取与带原文冲突检查的保存，限制在任务 cwd 内（及粘贴/拖入图片白名单）
 │   │   ├── project-tree.ts    # 项目目录树：按层懒加载读取项目内目录（含实路径边界与符号链接防循环校验）
+│   │   ├── project-create.ts  # 新建项目目录、路径校验与可选 git init 初始化
 │   │   ├── music-library.ts   # 音乐：扫描本地音乐目录、经 oneai-music:// 流式协议（及兼容读取）提供本地音频，并把在线音乐的 .m3u / .pls 歌单展开成曲目（只接受 http(s)）
 │   │   ├── workspace-store.ts # 工作区状态落盘：启动同步读取，运行期异步串行原子写入，退出前兜底刷盘
 │   │   ├── workspace-background.ts # 工作区背景图片：通过原生文件对话框选择并校验本地图片（最大 15 MB），经 oneai-bg:// 只读流式协议（或单测回退 data URL）提供给渲染进程
 │   │   ├── window-state.ts    # 窗口状态落盘：尺寸、位置（含多屏越界保护）、最大化状态与上次主题底色 / 标题栏覆盖层色值
 │   │   ├── updater.ts         # 软件更新：基于 electron-updater 检测 GitHub Releases、应用内下载与重启覆盖安装（开发模式、便携版或缺少 latest.yml 时降级为 Releases API 检测并跳转浏览器下载）
-│   │   └── session-history.ts # 读取 Claude / Codex（含 archived_sessions 与 .jsonl.zst）/ Kimi 本机及多账号目录历史会话与恢复命令（按文件签名缓存）
+│   │   ├── sqlite-reader.ts   # 零依赖只读 SQLite + WAL 表扫描器（供 Antigravity 与 OpenCode 历史会话无锁读取）
+│   │   └── session-history.ts # 读取 Claude / Codex（含 archived_sessions 与 .jsonl.zst）/ Kimi（含多账号目录）以及 Antigravity / Pi / OpenCode 本机历史会话与恢复命令（按文件签名缓存）
 │   ├── preload/               # 预加载脚本（构建时由 vite.config.ts 自动校验两份接口键集合一致）
 │   │   ├── index.cjs          # 运行时实际加载的 preload，由 vite.config.ts 复制到 dist-electron/preload/
 │   │   └── index.ts           # 同一组接口的 TS 版本，不参与构建；修改接口时须与 index.cjs 同步
@@ -86,7 +88,8 @@ d:/GitHub/OneAI/
 │           ├── musicStreams.ts           # 在线音乐：id 生成、读取过滤与添加前校验
 │           ├── workspaceState.ts         # 文件夹树的状态：folderKey、排序、旧数据迁移、状态校验、最近任务归类与读写
 │           ├── accounts.ts               # 多账号：支持的 CLI 与登录命令、环境变量文本解析、账号校验
-│           ├── reviewPrompt.ts           # 任务右键「一键审核」：生成审核任务标题与单行代码审核提示词
+│           ├── reviewPrompt.ts           # 任务右键「一键审核」与「一键交接」：生成审核/交接任务标题与单行提示词
+│           ├── restReminderVoice.ts      # 工作时长休息提醒离线温柔女声播放、路径解析（1--12 小时与长时兜底）与试听控制
 │           ├── workGreeting.ts           # 工作时间段与四时段问候语计算、格式校验与时间区间预览
 │           ├── workspaceBackgrounds.ts   # 内置 6 套 macOS 风格壁纸（SVG data URL）与背景可见度 / 模糊度校验
 │           ├── previewHighlight.ts       # 文件预览语法高亮：按扩展名或文件名调用 highlight.js 分词并保留跨行作用域，跳过压缩单行与 > 1 MB 文件
@@ -99,6 +102,8 @@ d:/GitHub/OneAI/
 │           │   ├── TerminalViewport.tsx  # xterm.js 多实例保活容器；任务第一次被选中时才创建实例，WebGL 只保留最近显示的 8 个
 │           │   ├── TerminalSearchBar.tsx # 终端关键字搜索栏
 │           │   ├── NewTaskModal.tsx      # 新建 Task 弹窗（该 CLI 配置了账号时可选账号）
+│           │   ├── NewProjectModal.tsx   # 新建项目 / 打开已有文件夹弹窗（支持可选初始化 Git 仓库）
+│           │   ├── CliRadialPalette.tsx  # 文件夹「+」按钮的 CLI 径向轮盘选单（支持置顶、多账号与自定义新建）
 │           │   ├── PreviewMinimap.tsx    # 文件预览右侧的代码缩略图（canvas 绘制，滑块可点击 / 拖动；由设置 previewMinimap 控制）
 │           │   ├── FilePreviewPanel.tsx  # 终端右侧文件预览与 Markdown / TXT 编辑面板（Ctrl+单击终端路径打开，宽度可拖拽、持久化并支持双击重置）
 │           │   ├── HistoryModal.tsx      # 历史会话抽屉（顶栏右上角入口）：按日期分段，显示文件夹、分支与「已打开」

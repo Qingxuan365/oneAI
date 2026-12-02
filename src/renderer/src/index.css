@@ -769,6 +769,9 @@ html, body, #root {
   outline: 2px solid rgb(var(--color-accent) / 0.85);
   outline-offset: 1px;
 }
+.workbench-ui [data-rename-focused='true']:focus-visible {
+  outline: none;
+}
 
 ::selection {
   background: rgb(var(--color-accent) / 0.28);
@@ -839,8 +842,6 @@ html, body, #root {
     isolation: isolate;
     box-shadow:
       0 0 0 1px rgb(var(--color-accent) / 0.34),
-      0 0 14px -2px rgb(var(--color-accent) / 0.42),
-      0 0 22px -6px rgb(var(--color-violet) / 0.28),
       inset 0 1px 0 var(--glass-spec-top);
   }
 }
@@ -897,24 +898,34 @@ html, body, #root {
   0%, 15% { transform: translateX(0); }
   85%, 100% { transform: translateX(calc(var(--marquee-dist) * -1)); }
 }
-/* macOS 液态玻璃流动光束指示：顶栏扫光束与运行中任务卡片同步柔和主题色流光边框（不含卡片内部白色扫光） */
-@keyframes topbar-glass-sweep {
+/* 顶栏运行中指示：从正中间向左右两侧对称流动的两个纯净脉冲点（起步小 → 中段大 → 临近两侧变小） */
+@keyframes topbar-pulse-left {
   0% { transform: translateX(0%); }
-  100% { transform: translateX(240%); }
+  100% { transform: translateX(-100%); }
 }
-@keyframes task-neon-spin {
-  from { transform: translate(-50%, -50%) rotate(0deg); }
-  to { transform: translate(-50%, -50%) rotate(360deg); }
+@keyframes topbar-pulse-right {
+  0% { transform: translateX(0%); }
+  100% { transform: translateX(100%); }
 }
-@keyframes folder-task-circuit-flow {
-  from { stroke-dashoffset: var(--flow-from); }
-  to { stroke-dashoffset: var(--flow-to); }
+@keyframes topbar-pulse-size {
+  0% { transform: scaleX(0.22); opacity: 0; }
+  12% { transform: scaleX(0.55); opacity: 0.88; }
+  50% { transform: scaleX(1.45); opacity: 1; }
+  88% { transform: scaleX(0.5); opacity: 0.72; }
+  100% { transform: scaleX(0.22); opacity: 0; }
+}
+@keyframes folder-task-pulse-flow {
+  0% { stroke-dashoffset: var(--flow-from); opacity: 0; }
+  10% { opacity: 1; }
+  82% { opacity: 0.92; }
+  95% { stroke-dashoffset: var(--flow-to); opacity: 0; }
+  100% { stroke-dashoffset: var(--flow-to); opacity: 0; }
 }
 .topbar-neon-track {
   position: absolute;
   left: 0;
   right: 0;
-  top: calc(100% + 1px);
+  bottom: -1px;
   height: 2px;
   overflow: hidden;
   pointer-events: none;
@@ -922,113 +933,103 @@ html, body, #root {
   opacity: 0;
   transition: opacity 240ms ease;
 }
-.topbar-neon-track::before {
-  content: '';
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  height: 1px;
-  background: linear-gradient(90deg, transparent, rgb(var(--color-accent) / 0.26), rgb(var(--color-violet) / 0.38), rgb(var(--color-accent) / 0.26), transparent);
-}
 .topbar-neon-track.is-running {
   opacity: 1;
 }
-.topbar-neon-beam {
+.topbar-pulse-wing {
   position: absolute;
   top: 0;
+  width: 50%;
+  height: 2px;
+  overflow: hidden;
+  pointer-events: none;
+}
+.topbar-pulse-wing-left {
   left: 0;
-  width: 30%;
+}
+.topbar-pulse-wing-right {
+  left: 50%;
+}
+.topbar-neon-beam {
+  position: absolute;
+  inset: 0;
+}
+.topbar-neon-beam::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  width: 28px;
   height: 2px;
   border-radius: 9999px;
+  transform-origin: center center;
+  opacity: 0;
+}
+.topbar-neon-beam-left::after {
+  right: -14px;
   background: linear-gradient(
     90deg,
     transparent 0%,
-    rgb(var(--color-accent) / 0.35) 16%,
-    rgb(var(--color-accent) / 0.96) 45%,
-    rgb(var(--color-violet) / 0.95) 60%,
-    rgb(var(--color-accent) / 0.35) 84%,
+    color-mix(in srgb, white 32%, rgb(var(--color-accent))) 24%,
+    rgb(var(--color-accent)) 54%,
+    transparent 100%
+  );
+}
+.topbar-neon-beam-right::after {
+  left: -14px;
+  background: linear-gradient(
+    270deg,
+    transparent 0%,
+    color-mix(in srgb, white 32%, rgb(var(--color-accent))) 24%,
+    rgb(var(--color-accent)) 54%,
+    transparent 100%
+  );
+}
+:root[data-theme-mode='light'] .topbar-neon-beam-left::after {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgb(var(--color-accent)) 28%,
+    rgb(var(--color-accent) / 0.72) 56%,
+    transparent 100%
+  );
+}
+:root[data-theme-mode='light'] .topbar-neon-beam-right::after {
+  background: linear-gradient(
+    270deg,
+    transparent 0%,
+    rgb(var(--color-accent)) 28%,
+    rgb(var(--color-accent) / 0.72) 56%,
     transparent 100%
   );
 }
 .folder-task-rail-line {
-  stroke: rgb(var(--color-accent) / 0.24);
+  stroke: rgb(var(--color-accent) / 0.22);
   stroke-width: 1.25px;
-}
-.folder-task-neon-stop-a {
-  stop-color: rgb(var(--color-accent));
-}
-.folder-task-neon-stop-b {
-  stop-color: rgb(var(--color-violet));
-}
-.folder-task-neon-stop-c {
-  stop-color: rgb(var(--color-accent) / 0.95);
 }
 .folder-task-flow-beam {
   stroke-dashoffset: var(--flow-from);
+  opacity: 0;
 }
-.folder-task-flow-halo-outer {
-  stroke-width: 3.6px;
-  stroke-opacity: 0.45;
+.folder-task-pulse-tail {
+  stroke: rgb(var(--color-accent) / 0.45);
+  stroke-width: 2px;
 }
-.folder-task-flow-halo-inner {
-  stroke-width: 2.2px;
-  stroke-opacity: 0.65;
+.folder-task-pulse-dot {
+  stroke: color-mix(in srgb, white 28%, rgb(var(--color-accent)));
+  stroke-width: 1.8px;
 }
-.folder-task-flow-filament {
-  stroke: rgb(255 255 255 / 0.46);
-  stroke-width: 1px;
-}
-:root[data-theme-mode='light'] .folder-task-flow-halo-outer {
-  stroke-opacity: 0.28;
-}
-:root[data-theme-mode='light'] .folder-task-flow-halo-inner {
-  stroke-opacity: 0.44;
-}
-:root[data-theme-mode='light'] .folder-task-flow-filament {
-  stroke: rgb(var(--color-violet) / 0.55);
-  stroke-width: 1.05px;
+:root[data-theme-mode='light'] .folder-task-pulse-dot {
+  stroke: rgb(var(--color-accent));
 }
 .task-neon-ring {
   position: absolute;
   inset: 0;
   border-radius: inherit;
-  padding: 1.5px;
   pointer-events: none;
   z-index: 1;
-  overflow: hidden;
-  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
-  -webkit-mask-composite: xor;
-  mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
-  mask-composite: exclude;
 }
-/* 展开态任务卡片的流光由上方树状连线连续接管并环绕卡片，禁用旧的原地旋转环避免重叠 */
 .task-neon-ring-connected {
   opacity: 0;
-}
-.task-neon-ring-connected::before {
-  display: none;
-}
-.task-neon-ring::before {
-  content: '';
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  width: 240%;
-  aspect-ratio: 1 / 1;
-  transform: translate(-50%, -50%) rotate(0deg);
-  background: conic-gradient(
-    from 0deg,
-    rgb(var(--color-accent) / 0.22) 0deg,
-    rgb(var(--color-accent) / 0.95) 36deg,
-    rgb(var(--color-violet) / 0.96) 72deg,
-    rgb(var(--color-accent) / 0.32) 108deg,
-    rgb(var(--color-accent) / 0.18) 180deg,
-    rgb(var(--color-accent) / 0.95) 216deg,
-    rgb(var(--color-violet) / 0.96) 252deg,
-    rgb(var(--color-accent) / 0.32) 288deg,
-    rgb(var(--color-accent) / 0.22) 360deg
-  );
 }
 .cli-menu-neon-item {
   position: relative;
@@ -1061,21 +1062,85 @@ html, body, #root {
 .cli-menu-neon-item:focus-visible .cli-menu-neon-ring {
   opacity: 1;
 }
+
+/* 文件夹「+」圆形调色盘（中空圆角分瓣圆环，中性磨砂底色 + 主题强调色悬停） */
+@keyframes radial-palette-in {
+  from {
+    opacity: 0;
+    transform: scale(0.88);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+.radial-palette-enter {
+  transform-origin: center;
+}
 @media (prefers-reduced-motion: no-preference) {
-  .topbar-neon-track.is-running .topbar-neon-beam {
-    animation: topbar-glass-sweep 4s cubic-bezier(0.4, 0, 0.2, 1) infinite alternate;
+  .radial-palette-enter {
+    animation: radial-palette-in 150ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+}
+.radial-palette-svg {
+  filter: drop-shadow(0 12px 26px rgb(0 0 0 / 0.28)) drop-shadow(0 2px 6px rgb(0 0 0 / 0.14));
+}
+:root[data-theme-mode='light'] .radial-palette-svg {
+  filter: drop-shadow(0 10px 24px rgb(15 23 42 / 0.14)) drop-shadow(0 2px 6px rgb(15 23 42 / 0.08));
+}
+.radial-palette-sector {
+  fill: rgb(var(--color-elevated) / 0.92);
+  stroke: rgb(var(--color-line-strong) / 0.78);
+  stroke-width: 1.15;
+  transition: transform 150ms cubic-bezier(0.22, 1, 0.36, 1), fill 140ms ease, stroke 140ms ease, filter 150ms ease;
+}
+.radial-palette-sector[data-pinned='true'] {
+  stroke: rgb(var(--color-accent) / 0.45);
+}
+.radial-palette-sector[data-active='true'] {
+  fill: color-mix(in srgb, rgb(var(--color-accent)) 18%, rgb(var(--color-elevated) / 0.96));
+  stroke: rgb(var(--color-accent) / 0.85);
+  stroke-width: 1.45;
+  filter: drop-shadow(0 0 10px rgb(var(--color-accent) / 0.25));
+}
+.radial-palette-slot.cli-menu-neon-item {
+  position: absolute;
+  margin-inline: 0;
+  border-radius: 9999px;
+  background-color: transparent;
+}
+.radial-palette-slot.cli-menu-neon-item:hover,
+.radial-palette-slot.cli-menu-neon-item:focus-visible {
+  background-color: transparent;
+  box-shadow: none;
+}
+.radial-palette-slot .cli-menu-neon-ring {
+  border-color: transparent;
+  box-shadow: none;
+  background: radial-gradient(circle, rgb(var(--color-accent) / 0.16) 0%, transparent 72%);
+}
+.radial-palette-slot.cli-menu-neon-item:focus-visible .cli-menu-neon-ring {
+  border-color: rgb(var(--color-accent) / 0.55);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .topbar-neon-track.is-running .topbar-neon-beam-left {
+    animation: topbar-pulse-left 1.8s cubic-bezier(0.37, 0, 0.63, 1) infinite;
     will-change: transform;
   }
-  .task-neon-ring:not(.task-neon-ring-connected)::before {
-    animation: task-neon-spin 2.4s linear infinite;
+  .topbar-neon-track.is-running .topbar-neon-beam-right {
+    animation: topbar-pulse-right 1.8s cubic-bezier(0.37, 0, 0.63, 1) infinite;
     will-change: transform;
+  }
+  .topbar-neon-track.is-running .topbar-neon-beam::after {
+    animation: topbar-pulse-size 1.8s ease-in-out infinite;
+    will-change: transform, opacity;
   }
   .folder-task-flow-beam {
-    animation: folder-task-circuit-flow var(--flow-duration, 2.6s) linear infinite;
+    animation: folder-task-pulse-flow var(--flow-duration, 1.8s) cubic-bezier(0.22, 0.61, 0.36, 1) infinite;
   }
-  :root[data-window-focused='false'] .topbar-neon-track.is-running .topbar-neon-beam,
-  :root[data-window-focused='false'] .task-neon-ring::before,
-  :root[data-window-focused='false'] .folder-task-flow-beam {
+  :root[data-window-hidden='true'] .topbar-neon-track.is-running .topbar-neon-beam,
+  :root[data-window-hidden='true'] .topbar-neon-track.is-running .topbar-neon-beam::after,
+  :root[data-window-hidden='true'] .folder-task-flow-beam {
     animation-play-state: paused;
   }
   .marquee-text.is-overflow.is-playing { animation: marquee-slide var(--marquee-duration) linear infinite alternate; }
@@ -1088,13 +1153,11 @@ html, body, #root {
   .folder-task-rail-line { stroke: rgb(var(--color-accent) / 0.72); }
   .folder-task-flow-beam { display: none; }
   .topbar-neon-track.is-running .topbar-neon-beam {
-    width: 100%;
     transform: none;
-    opacity: 0.75;
   }
-  .task-neon-ring::before {
-    animation: none;
-    opacity: 0.9;
+  .topbar-neon-track.is-running .topbar-neon-beam::after {
+    transform: none;
+    opacity: 0.8;
   }
 }
 
@@ -1139,9 +1202,16 @@ html, body, #root {
 @container statusbar (max-width: 60rem) {
   .statusbar-sys-mem { display: none; }
 }
+@container statusbar-usage (max-width: 56rem) {
+  .quota-usage:has(.quota-handoff-hint) .quota-tokens-breakdown { display: none; }
+  .quota-usage:has(.quota-handoff-hint) .quota-tokens-compact { display: inline; }
+}
 @container statusbar-usage (max-width: 44rem) {
   .quota-tokens-breakdown { display: none; }
   .quota-tokens-compact { display: inline; }
+}
+@container statusbar-usage (max-width: 40rem) {
+  .quota-handoff-hint { display: none; }
 }
 @container statusbar (max-width: 50rem) {
   .quota-limits { gap: 0.75rem; }

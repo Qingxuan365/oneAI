@@ -19,6 +19,7 @@ import { setupWorkspaceStore } from './workspace-store';
 import { registerMusicScheme, setupMusicLibrary } from './music-library';
 import { allowPreviewFilePaths, isImageExtension, setupFilePreview } from './file-preview';
 import { setupProjectTree } from './project-tree';
+import { setupProjectCreate } from './project-create';
 import { registerBackgroundScheme, setupWorkspaceBackground } from './workspace-background';
 import { bindWindowState, loadWindowState, WindowStateTracker } from './window-state';
 import { getLanguage, setLanguage, t } from './i18n';
@@ -243,6 +244,7 @@ function setupIPC() {
   setupMusicLibrary(() => mainWindow);
   setupFilePreview();
   setupProjectTree();
+  setupProjectCreate();
   setupGitBranch();
   setupGitCommit();
   setupGitConflicts();

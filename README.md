@@ -21,7 +21,7 @@ Working with several AI coding CLIs usually means a pile of terminal windows. It
 - **Two-line status bar**: the top row shows task status, the active model, remaining 5-hour and weekly quota, and the clock. The bottom row shows session tokens, cache hit rate, cost, context usage, CPU, GPU, memory, and network speed.
 - **Multiple accounts**: run several Codex, Claude Code and Kimi Code accounts in parallel. An account is only a config directory plus environment variables, and OneAI never reads or copies your credentials.
 - **Analytics Dashboard**: sidebar Dashboard (`Ctrl + Shift + D`) with multi-range KPI cards, a rolling 12-month activity heatmap, token / cost / session trends, Top 5 drill-downs, token composition, multi-group live account quotas and a sortable model table (plus the legacy weekly usage panel via `Ctrl + Shift + U`), all read from local session records.
-- **Session history**: browse and resume past Claude Code, Codex and Kimi Code sessions.
+- **Session history**: browse and resume past Claude Code, Codex, Kimi Code, Antigravity, Pi and OpenCode sessions.
 - **Project tree & file preview**: open the right-side project directory tree drawer (`Ctrl + Shift + E`) to browse, filter and insert relative paths into the terminal, or Ctrl + click a path for a preview with syntax highlighting and a code minimap. Maximize the drawer to browse files beside their contents; UTF-8 Markdown and TXT files support source editing and saving with external-change conflict checks.
 - **Any CLI**: installed CLIs are detected from your `PATH`, and any other command can be added as a custom CLI.
 - **Appearance & ambiance**: macOS Liquid Glass visual design with three glass materials, 25 themes (light, dark, eye-care and editor palettes), 6 built-in macOS-style wallpapers or custom local backgrounds, and toggleable workspace rain & snow ambient effects.
@@ -37,14 +37,15 @@ Aider, Amp, Antigravity, Auggie, Claude Code, Cline, CodeBuddy, Codex, Continue,
 
 A CLI that is not listed can be added under Settings → CLI with a name and a start command. All CLIs run in a normal terminal. Extra features depend on each CLI's local session format:
 
-| | Quota | Task summary and history | Usage statistics | Multiple accounts |
-| --- | :---: | :---: | :---: | :---: |
-| Codex | yes | yes | yes | yes |
-| Claude Code | yes | yes | yes | yes |
-| Kimi Code | yes | yes | not yet | yes |
-| Antigravity | yes | | yes | |
-| Pi | | | yes | |
-| Other CLIs and custom CLIs | | | | |
+| | Quota | Task summary | Session history | Usage statistics | Multiple accounts |
+| --- | :---: | :---: | :---: | :---: | :---: |
+| Codex | yes | yes | yes | yes | yes |
+| Claude Code | yes | yes | yes | yes | yes |
+| Kimi Code | yes | yes | yes | not yet | yes |
+| Antigravity | yes | | yes | yes | |
+| Pi | | | yes | yes | |
+| OpenCode | | | yes | | |
+| Other CLIs and custom CLIs | | | | | |
 
 A custom CLI that wraps Claude Code, Codex or Kimi Code can set a "Session format" to show task summaries and the default account's quota in the status bar.
 

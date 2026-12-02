@@ -1,4 +1,5 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import type { FilePreviewChangeHunk } from '../types';
 
 /** 画布宽度（CSS px），约容纳 MAX_COLS 列；每行最高 MAX_ROW px，行数多时按可用高度等比压缩 */
 export const MINIMAP_WIDTH = 72;
@@ -13,6 +14,10 @@ interface PreviewMinimapProps {
   scrollRef: React.RefObject<HTMLElement>;
   /** 从终端点击 `文件:行号` 时需要标出的行（从 1 开始） */
   targetLine?: number;
+  /** Git 改动块，在缩略图上用绿/红色标出 */
+  changes?: FilePreviewChangeHunk[];
+  /** 搜索命中的 0-based 行号集合 */
+  searchMatchLines?: ReadonlySet<number>;
 }
 
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
@@ -27,7 +32,7 @@ function themeColor(name: string, alpha: number): string {
  * 类似 VS Code 的代码缩略图（minimap）：每行画成一排按缩进与长度排布的小色块，半透明滑块标出当前可见范围，
  * 点击或拖动滑块即可滚动预览。纯装饰与鼠标辅助，不参与键盘与读屏。
  */
-export const PreviewMinimap: React.FC<PreviewMinimapProps> = React.memo(({ lines, scrollRef, targetLine }) => {
+export const PreviewMinimap: React.FC<PreviewMinimapProps> = React.memo(({ lines, scrollRef, targetLine, changes, searchMatchLines }) => {
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [height, setHeight] = useState(0);
@@ -74,11 +79,29 @@ export const PreviewMinimap: React.FC<PreviewMinimapProps> = React.memo(({ lines
         context.fillRect((match.index ?? 0) * colWidth, i * rowHeight, match[0].length * colWidth, blockHeight);
       }
     }
+    if (changes && changes.length > 0) {
+      for (const hunk of changes) {
+        const y = (hunk.startLine - 1) * rowHeight;
+        const h = Math.max((hunk.endLine - hunk.startLine + 1) * rowHeight, 2);
+        const colorName = hunk.kind === 'delete' ? 'danger' : 'success';
+        context.fillStyle = themeColor(colorName, 0.24);
+        context.fillRect(0, y, MINIMAP_WIDTH, h);
+        context.fillStyle = themeColor(colorName, 0.9);
+        context.fillRect(0, y, 4, h);
+      }
+    }
+    if (searchMatchLines && searchMatchLines.size > 0) {
+      context.fillStyle = themeColor('warning', 0.9);
+      for (const lineIndex of searchMatchLines) {
+        if (lineIndex < 0 || lineIndex >= lines.length) continue;
+        context.fillRect(MINIMAP_WIDTH - 10, lineIndex * rowHeight, 10, Math.max(rowHeight, 2));
+      }
+    }
     if (targetLine && targetLine >= 1 && targetLine <= lines.length) {
       context.fillStyle = themeColor('accent', 0.95);
       context.fillRect(0, (targetLine - 1) * rowHeight, MINIMAP_WIDTH, Math.max(rowHeight, 2));
     }
-  }, [lines, rowHeight, contentHeight, targetLine, themeVersion]);
+  }, [lines, rowHeight, contentHeight, targetLine, changes, searchMatchLines, themeVersion]);
 
   // 滑块跟随预览内容的滚动位置与大小；内容没有溢出时不显示滑块
   useEffect(() => {

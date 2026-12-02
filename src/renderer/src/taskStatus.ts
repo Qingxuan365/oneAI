@@ -20,6 +20,11 @@ export const TASK_STATUS_META: Record<TaskStatus, { label: string; hint: string;
 const ANSI_SEQUENCE = /\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-?]*[ -/]*[@-~]|\x1b[@-Z\\-_]|\x1b[ -/]*[0-~]/g;
 export const hasVisibleOutput = (data: string) => data.replace(ANSI_SEQUENCE, '').replace(/[\x00-\x20\x7f]/g, '').length > 0;
 
+// xterm.js 在收到 CLI 的终端能力 / 颜色 / 光标位置查询时会自动通过 onData 回传协议应答；
+// 这些自动应答不是用户的手动输入，不应递增 inputVersion 导致一键交接 / 审核或模型切换被误取消。
+const TERMINAL_PROTOCOL_REPLY_RE = /^(?:\x1b\[[IO]|\x1b\[\??\d+;\d+R|\x1b\[[?>=][\d;]*c|\x1b\[\??[\d;]*n|\x1b\[[?>=]?[\d;]*\$?[uy]|\x1b\]\d+;[^\x07\x1b]*(?:\x07|\x1b\\)|\x1bP[^\x1b]*\x1b\\)+$/;
+export const isTerminalProtocolReply = (data: string) => data.length > 0 && TERMINAL_PROTOCOL_REPLY_RE.test(data);
+
 // 进程仍存活的状态（启动中、运行中、空闲、等待输入）
 export const isTaskAlive = (status: TaskStatus) => status === 'starting' || status === 'running' || status === 'idle' || status === 'waiting';
 

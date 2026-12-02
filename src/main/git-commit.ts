@@ -16,6 +16,7 @@ import { t } from './i18n';
 const runGitFile = promisify(execFile);
 const MAX_STATUS_ENTRIES = 1000;
 const MAX_UNTRACKED_DIFF_BYTES = 512 * 1024;
+const MAX_UNTRACKED_LINE_COUNT_FILES = 200;
 const GIT_READ_OPTS = { windowsHide: true, timeout: 10_000, maxBuffer: 4 * 1024 * 1024, encoding: 'utf8' as const };
 const GIT_COMMIT_TIMEOUT_MS = 60_000;
 
@@ -169,6 +170,103 @@ async function buildUntrackedDiff(repoRoot: string, relPath: string): Promise<st
   return header + lines.map((line) => `+${line}`).join('\n') + '\n';
 }
 
+export function parseGitDiffNumstat(stdout: string): { insertions: number; deletions: number } {
+  let insertions = 0;
+  let deletions = 0;
+  for (const line of stdout.split(/\r?\n/)) {
+    if (!line) continue;
+    const match = /^(\d+|-)\t(\d+|-)\t/.exec(line);
+    if (!match) continue;
+    if (match[1] !== '-') insertions += Number(match[1]);
+    if (match[2] !== '-') deletions += Number(match[2]);
+  }
+  return { insertions, deletions };
+}
+
+async function countUntrackedFileLines(repoRoot: string, untrackedPaths: string[]): Promise<number> {
+  let total = 0;
+  const limit = Math.min(untrackedPaths.length, MAX_UNTRACKED_LINE_COUNT_FILES);
+  for (let i = 0; i < limit; i++) {
+    const relPath = untrackedPaths[i];
+    try {
+      const fullPath = path.join(repoRoot, relPath);
+      const stat = await fs.promises.lstat(fullPath);
+      if (!stat.isFile() || stat.size === 0 || stat.size > MAX_UNTRACKED_DIFF_BYTES) continue;
+      const buf = await fs.promises.readFile(fullPath);
+      const probeLen = Math.min(buf.length, 8192);
+      let isBinary = false;
+      for (let j = 0; j < probeLen; j++) {
+        if (buf[j] === 0) {
+          isBinary = true;
+          break;
+        }
+      }
+      if (isBinary) continue;
+      let lines = 0;
+      for (let j = 0; j < buf.length; j++) {
+        if (buf[j] === 0x0a) lines++;
+      }
+      if (buf[buf.length - 1] !== 0x0a) lines++;
+      total += lines;
+    } catch {
+      // ignore unreadable or vanished untracked file
+    }
+  }
+  return total;
+}
+
+async function readGitDiffLineStats(repoRoot: string, entries: GitStatusEntry[]): Promise<{ insertions: number; deletions: number }> {
+  if (entries.length === 0) return { insertions: 0, deletions: 0 };
+  const untrackedPaths: string[] = [];
+  let hasTrackedChanges = false;
+  for (const entry of entries) {
+    if (entry.status === 'untracked') untrackedPaths.push(entry.path);
+    else hasTrackedChanges = true;
+  }
+
+  let insertions = 0;
+  let deletions = 0;
+  const tasks: Promise<void>[] = [];
+
+  if (hasTrackedChanges) {
+    tasks.push((async () => {
+      try {
+        if (await repoHasHead(repoRoot)) {
+          const { stdout } = await runGitFile('git', [
+            '--no-optional-locks', '-C', repoRoot, '--no-pager',
+            'diff', '--numstat', '--no-ext-diff', '--no-textconv', 'HEAD',
+          ], GIT_READ_OPTS);
+          const parsed = parseGitDiffNumstat(stdout);
+          insertions += parsed.insertions;
+          deletions += parsed.deletions;
+        } else {
+          const [cached, worktree] = await Promise.all([
+            runGitFile('git', ['--no-optional-locks', '-C', repoRoot, '--no-pager', 'diff', '--cached', '--numstat', '--no-ext-diff', '--no-textconv'], GIT_READ_OPTS)
+              .then((res) => parseGitDiffNumstat(res.stdout))
+              .catch(() => ({ insertions: 0, deletions: 0 })),
+            runGitFile('git', ['--no-optional-locks', '-C', repoRoot, '--no-pager', 'diff', '--numstat', '--no-ext-diff', '--no-textconv'], GIT_READ_OPTS)
+              .then((res) => parseGitDiffNumstat(res.stdout))
+              .catch(() => ({ insertions: 0, deletions: 0 })),
+          ]);
+          insertions += cached.insertions + worktree.insertions;
+          deletions += cached.deletions + worktree.deletions;
+        }
+      } catch {
+        // keep partial stats if git diff fails
+      }
+    })());
+  }
+
+  if (untrackedPaths.length > 0) {
+    tasks.push((async () => {
+      insertions += await countUntrackedFileLines(repoRoot, untrackedPaths);
+    })());
+  }
+
+  await Promise.all(tasks);
+  return { insertions, deletions };
+}
+
 export async function readGitStatus(dir: unknown): Promise<GitStatusResult> {
   if (typeof dir !== 'string' || !path.isAbsolute(dir)) {
     return { ok: false, error: t('无法读取 Git 状态') };
@@ -180,12 +278,15 @@ export async function readGitStatus(dir: unknown): Promise<GitStatusResult> {
       readGitBranch(repoRoot),
     ]);
     const { entries, hasConflicts } = parseGitStatusPorcelain(stdout);
+    const { insertions, deletions } = await readGitDiffLineStats(repoRoot, entries);
     const truncated = entries.length > MAX_STATUS_ENTRIES;
     return {
       ok: true,
       branch,
       entries: truncated ? entries.slice(0, MAX_STATUS_ENTRIES) : entries,
       hasConflicts,
+      insertions,
+      deletions,
       ...(truncated ? { truncated: true, totalCount: entries.length } : {}),
     };
   } catch (error) {

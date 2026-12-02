@@ -17,20 +17,22 @@ import { CliDef, CustomCli, FolderEntry, GitStatusResult, TaskSession, QuotaData
 import { version as appVersion } from '../../../package.json';
 import { BUILTIN_CLIS, MODEL_PICKER_COMMANDS, sortClisAlphabetically } from './clis';
 import { summaryFormatOf, formatAgo } from './taskSummary';
-import { ensureFolder, folderKey, folderName, groupRecent, historySessionKey, loadAppState, moveBefore, nextTaskTitle, orderedTasks, scheduleSaveAppState, tasksInFolder } from './workspaceState';
+import { ensureFolder, folderKey, folderName, groupRecent, historySessionKey, loadAppState, moveBefore, nextTaskTitle, orderedTasks, scheduleSaveAppState, suggestProjectParentDir, tasksInFolder } from './workspaceState';
 import { accountCli, homeDir, quotaKey, sanitizeAccounts, toSessionAccount } from './accounts';
 import { quotaCliOf, sanitizeCustomClis, toCliDef } from './customClis';
 import { sanitizeMusicStreams } from './musicStreams';
-import { dateLocale, isLanguage, setLanguage, systemLanguage, t } from './i18n';
+import { isLanguage, setLanguage, systemLanguage, t } from './i18n';
 import { quoteTerminalPath } from '../../shared/paths';
 import { THEME_MODE } from './themes';
 import { forgetUserActivity, getLastUserActivityAt, hasVisibleOutput, isTaskAlive, isUserEcho, startOutcome } from './taskStatus';
 import { playTaskDoneSound } from './taskDoneSound';
-import { buildReviewPrompt, buildReviewTaskTitle } from './reviewPrompt';
+import { playRestReminderVoice, stopRestReminderVoice } from './restReminderVoice';
+import { buildHandoffPrompt, buildHandoffTaskTitle, buildReviewPrompt, buildReviewTaskTitle } from './reviewPrompt';
 import { DEFAULT_GREETING_MESSAGES, DEFAULT_WORK_END_TIME, DEFAULT_WORK_START_TIME, normalizeTimeString, sanitizeGreetingMessages } from './workGreeting';
 
 // 低频弹窗与代码预览面板（含 highlight.js 词法表）按需异步分包加载，大幅减小首屏主包解析开销
 const NewTaskModal = lazy(() => import('./components/NewTaskModal').then((m) => ({ default: m.NewTaskModal })));
+const NewProjectModal = lazy(() => import('./components/NewProjectModal').then((m) => ({ default: m.NewProjectModal })));
 const SettingsModal = lazy(() => import('./components/SettingsModal').then((m) => ({ default: m.SettingsModal })));
 const OnboardingModal = lazy(() => import('./components/OnboardingModal').then((m) => ({ default: m.OnboardingModal })));
 const HistoryModal = lazy(() => import('./components/HistoryModal').then((m) => ({ default: m.HistoryModal })));
@@ -87,7 +89,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   pinnedCliIds: [],
 };
 
-const workReminderText = (hours: number) => t('主人，您已经工作 {n} 小时了，该休息一下了。', { n: hours });
+const workReminderText = (hours: number) => t('主人，您已经工作 {n} 小时啦，稍微起身活动一下、喝口水、休息一下吧。', { n: hours });
 const appOpenedAt = Date.now();
 // 状态点较快回到「空闲」；未读标记与提示音用更长的静默时间确认，避免长推理、工具调用间隙误报
 const IDLE_AFTER_MS = 4_000;
@@ -233,6 +235,10 @@ export const App: React.FC = () => {
   const [quotas, setQuotas] = useState<Record<string, QuotaData>>({});
   const [workReminderVisible, setWorkReminderVisible] = useState(false);
   const [isUpdateOpen, setIsUpdateOpen] = useState(false);
+  const [isNewProjectOpen, setIsNewProjectOpen] = useState(false);
+  const [lastProjectParent, setLastProjectParent] = useState<string>(() => {
+    try { return localStorage.getItem('oneai_last_project_parent') || ''; } catch { return ''; }
+  });
   const [updateState, setUpdateState] = useState<UpdateState>(() => ({
     phase: 'idle',
     currentVersion: appVersion,
@@ -403,10 +409,8 @@ export const App: React.FC = () => {
         const hours = nextCount * workReminderHours;
         setWorkedHours(hours);
         setWorkReminderVisible(true);
-        if (voiceReminderEnabledRef.current && 'speechSynthesis' in window) {
-          const utterance = new SpeechSynthesisUtterance(workReminderText(hours));
-          utterance.lang = dateLocale();
-          window.speechSynthesis.speak(utterance);
+        if (voiceReminderEnabledRef.current) {
+          void playRestReminderVoice(hours);
         }
         schedule();
       }, appOpenedAt + nextCount * interval - Date.now());
@@ -463,18 +467,13 @@ export const App: React.FC = () => {
   }, [resolvedTheme, resolvedGlass, hasWorkspaceBackground]);
 
   useEffect(() => {
-    const syncFocus = () => {
-      const focused = !document.hidden && (typeof document.hasFocus === 'function' ? document.hasFocus() : true);
-      document.documentElement.dataset.windowFocused = focused ? 'true' : 'false';
+    const syncHidden = () => {
+      document.documentElement.dataset.windowHidden = document.hidden ? 'true' : 'false';
     };
-    syncFocus();
-    window.addEventListener('focus', syncFocus);
-    window.addEventListener('blur', syncFocus);
-    document.addEventListener('visibilitychange', syncFocus);
+    syncHidden();
+    document.addEventListener('visibilitychange', syncHidden);
     return () => {
-      window.removeEventListener('focus', syncFocus);
-      window.removeEventListener('blur', syncFocus);
-      document.removeEventListener('visibilitychange', syncFocus);
+      document.removeEventListener('visibilitychange', syncHidden);
     };
   }, []);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
@@ -1264,13 +1263,32 @@ export const App: React.FC = () => {
     setNewTaskContext({ folderPath, cliId, accountId });
   }, []);
 
-  // 添加文件夹：只把文件夹加入侧栏，不结束任何已在运行的终端
+  // 添加文件夹：用于首次引导页直接选择已有文件夹
   const handleAddFolder = useCallback(async () => {
     const folder = await window.electronAPI?.selectWorkspaceDirectory?.(workspacePathRef.current);
     if (!folder) return;
     setFolders((prev) => ensureFolder(prev, folder, true));
     setLastFolder(folder);
   }, []);
+
+  // 打开新建项目弹窗（支持创建新目录或打开已有文件夹）
+  const handleOpenNewProject = useCallback(() => {
+    setIsNewProjectOpen(true);
+  }, []);
+
+  // 新建项目或打开已有文件夹成功：加入侧栏、更新默认目录并刷新 Git 分支
+  const handleProjectAdded = useCallback((folder: string, options?: { gitWarning?: string; rememberParentDir?: string }) => {
+    setFolders((prev) => ensureFolder(prev, folder, true));
+    setLastFolder(folder);
+    setGitBranchRevision((revision) => revision + 1);
+    if (options?.rememberParentDir) {
+      setLastProjectParent(options.rememberParentDir);
+      try { localStorage.setItem('oneai_last_project_parent', options.rememberParentDir); } catch {}
+    }
+    if (options?.gitWarning) {
+      void notify(t('项目已创建'), options.gitWarning);
+    }
+  }, [notify]);
 
   // 从侧栏移除文件夹：结束该文件夹里的全部终端并删除这些任务，历史会话不受影响
   const handleRemoveFolder = useCallback(async (folderPath: string) => {
@@ -1402,6 +1420,70 @@ export const App: React.FC = () => {
     void handleReviewTask(sourceTaskId, targetCliId, targetAccountId, prefetchedGitStatus);
   }, [handleReviewTask]);
 
+  // 一键交接：上下文较长时，在同一工作目录新建一个任务窗口，并在就绪后投递交接提示词继续推进未完成功能
+  const handleHandoffTask = useCallback(async (sourceTaskId: string, targetCliId: string, targetAccountId?: string, prefetchedGitStatus?: GitStatusResult | null) => {
+    const sourceTask = tasksRef.current.find((item) => item.id === sourceTaskId);
+    const targetCli = allClisRef.current.find((item) => item.id === targetCliId);
+    if (!sourceTask || !targetCli) return;
+    const lockKey = `handoff:${sourceTaskId}:${targetCliId}:${targetAccountId ?? ''}`;
+    if (quickCreatingRef.current.has(lockKey)) return;
+    quickCreatingRef.current.add(lockKey);
+    try {
+      const sourceCliName = allClisRef.current.find((item) => item.id === sourceTask.groupId)?.name;
+      const summary = summariesRef.current[sourceTask.id]?.text ?? null;
+      const gitStatus = prefetchedGitStatus !== undefined
+        ? prefetchedGitStatus
+        : await window.electronAPI?.readGitStatus?.(sourceTask.cwd).catch(() => null);
+      const branch = gitStatus && gitStatus.ok ? gitStatus.branch : null;
+      const changedFiles = gitStatus && gitStatus.ok ? gitStatus.entries.map((entry) => entry.path) : [];
+      const prompt = buildHandoffPrompt({
+        taskTitle: sourceTask.title,
+        sourceCliName,
+        summary,
+        branch,
+        changedFiles,
+      });
+      const handoffTitle = buildHandoffTaskTitle(sourceTask.title);
+      const result = await handleCreateTask(targetCli.id, handoffTitle, targetCli.defaultCommand, sourceTask.cwd, undefined, targetAccountId);
+      if (!result.success) {
+        await notify(t('任务启动失败'), t('{reason}。可以在接下来的窗口中修改启动命令或工作目录。', { reason: result.error || t('终端启动失败') }));
+        handleOpenNewTask(sourceTask.cwd, targetCli.id, targetAccountId);
+        return;
+      }
+      if (result.taskId) {
+        terminalViewportRef.current?.queuePromptOnReady(result.taskId, prompt);
+      }
+    } finally {
+      quickCreatingRef.current.delete(lockKey);
+    }
+  }, [handleCreateTask, handleOpenNewTask, notify]);
+
+  const [dismissedHandoffTaskIds, setDismissedHandoffTaskIds] = useState<ReadonlySet<string>>(() => new Set());
+  const handleDismissCurrentHandoffHint = useCallback(() => {
+    const taskId = activeTaskIdRef.current;
+    if (!taskId) return;
+    setDismissedHandoffTaskIds((prev) => {
+      if (prev.has(taskId)) return prev;
+      const next = new Set(prev);
+      next.add(taskId);
+      return next;
+    });
+  }, []);
+
+  const handleHandoffCurrentTask = useCallback(() => {
+    const task = tasksRef.current.find((item) => item.id === activeTaskIdRef.current);
+    if (!task || task.groupId === 'terminal') return;
+    const sameCli = visibleClisRef.current.find((cli) => cli.id === task.groupId && cli.id !== 'terminal');
+    const targetCli = sameCli ?? visibleClisRef.current.find((cli) => cli.id !== 'terminal');
+    if (!targetCli) return;
+    const targetAccountId = sameCli ? task.accountId : undefined;
+    void handleHandoffTask(task.id, targetCli.id, targetAccountId);
+  }, [handleHandoffTask]);
+
+  const handleHandoffTaskVoid = useCallback((sourceTaskId: string, targetCliId: string, targetAccountId?: string, prefetchedGitStatus?: GitStatusResult | null) => {
+    void handleHandoffTask(sourceTaskId, targetCliId, targetAccountId, prefetchedGitStatus);
+  }, [handleHandoffTask]);
+
   // 关闭具体子任务
   const handleCloseTask = useCallback(async (taskId: string, e?: React.MouseEvent) => {
     e?.stopPropagation();
@@ -1419,6 +1501,12 @@ export const App: React.FC = () => {
     }
 
     setTasks((prev) => prev.filter((t) => t.id !== taskId));
+    setDismissedHandoffTaskIds((prev) => {
+      if (!prev.has(taskId)) return prev;
+      const next = new Set(prev);
+      next.delete(taskId);
+      return next;
+    });
 
     if (activeTaskIdRef.current === taskId) {
       // 优先切到同一文件夹内的相邻任务，再回退到侧栏里的其他任务。
@@ -1603,6 +1691,9 @@ export const App: React.FC = () => {
   }, [handleCreateTask, handleSelectTask, notify]);
 
   const handleResumeHistoryVoid = useCallback((entry: HistoryEntry) => { void handleResumeHistory(entry); }, [handleResumeHistory]);
+  const handleHistoryEntriesChange = useCallback((entries: HistoryEntry[]) => {
+    setHistory((prev) => (sameHistoryEntries(prev, entries) ? prev : entries));
+  }, []);
 
   // 全局快捷键。在捕获阶段处理并阻止继续传播，避免同一按键再被 xterm 发往 CLI；
   // 只占用终端程序基本不用的组合（Ctrl+Tab、Ctrl+数字、Ctrl+Shift+字母、Ctrl+,）。
@@ -1686,7 +1777,7 @@ export const App: React.FC = () => {
         <div className="mt-2 flex items-center justify-center gap-2 text-ui text-fg-subtle" data-empty-folder-line>
           <span>{t('在「{name}」', { name: folderName(workspacePath) })}</span>
           {workspaceBranch && <span className="rounded-full border border-violet/30 bg-violet/10 px-1.5 text-2xs text-violet">{workspaceBranch}</span>}
-          <button type="button" onClick={handleAddFolderVoid} className="rounded px-1 text-xs text-accent hover:underline">{t('换文件夹')}</button>
+          <button type="button" onClick={handleOpenNewProject} className="rounded px-1 text-xs text-accent hover:underline" data-empty-new-project>{t('新建项目')}</button>
         </div>
         {recentForEmpty.length > 0 && (
           <div className="mt-5 text-left" data-empty-recent>
@@ -1747,11 +1838,12 @@ ${entry.cwd}`}
         </p>
       </div>
     );
-  }, [hasActiveTask, history, visibleClis, workspacePath, workspaceBranch, hasMissingRecommendedCli, settings.language, handleAddFolderVoid, handleOpenCliInstaller, handleResumeHistory, handleQuickNewTask, handleOpenNewTask]);
+  }, [hasActiveTask, history, visibleClis, workspacePath, workspaceBranch, hasMissingRecommendedCli, settings.language, handleOpenNewProject, handleOpenCliInstaller, handleResumeHistory, handleQuickNewTask, handleOpenNewTask]);
 
   // 低频弹窗与 Dashboard 首次打开前不加载分包、不挂载；首次打开后保持挂载交由显隐控制，保留内部状态
-  const everOpenedModalsRef = useRef({ newTask: false, history: false, usage: false, settings: false, fileTree: false, dashboard: false, update: false });
+  const everOpenedModalsRef = useRef({ newTask: false, newProject: false, history: false, usage: false, settings: false, fileTree: false, dashboard: false, update: false });
   if (isNewTaskOpen) everOpenedModalsRef.current.newTask = true;
+  if (isNewProjectOpen) everOpenedModalsRef.current.newProject = true;
   if (isHistoryOpen) everOpenedModalsRef.current.history = true;
   if (isUsageOpen) everOpenedModalsRef.current.usage = true;
   if (isSettingsOpen) everOpenedModalsRef.current.settings = true;
@@ -1808,7 +1900,7 @@ ${entry.cwd}`}
         recentFolders={recentFolders}
         activeTaskId={activeTaskId}
         isDashboardActive={isDashboardOpen}
-        onAddFolder={handleAddFolderVoid}
+        onAddFolder={handleOpenNewProject}
         onOpenDashboard={handleOpenDashboard}
         onOpenHome={handleOpenHome}
         onSelectTask={handleSelectTask}
@@ -1819,6 +1911,7 @@ ${entry.cwd}`}
         onCloseTask={handleCloseTask}
         onRenameTask={handleRenameTask}
         onReviewTask={handleReviewTaskVoid}
+        onHandoffTask={handleHandoffTaskVoid}
         onReorderTask={reorderTask}
         onRestartTask={handleRestartTask}
         onOpenFolder={handleOpenDirectory}
@@ -1923,6 +2016,16 @@ ${entry.cwd}`}
             onOpenModelPicker={activeTask && MODEL_PICKER_COMMANDS.has(activeTask.groupId) ? handleOpenModelPicker : undefined}
             modelPickerTaskId={activeTask?.id}
             modelPickerDisabled={!canOpenModelPicker(activeTask?.status)}
+            onHandoffTask={
+              !isDashboardOpen
+              && activeTask
+              && activeTask.groupId !== 'terminal'
+              && !dismissedHandoffTaskIds.has(activeTask.id)
+              && visibleClis.some((cli) => cli.id !== 'terminal')
+                ? handleHandoffCurrentTask
+                : undefined
+            }
+            onDismissHandoffHint={handleDismissCurrentHandoffHint}
             language={settings.language}
           />
         )}
@@ -1950,6 +2053,19 @@ ${entry.cwd}`}
         </Suspense>
       )}
 
+      {/* 新建项目弹窗（创建新项目目录或打开已有文件夹） */}
+      {everOpenedModalsRef.current.newProject && (
+        <Suspense fallback={null}>
+          <NewProjectModal
+            isOpen={isNewProjectOpen}
+            onClose={() => setIsNewProjectOpen(false)}
+            defaultParentDir={suggestProjectParentDir(workspacePath, folders, lastProjectParent)}
+            defaultExistingDir={workspacePath}
+            onProjectAdded={handleProjectAdded}
+          />
+        </Suspense>
+      )}
+
       {everOpenedModalsRef.current.history && (
         <Suspense fallback={null}>
           <HistoryModal
@@ -1957,6 +2073,7 @@ ${entry.cwd}`}
             onClose={() => setIsHistoryOpen(false)}
             onResume={handleResumeHistory}
             initialEntries={history}
+            onEntriesChange={handleHistoryEntriesChange}
             openHistoryIds={openHistoryIds}
             accounts={settings.accounts}
           />
@@ -2078,11 +2195,11 @@ ${entry.cwd}`}
         <div className="workbench-ui">
           <Modal
             isOpen
-            onClose={() => setWorkReminderVisible(false)}
+            onClose={() => { stopRestReminderVoice(); setWorkReminderVisible(false); }}
             titleId="work-reminder-title"
             title={t('休息提醒')}
             widthClass="max-w-sm"
-            footer={<button type="button" autoFocus onClick={() => setWorkReminderVisible(false)} className="btn-primary">{t('知道了')}</button>}
+            footer={<button type="button" autoFocus onClick={() => { stopRestReminderVoice(); setWorkReminderVisible(false); }} className="btn-primary">{t('知道了')}</button>}
           >
             <p className="text-ui leading-relaxed text-fg-muted">{workReminderText(workedHours)}</p>
           </Modal>

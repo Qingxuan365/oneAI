@@ -21,7 +21,7 @@ OneAI 把 Codex、Claude Code、Kimi Code、OpenCode 等 AI 编程 CLI 放进同
 - **底部两行状态栏**：上行显示任务状态、当前模型、5 小时及每周剩余额度和时钟。下行显示会话 Tokens、缓存命中率、费用、上下文占用，以及 CPU、GPU、内存和网速。
 - **多账号**：Codex、Claude Code、Kimi Code 可并行使用多个账号。账号只是「配置目录 + 环境变量」，OneAI 不读取、不复制你的登录凭据。
 - **用量分析数据面板**：侧栏「数据面板」入口（`Ctrl + Shift + D`，英文界面为 Dashboard）提供多时间区间 KPI 卡片、近 12 个月活跃热力图、Token / 费用 / 会话趋势图、Top 5 下钻、Token 构成、多分组实时账号配额与可排序模型明细表（仍保留 `Ctrl + Shift + U` 旧版本周用量面板），全部来自本机会话记录。
-- **历史会话**：浏览并恢复 Claude Code、Codex、Kimi Code 的历史会话。
+- **历史会话**：浏览并恢复 Claude Code、Codex、Kimi Code、Antigravity、Pi、OpenCode 的历史会话。
 - **项目目录树与文件预览**：顶栏右侧可展开项目目录树抽屉（`Ctrl + Shift + E`）浏览、筛选并向终端插入相对路径；单击文件或在终端按住 Ctrl 单击路径，即可预览文件，支持语法高亮并带代码缩略图；目录树可最大化至右侧工作区，左侧浏览文件、右侧查看内容，UTF-8 Markdown 和 TXT 文件支持源码编辑、保存与外部修改冲突检查。
 - **任意 CLI**：按 `PATH` 自动检测已安装的 CLI，其他命令可添加为自定义 CLI。
 - **外观与氛围**：macOS Liquid Glass 液态玻璃界面，提供三档玻璃材质、25 个主题（浅色、深色、护眼与编辑器配色）、6 套内置 macOS 风格壁纸 / 自定义本地背景，以及可独立开关的工作区雨雪氛围效果。
@@ -37,14 +37,15 @@ Aider、Amp、Antigravity、Auggie、Claude Code、Cline、CodeBuddy、Codex、C
 
 不在清单里的 CLI，可在「设置 → CLI」填写名称和启动命令添加。所有 CLI 都在普通终端里运行，额外功能取决于各 CLI 的本机会话格式：
 
-| | 额度 | 任务摘要与历史会话 | 用量统计 | 多账号 |
-| --- | :---: | :---: | :---: | :---: |
-| Codex | 支持 | 支持 | 支持 | 支持 |
-| Claude Code | 支持 | 支持 | 支持 | 支持 |
-| Kimi Code | 支持 | 支持 | 暂不支持 | 支持 |
-| Antigravity | 支持 | | 支持 | |
-| Pi | | | 支持 | |
-| 其他 CLI 与自定义 CLI | | | | |
+| | 额度 | 任务摘要 | 历史会话 | 用量统计 | 多账号 |
+| --- | :---: | :---: | :---: | :---: | :---: |
+| Codex | 支持 | 支持 | 支持 | 支持 | 支持 |
+| Claude Code | 支持 | 支持 | 支持 | 支持 | 支持 |
+| Kimi Code | 支持 | 支持 | 支持 | 暂不支持 | 支持 |
+| Antigravity | 支持 | | 支持 | 支持 | |
+| Pi | | | 支持 | 支持 | |
+| OpenCode | | | 支持 | | |
+| 其他 CLI 与自定义 CLI | | | | | |
 
 包装 Claude Code、Codex 或 Kimi Code 的自定义 CLI，可设置「会话格式」来显示任务摘要和状态栏里默认账号的额度。
 

@@ -11,6 +11,9 @@ const CLI_LABELS: Record<string, string> = {
   claude: 'Claude Code',
   codex: 'Codex',
   kimi: 'Kimi Code',
+  agy: 'Antigravity',
+  pi: 'Pi',
+  opencode: 'OpenCode',
 };
 
 const cliLabel = (cliId: string) => CLI_LABELS[cliId] ?? cliId;
@@ -39,11 +42,13 @@ interface HistoryModalProps {
   openHistoryIds?: ReadonlySet<string>;
   /** 主界面已持有的历史会话快照：打开抽屉时先立即呈现，再静默刷新最新列表 */
   initialEntries?: HistoryEntry[];
+  /** 历史列表刷新或删除后同步回主界面，避免侧栏「最近任务」与下次打开抽屉显示旧缓存 */
+  onEntriesChange?: (entries: HistoryEntry[]) => void;
   /** 已配置的多账号目录（一并纳入历史会话扫描与恢复） */
   accounts?: Array<{ id: string; name: string; cliId: string; configDir: string }>;
 }
 
-export const HistoryModal: React.FC<HistoryModalProps> = ({ isOpen, onClose, onResume, openHistoryIds, initialEntries, accounts }) => {
+export const HistoryModal: React.FC<HistoryModalProps> = ({ isOpen, onClose, onResume, openHistoryIds, initialEntries, onEntriesChange, accounts }) => {
   const [entries, setEntries] = useState<HistoryEntry[]>(initialEntries ?? []);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -65,6 +70,7 @@ export const HistoryModal: React.FC<HistoryModalProps> = ({ isOpen, onClose, onR
       .then((list) => {
         if (!active) return;
         setEntries(list);
+        onEntriesChange?.(list);
         // 目录上的 Git 分支（只读 .git/HEAD），最多读 64 个不同目录
         const dirs = [...new Set(list.map((entry) => entry.cwd))].slice(0, 64);
         void window.electronAPI.getGitBranches?.(dirs).then((result) => {
@@ -107,9 +113,15 @@ export const HistoryModal: React.FC<HistoryModalProps> = ({ isOpen, onClose, onR
       await window.electronAPI.deleteSessionHistory(targets.map(({ cliId, id, accountId }) => ({ cliId, id, ...(accountId ? { accountId } : {}) })));
       const fresh = await window.electronAPI.listSessionHistory(accounts);
       setEntries(fresh);
+      onEntriesChange?.(fresh);
       const stillThere = new Set(fresh.map(entryKey));
-      const failed = targets.filter((entry) => stillThere.has(entryKey(entry))).length;
-      if (failed > 0) setError(t('{n} 条会话删除失败', { n: failed }));
+      const failedTargets = targets.filter((entry) => stillThere.has(entryKey(entry)));
+      if (failedTargets.length > 0) {
+        const hasActiveHint = failedTargets.some((entry) => entry.cliId === 'agy' || openHistoryIds?.has(entryKey(entry)));
+        setError(hasActiveHint
+          ? t('{n} 条会话删除失败（正在运行中的会话需先关闭后再删除）', { n: failedTargets.length })
+          : t('{n} 条会话删除失败', { n: failedTargets.length }));
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : t('删除历史会话失败'));
     } finally {
@@ -158,25 +170,25 @@ export const HistoryModal: React.FC<HistoryModalProps> = ({ isOpen, onClose, onR
           <div className="flex justify-end">
             {confirmAll ? (
               <span className="flex items-center gap-1.5">
-                <button type="button" disabled={deleting} onClick={() => removeEntries(visible)} className={`${small} border-danger/60 bg-danger/10 text-danger hover:bg-danger/20`}>{t('确认删除 {n} 条（同时删除本机会话文件）', { n: visible.length })}</button>
-                <button type="button" onClick={() => setConfirmAll(false)} className={`${small} border-line text-fg-muted hover:bg-hover`}>{t('取消')}</button>
+                <button type="button" disabled={deleting} onClick={() => removeEntries(visible)} className={`${small} border-danger/60 bg-danger/10 text-danger hover:bg-danger/20`}>{deleting ? t('正在删除…') : t('确认删除 {n} 条（同时删除本机会话文件）', { n: visible.length })}</button>
+                <button type="button" disabled={deleting} onClick={() => setConfirmAll(false)} className={`${small} border-line text-fg-muted hover:bg-hover`}>{t('取消')}</button>
               </span>
             ) : (
-              <button type="button" onClick={() => { setPendingKey(null); setConfirmAll(true); }} className={`${small} flex items-center gap-1 border-line text-fg-subtle hover:bg-hover hover:text-danger`}>
+              <button type="button" disabled={deleting} onClick={() => { setPendingKey(null); setConfirmAll(true); }} className={`${small} flex items-center gap-1 border-line text-fg-subtle hover:bg-hover hover:text-danger`}>
                 <Trash2 size={12} />{t('删除列表中全部')}
               </button>
             )}
           </div>
         )}
+        {error && <p role="alert" className="rounded-md border border-danger/30 bg-danger/10 px-3 py-2 text-xs text-danger">{error}</p>}
       </div>
 
       <div className="min-h-[12rem] flex-1 overflow-y-auto p-2">
         {loading && <p className="p-8 text-center text-sm text-fg-subtle">{t('正在读取…')}</p>}
-        {error && <p role="alert" className="p-4 text-center text-sm text-danger">{error}</p>}
         {!loading && !error && visible.length === 0 && (
           <div className="p-8 text-center text-sm text-fg-subtle">
             <p>{entries.length === 0 ? t('还没有历史会话') : t('没有符合条件的会话')}</p>
-            {entries.length === 0 && <p className="mt-1.5 text-xs text-fg-faint">{t('只读取 Claude Code、Codex、Kimi Code 的本机会话，其他 CLI 暂无可读的历史。')}</p>}
+            {entries.length === 0 && <p className="mt-1.5 text-xs text-fg-faint">{t('只读取 Claude Code、Codex、Kimi Code、Antigravity、Pi、OpenCode 的本机会话，其他 CLI 暂无可读的历史。')}</p>}
           </div>
         )}
         {visible.map((entry, index) => {
@@ -216,12 +228,13 @@ export const HistoryModal: React.FC<HistoryModalProps> = ({ isOpen, onClose, onR
               </button>
               {confirming ? (
                 <span className="flex shrink-0 items-center gap-1.5 pr-2">
-                  <button type="button" disabled={deleting} onClick={() => removeEntries([entry])} className={`${small} border-danger/60 bg-danger/10 text-danger hover:bg-danger/20`}>{t('确认删除')}</button>
-                  <button type="button" onClick={() => setPendingKey(null)} className={`${small} border-line text-fg-muted hover:bg-elevated`}>{t('取消')}</button>
+                  <button type="button" disabled={deleting} onClick={() => removeEntries([entry])} className={`${small} border-danger/60 bg-danger/10 text-danger hover:bg-danger/20`}>{deleting ? t('正在删除…') : t('确认删除')}</button>
+                  <button type="button" disabled={deleting} onClick={() => setPendingKey(null)} className={`${small} border-line text-fg-muted hover:bg-elevated`}>{t('取消')}</button>
                 </span>
               ) : (
                 <button
                   type="button"
+                  disabled={deleting}
                   onClick={() => { setConfirmAll(false); setPendingKey(key); }}
                   aria-label={t('删除该会话')}
                   title={t('删除该会话')}

@@ -11,9 +11,11 @@ export interface LoginStatus {
   detail?: string;           // 可显示的补充信息，如 Claude 返回的邮箱；无则缺省
 }
 
+export type HistoryCliId = 'claude' | 'codex' | 'kimi' | 'agy' | 'pi' | 'opencode';
+
 export interface HistoryEntry {
   id: string;
-  cliId: 'claude' | 'codex' | 'kimi';
+  cliId: HistoryCliId;
   title: string;
   cwd: string;
   updatedAt: number;
@@ -170,10 +172,42 @@ export interface SystemStats {
   netDownBytesPerSec: number | null;
 }
 
+export interface FilePreviewChangeHunk {
+  /** 1-based 锚定行号（滚动定位用） */
+  startLine: number;
+  /** 1-based 新增/修改结束行号（纯删除时与 startLine 相等） */
+  endLine: number;
+  kind: 'change' | 'delete';
+  /** 删除旧行应插入到新文件哪一行之前（1-based；等于 totalLines + 1 表示插在文件末尾） */
+  insertBeforeLine?: number;
+  /** 该修改块中被删除的旧代码行（不含前缀 '-'） */
+  deletedLines?: string[];
+}
+
 export type FilePreviewResult =
-  | { kind: 'text'; path: string; size: number; content: string }
+  | { kind: 'text'; path: string; size: number; content: string; changes?: FilePreviewChangeHunk[] }
   | { kind: 'image'; path: string; size: number; dataUrl: string }
   | { kind: 'binary' | 'too-large' | 'error'; path: string; size?: number; message?: string };
+
+export interface CreateProjectOptions {
+  parentDir: string;
+  name: string;
+  initGit?: boolean;
+}
+
+export interface CreateProjectResult {
+  ok: boolean;
+  path?: string;
+  gitInitialized?: boolean;
+  gitWarning?: string;
+  error?: string;
+}
+
+export interface ValidateWorkspaceDirectoryResult {
+  ok: boolean;
+  path?: string;
+  error?: string;
+}
 
 export type WorkspaceBackgroundImageResult =
   | { ok: true; path: string; dataUrl: string }
@@ -224,6 +258,8 @@ export type GitStatusResult =
       hasConflicts: boolean;
       truncated?: boolean;
       totalCount?: number;
+      insertions?: number;
+      deletions?: number;
     }
   | { ok: false; error: string };
 

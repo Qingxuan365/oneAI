@@ -19,6 +19,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   cancelWindowClose: () => ipcRenderer.send('window:cancel-close'),
   setCloseToTray: (enabled) => ipcRenderer.send('window:set-close-to-tray', enabled),
   selectWorkspaceDirectory: (currentPath, title) => ipcRenderer.invoke('workspace:select-directory', currentPath, title),
+  createProject: (options) => ipcRenderer.invoke('workspace:create-project', options),
+  validateWorkspaceDirectory: (dir) => ipcRenderer.invoke('workspace:validate-directory', dir),
   selectWorkspaceBackgroundImage: (currentPath) => ipcRenderer.invoke('workspace:select-background-image', currentPath),
   readWorkspaceBackgroundImage: (filePath) => ipcRenderer.invoke('workspace:read-background-image', filePath),
   loadWorkspaceState: () => ipcRenderer.sendSync('state:load'),

@@ -1,12 +1,104 @@
 import { app, ipcMain } from 'electron';
+import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { promisify, TextDecoder } from 'node:util';
 import { isPathInside, isSamePath, normalizePathKey } from './fs-utils';
-import type { FilePreviewResult } from '../shared/types';
+import type { FilePreviewChangeHunk, FilePreviewResult } from '../shared/types';
 import { t } from './i18n';
-import { TextDecoder } from 'node:util';
 
-export type { FilePreviewResult };
+export type { FilePreviewChangeHunk, FilePreviewResult };
+
+const runGitFile = promisify(execFile);
+const GIT_DIFF_OPTS = { windowsHide: true, timeout: 2500, maxBuffer: 2 * 1024 * 1024, encoding: 'utf8' as const };
+const MAX_CHANGE_HUNKS = 200;
+const MAX_HUNK_DELETED_LINES = 200;
+const MAX_TOTAL_DELETED_LINES = 1000;
+
+/** 解析 `git diff -U0` 的 hunk 头与被删除旧行，提取新文件中的修改/删除锚定范围（1-based）。 */
+export function parseDiffChangeHunks(diffStdout: string, totalLines?: number): FilePreviewChangeHunk[] {
+  const hunks: FilePreviewChangeHunk[] = [];
+  let current: FilePreviewChangeHunk | null = null;
+  let totalDeleted = 0;
+  const clampLine = (line: number) => {
+    const safe = Math.max(1, line);
+    return totalLines && totalLines > 0 ? Math.min(totalLines, safe) : safe;
+  };
+  for (const rawLine of diffStdout.split(/\r?\n/)) {
+    if (rawLine.startsWith('@@ ')) {
+      const match = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/.exec(rawLine);
+      if (!match) { current = null; continue; }
+      if (hunks.length >= MAX_CHANGE_HUNKS) { current = null; break; }
+      const newStart = Number(match[1]);
+      const newCount = match[2] === undefined ? 1 : Number(match[2]);
+      if (newCount === 0) {
+        const anchor = clampLine(newStart);
+        const insertBeforeLine = newStart <= 0 ? 1 : newStart + 1;
+        current = { startLine: anchor, endLine: anchor, kind: 'delete', insertBeforeLine };
+      } else {
+        const startLine = clampLine(newStart);
+        const endLine = clampLine(newStart + newCount - 1);
+        current = { startLine, endLine: Math.max(startLine, endLine), kind: 'change', insertBeforeLine: startLine };
+      }
+      hunks.push(current);
+      continue;
+    }
+    if (!current) continue;
+    if (rawLine.startsWith('diff --git ') || rawLine.startsWith('--- ') || rawLine.startsWith('+++ ')) {
+      current = null;
+      continue;
+    }
+    if (rawLine.startsWith('-') && totalDeleted < MAX_TOTAL_DELETED_LINES) {
+      if (!current.deletedLines) current.deletedLines = [];
+      if (current.deletedLines.length < MAX_HUNK_DELETED_LINES) {
+        current.deletedLines.push(rawLine.slice(1));
+        totalDeleted++;
+      }
+    }
+  }
+  return hunks;
+}
+
+function findGitDirRoot(startDir: string): string | null {
+  let current = path.resolve(startDir);
+  while (true) {
+    try {
+      if (fs.existsSync(path.join(current, '.git'))) return current;
+    } catch {
+      return null;
+    }
+    const parent = path.dirname(current);
+    if (parent === current) return null;
+    current = parent;
+  }
+}
+
+async function readPreviewFileChanges(targetPath: string, totalLines: number): Promise<FilePreviewChangeHunk[] | undefined> {
+  const gitRoot = findGitDirRoot(path.dirname(targetPath));
+  if (!gitRoot) return undefined;
+  const relPath = path.relative(gitRoot, targetPath).replace(/\\/g, '/');
+  if (!relPath || relPath.startsWith('../') || relPath === '..') return undefined;
+  try {
+    const { stdout } = await runGitFile('git', [
+      '--no-optional-locks', '-C', gitRoot, '--no-pager', '--literal-pathspecs',
+      'diff', '-U0', '--no-ext-diff', '--no-textconv', '--no-color', 'HEAD', '--', relPath,
+    ], GIT_DIFF_OPTS);
+    const hunks = parseDiffChangeHunks(stdout, totalLines);
+    return hunks.length > 0 ? hunks : undefined;
+  } catch {
+    // 无 HEAD（首次提交前）时退回暂存区 diff，忽略非仓库或其他 Git 异常
+    try {
+      const { stdout } = await runGitFile('git', [
+        '--no-optional-locks', '-C', gitRoot, '--no-pager', '--literal-pathspecs',
+        'diff', '--cached', '-U0', '--no-ext-diff', '--no-textconv', '--no-color', '--', relPath,
+      ], GIT_DIFF_OPTS);
+      const hunks = parseDiffChangeHunks(stdout, totalLines);
+      return hunks.length > 0 ? hunks : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+}
 
 const MAX_TEXT_BYTES = 1024 * 1024;
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
@@ -92,7 +184,10 @@ export async function readPreview(cwd: string, candidate: string): Promise<FileP
     if (size > MAX_TEXT_BYTES) return { kind: 'too-large', path: target, size };
     const buffer = await fs.promises.readFile(target);
     if (buffer.subarray(0, 8192).includes(0)) return { kind: 'binary', path: target, size };
-    return { kind: 'text', path: target, size, content: buffer.toString('utf8') };
+    const content = buffer.toString('utf8');
+    const totalLines = content.length === 0 ? 1 : content.replace(/\r\n?/g, '\n').split('\n').length;
+    const changes = await readPreviewFileChanges(target, totalLines);
+    return { kind: 'text', path: target, size, content, ...(changes ? { changes } : {}) };
   } catch (error) {
     return { kind: 'error', path: target, message: error instanceof Error ? error.message : String(error) };
   }

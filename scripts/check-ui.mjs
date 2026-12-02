@@ -65,7 +65,7 @@ await build({
       onCliInstallEvent: (cb) => { window.cliInstallListeners.add(cb); return () => window.cliInstallListeners.delete(cb); },
       writeClipboardText: async (text) => { window.events.push('copy:' + text); },
       openExternal: async (url) => { window.events.push('open:' + url); },
-      listSessionHistory: async (accounts) => { const h = (id, cliId, title, cwd, ago, extra = {}) => ({ id, cliId, title, cwd, updatedAt: Date.now() - ago, command: 'x', ...extra }); const base = [h('h1', 'codex', 'Today one', 'D:/GitHub/OneAI', 60000), h('h2', 'claude', 'Yesterday one', 'D:/plan', Date.now() - (new Date().setHours(0, 0, 0, 0) - 3600000 * 2)), h('h2', 'kimi', 'Old one', 'D:/old', 10 * 86400000)]; return Array.isArray(accounts) && accounts.length ? [h('h-acc', 'codex', 'Account session', 'D:/acc', 30000, { accountId: accounts[0].id, accountName: accounts[0].name }), ...base] : base; },
+      listSessionHistory: async (accounts) => { const h = (id, cliId, title, cwd, ago, extra = {}) => ({ id, cliId, title, cwd, updatedAt: Date.now() - ago, command: 'x', ...extra }); const base = [h('h1', 'codex', 'Today one', 'D:/GitHub/OneAI', 60000), h('h-agy', 'agy', 'Agy session', 'D:/agy-demo', 90000), h('h-pi', 'pi', 'Pi session', 'D:/pi-demo', 120000), h('h-oc', 'opencode', 'OpenCode session', 'D:/opencode-demo', 150000), h('h2', 'claude', 'Yesterday one', 'D:/plan', Date.now() - (new Date().setHours(0, 0, 0, 0) - 3600000 * 2)), h('h2', 'kimi', 'Old one', 'D:/old', 10 * 86400000)]; return Array.isArray(accounts) && accounts.length ? [h('h-acc', 'codex', 'Account session', 'D:/acc', 30000, { accountId: accounts[0].id, accountName: accounts[0].name }), ...base] : base; },
       getGitBranches: async (dirs) => Object.fromEntries(dirs.map((d) => [d, d === 'D:/GitHub/OneAI' ? 'main' : null])),
       getUsageStats: async () => window.usageFixture(window.usageEmpty),
       getDashboardStats: async () => window.dashboardFixture(window.dashboardEmpty),
@@ -175,7 +175,10 @@ await build({
           onOpenSearch={() => window.events.push('search')}
           onClearScreen={() => {}} onRestartSession={async () => {}} onExportLogs={async () => ({ success: true })} onOpenHistory={() => {}} onToggleFileTree={() => window.events.push('file-tree')} />
           <div className="flex-1" />
-          <StatusBar quota={quota} showQuota taskTitle="Task 1" taskStatus={status} dateVisible={!window.hideDate} onRefreshQuota={async () => {}} language={getLanguage()} /></div>
+          <StatusBar quota={quota} showQuota taskTitle="Task 1" taskStatus={status} dateVisible={!window.hideDate} onRefreshQuota={async () => {}}
+            onHandoffTask={() => window.events.push('statusbar-handoff')}
+            onDismissHandoffHint={() => window.events.push('statusbar-handoff-dismiss')}
+            language={getLanguage()} /></div>
       </div>));
       window.pushStats?.(window.fakeStats);
     };
@@ -233,6 +236,7 @@ await build({
           onNewTask={(p, cli, acc) => window.events.push('quick:' + p + ':' + cli + (acc ? ':' + acc : ''))} onCustomNewTask={(p) => window.events.push('custom:' + p)}
           onCloseTask={(id) => window.events.push('close:' + id)} onRenameTask={() => {}}
           onReviewTask={(taskId, cliId, acc) => window.events.push('review:' + taskId + ':' + cliId + (acc ? ':' + acc : ''))}
+          onHandoffTask={(taskId, cliId, acc) => window.events.push('handoff:' + taskId + ':' + cliId + (acc ? ':' + acc : ''))}
           onReorderTask={(s, t) => window.events.push('reorder:' + s + '>' + t)}
           onRestartTask={(id) => window.events.push('restart:' + id)} onOpenFolder={(p) => window.events.push('open:' + p)} onRemoveFolder={(p) => window.events.push('remove:' + p)}
           onResumeHistory={(e) => window.events.push('resume:' + e.id)} onOpenHistory={() => window.events.push('history')}
@@ -328,7 +332,7 @@ await build({
         </div>
       </div>));
     };
-    window.drawHistory = (open, accounts) => flushSync(() => root.render(<div className="workbench-ui h-screen"><HistoryModal isOpen onClose={() => {}} onResume={(e) => window.events.push('resume:' + e.id + (e.accountId ? ':' + e.accountId : ''))} openHistoryIds={new Set(open)} accounts={accounts} /></div>));
+    window.drawHistory = (open, accounts) => flushSync(() => root.render(<div className="workbench-ui h-screen"><HistoryModal isOpen onClose={() => {}} onResume={(e) => window.events.push('resume:' + e.id + (e.accountId ? ':' + e.accountId : ''))} onEntriesChange={(list) => window.events.push('history-sync:' + list.length)} openHistoryIds={new Set(open)} accounts={accounts} /></div>));
     window.drawUpdateModal = (state) => flushSync(() => root.render(<div className="workbench-ui h-screen">
       <UpdateModal isOpen state={state} onClose={() => window.events.push('update-close')}
         onCheck={() => window.events.push('update-check')}
@@ -490,27 +494,39 @@ app.whenReady().then(async () => {
         }
         if (status === 'error') check('error colors match', getComputedStyle(dot()).backgroundColor === getComputedStyle(dot().parentElement).color);
         const neonTrack = document.querySelector('header [data-topbar-neon]');
-        const neonBeam = neonTrack?.querySelector('.topbar-neon-beam');
+        const neonWings = neonTrack?.querySelectorAll('.topbar-pulse-wing') ?? [];
+        const neonBeam = neonTrack?.querySelector('.topbar-neon-beam-left');
+        const neonBeamRight = neonTrack?.querySelector('.topbar-neon-beam-right');
         const taskRow = document.querySelector('[data-task-id="task"]');
         const taskRing = taskRow?.querySelector('[data-task-neon="running"]');
         const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
         if (status === 'running') {
-          check('running topbar glass beam sweeps cleanly below header while keeping 44px height and no shadow', neonTrack?.dataset.topbarNeon === 'running'
+          check('running topbar renders two center-outward pulse dots without neon color band while keeping 44px height and no shadow', neonTrack?.dataset.topbarNeon === 'running'
             && neonTrack.classList.contains('is-running')
+            && neonWings.length === 2
+            && !neonTrack.querySelector('.topbar-laser-core')
+            && Boolean(neonBeam && neonBeamRight)
+            && neonTrack.querySelectorAll('.topbar-neon-beam').length === 2
+            && getComputedStyle(neonTrack, '::before').content === 'none'
             && Math.round(document.querySelector('header').getBoundingClientRect().height) === 44
             && Math.round(neonTrack.getBoundingClientRect().height) === 2
-            && neonTrack.getBoundingClientRect().top >= document.querySelector('header').getBoundingClientRect().bottom - 0.5
+            && Math.abs(neonTrack.getBoundingClientRect().bottom - document.querySelector('header').getBoundingClientRect().bottom) <= 1
             && getComputedStyle(neonBeam).boxShadow === 'none'
-            && (reducedMotion || (getComputedStyle(neonBeam).animationName === 'topbar-glass-sweep'
-              && getComputedStyle(neonBeam).animationDuration === '4s')));
+            && getComputedStyle(neonBeamRight).boxShadow === 'none'
+            && (reducedMotion || (getComputedStyle(neonBeam).animationName === 'topbar-pulse-left'
+              && getComputedStyle(neonBeamRight).animationName === 'topbar-pulse-right'
+              && getComputedStyle(neonBeam, '::after').animationName === 'topbar-pulse-size'
+              && getComputedStyle(neonBeam).animationDuration === '1.8s')));
           const taskCircuit = document.querySelector('[data-folder-task-pulse="task"]');
-          check('running sidebar task row shows continuous folder-to-card glow circuit without white inner sweep', Boolean(taskRow?.classList.contains('task-neon-running'))
+          check('running sidebar task row shows single monochrome folder-to-card pulse dot without neon ring or card laser bars', Boolean(taskRow?.classList.contains('task-neon-running'))
             && Boolean(taskRing)
             && Boolean(taskCircuit)
+            && !document.querySelector('[data-task-card-laser-pulses]')
             && getComputedStyle(taskRow, '::after').content === 'none'
             && getComputedStyle(taskRow, '::after').animationName === 'none'
+            && getComputedStyle(taskRing, '::before').content === 'none'
             && getComputedStyle(taskRing, '::before').animationName === 'none'
-            && (reducedMotion || getComputedStyle(taskCircuit).animationName === 'folder-task-circuit-flow'));
+            && (reducedMotion || getComputedStyle(taskCircuit).animationName === 'folder-task-pulse-flow'));
         } else {
           check(status + ' topbar glass beam stays idle', neonTrack?.dataset.topbarNeon === 'idle'
             && !neonTrack.classList.contains('is-running')
@@ -643,7 +659,15 @@ app.whenReady().then(async () => {
       const unknown = bars()[0];
       const unknownOk = unknown.getAttribute('aria-valuenow') === null && !fill(unknown)
         && unknown.nextElementSibling.textContent === '--' && !unknown.parentElement.querySelector('.quota-reset');
-      return basicOk && shapeOk && layoutOk && warningOk && edgeOk && unknownOk;
+      // 上下文超过 50% 显示新建交接提醒，<= 50% 不显示，点击触发回调
+      window.drawQuota({ ctxPercent: 50 });
+      const hiddenAt50 = !document.querySelector('[data-handoff-ctx-hint]');
+      window.drawQuota({ ctxPercent: 51 });
+      const hint51 = document.querySelector('[data-handoff-ctx-hint]');
+      const beforeEvents = window.events.length;
+      hint51?.querySelector('button[aria-label="上下文已超过 50%，新建交接"]')?.click();
+      const handoffOk = hiddenAt50 && Boolean(hint51) && window.events.slice(beforeEvents).includes('statusbar-handoff');
+      return basicOk && shapeOk && layoutOk && warningOk && edgeOk && unknownOk && handoffOk;
     })()\`) });
     result.push({ name: 'Codex with account quota but no task usage shows empty session metrics on the lower left', ok: await win.webContents.executeJavaScript(\`(() => {
       const noUsage = { cliId: 'codex', tokens: undefined, tokenInput: undefined, tokenOutput: undefined, tokenCache: undefined, cacheHitPercent: undefined, costUsd: undefined, ctxPercent: undefined, ctxTokens: undefined };
@@ -697,7 +721,7 @@ app.whenReady().then(async () => {
     await key('F2', 'F2', 113);
     await win.webContents.debugger.sendCommand('Input.insertText', { text: '重命名后的任务' });
     await key('Enter', 'Enter', 13, '\\r');
-    result.push({ name: 'F2 renames task', ok: await win.webContents.executeJavaScript("window.events.includes('rename:重命名后的任务')") });
+    result.push({ name: 'F2 renames task without leaving a blue focus outline on the task card', ok: await win.webContents.executeJavaScript("(() => { const btn = document.querySelector('[data-task-id=task] button[data-keep-focus]'); return window.events.includes('rename:重命名后的任务') && document.activeElement === btn && btn?.dataset.renameFocused === 'true' && getComputedStyle(btn).outlineStyle === 'none'; })()") });
     // 侧栏交互：文件夹树、Git 分支、「+」CLI 菜单、右键菜单、中键关闭、键盘与拖拽排序（任务只能在文件夹内、文件夹整体排序）、最近任务
     result.push(...await win.webContents.executeJavaScript(\`(async () => {
       const checks = [];
@@ -801,8 +825,8 @@ app.whenReady().then(async () => {
       check('clicking a recent session resumes it', window.events.includes('resume:h1'));
       [...recentSection.querySelectorAll('button')].find(b => b.textContent.includes('还有 5 个')).click();
       check('the remainder link opens the full history', window.events.includes('history'));
-      [...document.querySelectorAll('aside button')].find(b => b.textContent.includes('添加文件夹')).click();
-      check('add folder button asks the app to pick a folder', window.events.includes('add-folder'));
+      [...document.querySelectorAll('aside button')].find(b => b.textContent.includes('新建项目')).click();
+      check('new project button asks the app to open the project modal', window.events.includes('add-folder'));
 
       window.drawSidebar(true); await tick();
       const strip = id => document.querySelector('button[data-task-id="side-' + id + '"]');
@@ -831,21 +855,28 @@ app.whenReady().then(async () => {
       const trunkStart = trunk.getPointAtLength(0);
       const trunkEnd = trunk.getPointAtLength(trunk.getTotalLength());
       const circuitLength = runningPulse.getTotalLength();
-      const expectedMinLoop = (cardBounds.width + cardBounds.height) * 1.8;
-      check('continuous folder circuit starts at the folder, turns right into the card and loops around the running card border', Boolean(pulse('c')) && !pulse('a')
+      check('folder lead line starts at the folder and turns right into the running card left edge without wrapping around the card', Boolean(pulse('c')) && !pulse('a')
         && trunkStart.y === 0 && Math.abs(trunkStart.x - circuitStart.x) <= 0.5 && trunkEnd.y >= cardBounds.y - pulseBounds.y
         && circuitStart.y === 0
         && Math.abs(pulseBounds.y + circuitEnd.y - (cardBounds.y + cardBounds.height / 2)) <= 2.5
         && Math.abs(pulseBounds.x + circuitEnd.x - cardBounds.x) <= 2.5
-        && circuitLength >= expectedMinLoop);
+        && circuitLength < cardBounds.width + cardBounds.height);
       const pulseStyle = getComputedStyle(runningPulse);
       const flowFrom = parseFloat(runningPulse.style.getPropertyValue('--flow-from'));
       const flowTo = parseFloat(runningPulse.style.getPropertyValue('--flow-to'));
-      check('the continuous folder-to-card circuit animates dashoffset forward around the card or hides beam under reduced motion',
-        flowFrom > flowTo && (window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      check('folder lead line animates a single pulse dot into the card or hides it under reduced motion',
+        flowFrom > flowTo && (flowFrom - flowTo) >= circuitLength && (window.matchMedia('(prefers-reduced-motion: reduce)').matches
           ? pulseStyle.display === 'none'
-          : pulseStyle.strokeDasharray !== 'none' && pulseStyle.animationName === 'folder-task-circuit-flow'
+          : pulseStyle.strokeDasharray !== 'none' && pulseStyle.animationName === 'folder-task-pulse-flow'
             && pulseStyle.animationIterationCount === 'infinite'));
+      check('folder pulse renders clean monochrome without SVG gaussian blur or neon gradient',
+        !connector.querySelector('feGaussianBlur') && !connector.querySelector('[filter]') && !connector.querySelector('linearGradient'));
+      document.documentElement.dataset.windowHidden = 'true';
+      check('running circuit beam pauses when window is minimized or hidden',
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches || getComputedStyle(runningPulse).animationPlayState === 'paused');
+      document.documentElement.dataset.windowHidden = 'false';
+      check('running circuit beam resumes when window is visible again',
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches || getComputedStyle(runningPulse).animationPlayState === 'running');
       window.drawSidebar(false, 0, false, null, true, ['side-b', 'side-c']); await tick();
       check('running tasks keep neon ring while Dashboard is active',
         !row('a').querySelector('[data-task-neon]')
@@ -897,7 +928,7 @@ app.whenReady().then(async () => {
       const drawerRect = document.querySelector('[role="dialog"]').getBoundingClientRect();
       check('history drawer starts below the 44px top bar so the window controls stay clickable', drawerRect.top >= 44 && document.querySelector('.modal-overlay').getBoundingClientRect().top >= 44);
       const cliSelect = document.querySelector('select[aria-label="按 CLI 筛选"]');
-      check('history CLI filter is a dropdown built from the CLIs present in the history', cliSelect && [...cliSelect.options].map(o => o.textContent).join('|') === '全部|Claude Code|Codex|Kimi Code');
+      check('history CLI filter is a dropdown built from the CLIs present in the history', cliSelect && [...cliSelect.options].map(o => o.textContent).join('|') === '全部|Antigravity|Claude Code|Codex|Kimi Code|OpenCode|Pi');
       [...document.querySelectorAll('button')].find(b => b.textContent.includes('Today one')).click();
       check('clicking a session resumes it', window.events.includes('resume:h1'));
       [...document.querySelectorAll('button')].find(b => b.textContent.includes('删除列表中全部')).click(); await tick();
@@ -908,6 +939,31 @@ app.whenReady().then(async () => {
       check('history modal marks open sessions by CLI, account and id', document.querySelectorAll('[data-history-open]').length === 1);
       [...document.querySelectorAll('button')].find(b => b.textContent.includes('Account session')).click();
       check('resuming an account history session preserves its accountId', window.events.includes('resume:h-acc:acc-alt'));
+      // 单个删除与全部删除：更新列表、同步给父级，并在仍有运行中 agy 会话时提示关闭后重试
+      const origList = window.electronAPI.listSessionHistory;
+      const origDel = window.electronAPI.deleteSessionHistory;
+      try {
+        let store = await origList([]);
+        window.electronAPI.listSessionHistory = async () => store.slice();
+        window.electronAPI.deleteSessionHistory = async (items) => {
+          const drop = new Set(items.filter(it => it.id !== 'h-agy').map(it => it.cliId + ':' + it.id));
+          store = store.filter(it => !drop.has(it.cliId + ':' + it.id));
+          return { deleted: drop.size, failed: items.length - drop.size };
+        };
+        window.events = [];
+        window.drawHistory([]); await tick(250);
+        const firstTrash = document.querySelector('button[aria-label="删除该会话"]');
+        firstTrash.click(); await tick(50);
+        [...document.querySelectorAll('button')].find(b => b.textContent.trim() === '确认删除').click(); await tick(250);
+        check('single delete removes the target row and syncs updated entries to parent', !document.body.textContent.includes('Today one') && window.events.includes('history-sync:' + store.length));
+        [...document.querySelectorAll('button')].find(b => b.textContent.includes('删除列表中全部')).click(); await tick(50);
+        [...document.querySelectorAll('button')].find(b => b.textContent.includes('同时删除本机会话文件')).click(); await tick(250);
+        const alertText = document.querySelector('[role="alert"]')?.textContent ?? '';
+        check('delete-all removes idle entries and surfaces active-session hint for locked agy session', store.length === 1 && store[0].id === 'h-agy' && alertText.includes('1 条会话删除失败') && alertText.includes('关闭后再删除'));
+      } finally {
+        window.electronAPI.listSessionHistory = origList;
+        window.electronAPI.deleteSessionHistory = origDel;
+      }
       return checks;
     })()\`));
     // 本周用量面板与每日方块图
@@ -1809,12 +1865,17 @@ app.whenReady().then(async () => {
       const plusBtn = document.querySelector('[data-folder-row] button[aria-haspopup="menu"]');
       plusBtn.click(); await wait(100);
       const menu = document.querySelector('[role="menu"]');
-      const menuStyle = menu && getComputedStyle(menu);
-      check('sidebar context menu is capped to the window and scrolls', menuStyle && menuStyle.maxHeight !== 'none' && menuStyle.overflowY === 'auto');
+      const menuRect = menu?.getBoundingClientRect();
+      check('folder + radial palette stays inside the window bounds', Boolean(menu?.hasAttribute('data-cli-radial-palette')) && Boolean(menuRect) && menuRect.left >= 8 && menuRect.top >= 48 && menuRect.right <= window.innerWidth - 8 && menuRect.bottom <= window.innerHeight - 8);
       menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })); await wait(50);
       check('sidebar menu supports ArrowDown keyboard focus navigation', document.activeElement?.getAttribute('role') === 'menuitem');
       plusBtn.click(); await wait(80);
       check('clicking the same folder + button toggles the menu closed', !document.querySelector('[role="menu"]'));
+      document.querySelector('[data-folder-row] > div').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 80, clientY: 160 })); await wait(100);
+      const ctxMenu = document.querySelector('[role="menu"]');
+      const ctxStyle = ctxMenu && getComputedStyle(ctxMenu);
+      check('sidebar context menu is capped to the window and scrolls', Boolean(ctxStyle) && ctxStyle.maxHeight !== 'none' && ctxStyle.overflowY === 'auto');
+      document.body.click(); await wait(60);
       const taskButton = document.querySelector('[data-task-id="side-a"] button[data-keep-focus]');
       taskButton.focus();
       taskButton.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 100, clientY: 200 }));
@@ -1978,6 +2039,46 @@ app.whenReady().then(async () => {
       check('double-clicking preview separator resets width', window.events.includes('preview-reset'));
       window.drawPreview(undefined, 14, false, 420, 540); await wait(100);
       check('narrow window keeps at least 320px for terminal viewport beside preview', document.getElementById('narrow-term-probe').getBoundingClientRect().width >= 320);
+
+      // 预览面板：无行号点击时自动锚定第一处 Git 修改、展示绿底新增与红底删除行、支持多处修改跳转及文件内搜索
+      const diffLines = Array.from({ length: 120 }, (_, i) => i === 79 ? 'const TargetToken = 1; // targetToken' : i === 99 ? 'const targetToken = 2;' : 'const line_' + (i + 1) + ' = ' + (i + 1) + ';');
+      window.electronAPI.readPreviewFile = async () => ({
+        kind: 'text',
+        path: 'D:/x/changed.ts',
+        size: 3200,
+        content: diffLines.join(String.fromCharCode(10)),
+        changes: [
+          { startLine: 80, endLine: 81, kind: 'change', insertBeforeLine: 80, deletedLines: ['const oldRemoved = 0;'] },
+          { startLine: 100, endLine: 100, kind: 'delete', insertBeforeLine: 101, deletedLines: ['const deletedTail = true;'] },
+        ],
+      });
+      window.drawPreview(undefined, 15, true, 520, null, 'D:/x/changed.ts'); await wait(300);
+      const addedEl = document.querySelector('[data-preview-line="80"][data-preview-added-line="true"]');
+      const deletedEls = document.querySelectorAll('[data-preview-deleted-line]');
+      const changeNav = document.querySelector('[data-preview-change-nav]');
+      check('file preview auto-anchors to first Git change and renders green added + red deleted diff rows', Boolean(addedEl)
+        && addedEl.classList.contains('bg-success/15')
+        && deletedEls.length === 2
+        && deletedEls[0].classList.contains('bg-danger/15')
+        && deletedEls[0].textContent.includes('const oldRemoved = 0;')
+        && scroller().scrollTop > 200
+        && changeNav?.textContent.includes('1/2 处修改'));
+      document.querySelector('aside[aria-label="文件预览"] button[aria-label="下一处修改"]').click(); await wait(150);
+      check('next-change button advances change counter to 2/2', document.querySelector('[data-preview-change-nav]')?.textContent.includes('2/2 处修改'));
+      document.querySelector('aside[aria-label="文件预览"] button[aria-label="在文件中搜索"]').click(); await wait(80);
+      const previewSearchInput = document.querySelector('[data-preview-search-bar] input');
+      const setPreviewSearch = (value) => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(previewSearchInput, value); previewSearchInput.dispatchEvent(new Event('input', { bubbles: true })); };
+      setPreviewSearch('targetToken'); await wait(120);
+      check('file preview search highlights matches and counts case-insensitively by default', document.querySelector('[data-preview-search-count]')?.textContent === '1/3'
+        && document.querySelectorAll('[data-preview-search-match]').length === 3
+        && document.querySelector('[data-preview-search-active="true"]')?.textContent === 'TargetToken');
+      document.querySelector('[data-preview-search-bar] button[aria-label="下一个匹配"]').click(); await wait(80);
+      check('next match button advances active search highlight', document.querySelector('[data-preview-search-count]')?.textContent === '2/3');
+      document.querySelector('[data-preview-search-bar] button[aria-label="区分大小写"]').click(); await wait(80);
+      check('case-sensitive toggle narrows preview search matches', document.querySelector('[data-preview-search-count]')?.textContent === '1/2'
+        && document.querySelectorAll('[data-preview-search-match]').length === 2);
+      previewSearchInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); await wait(80);
+      check('Escape closes the file preview search bar', !document.querySelector('[data-preview-search-bar]'));
 
       window.clearRoot();
       let savedContent = null;
@@ -2397,14 +2498,14 @@ app.whenReady().then(async () => {
             ok: true,
             branch: 'main',
             hasConflicts: false,
-            ...(sidebarCountFixture ? { truncated: true, totalCount: 1200 } : {}),
+            ...(sidebarCountFixture ? { truncated: true, totalCount: 1200, insertions: 128, deletions: 45 } : { insertions: 12, deletions: 3 }),
             entries: [
               { path: 'src/a.ts', indexStatus: ' ', worktreeStatus: 'M', status: 'modified' },
               { path: 'src/b.ts', indexStatus: '?', worktreeStatus: '?', status: 'untracked' },
             ],
           };
         }
-        return { ok: true, branch: 'feature/x', hasConflicts: false, entries: [] };
+        return { ok: true, branch: 'feature/x', hasConflicts: false, entries: [], insertions: 0, deletions: 0 };
       };
       window.drawSidebar(false, 0, false, null, false, [], {
         workStartTime: '09:00',
@@ -2413,8 +2514,16 @@ app.whenReady().then(async () => {
       }); await wait(80);
       const gitCountRow = (path) => [...document.querySelectorAll('[data-folder-row]')]
         .find((row) => row.dataset.folderKey.replaceAll(String.fromCharCode(92), '/') === path.toLowerCase())?.querySelector('[data-folder-git-changes]');
-      check('sidebar change count uses full total when status entries are truncated', gitCountRow('D:/GitHub/OneAI')?.textContent?.includes('1200'));
-      check('sidebar clean repository displays zero and non-repository has no change row', gitCountRow('D:/sports')?.textContent?.endsWith('0') && !gitCountRow('D:/empty'));
+      const oneAiChangeRow = gitCountRow('D:/GitHub/OneAI');
+      const insEl = oneAiChangeRow?.querySelector('[data-folder-git-insertions]');
+      const delEl = oneAiChangeRow?.querySelector('[data-folder-git-deletions]');
+      check('sidebar change count uses full total when status entries are truncated and renders green +N / red -M before count', Boolean(oneAiChangeRow?.textContent?.includes('1200'))
+        && insEl?.textContent === '+128' && delEl?.textContent === '-45'
+        && insEl.classList.contains('text-success') && delEl.classList.contains('text-danger')
+        && insEl.getBoundingClientRect().right <= delEl.getBoundingClientRect().left + 1);
+      check('sidebar clean repository displays zero without +/- stats and non-repository has no change row', gitCountRow('D:/sports')?.textContent?.endsWith('0')
+        && !gitCountRow('D:/sports')?.querySelector('[data-folder-git-insertions]')
+        && !gitCountRow('D:/empty'));
       const initialCountCalls = reviewGitCalls;
       window.dispatchEvent(new Event('focus')); await wait(40);
       check('sidebar status polling skips non-repositories and throttles focus refreshes', initialCountCalls === 2 && reviewGitCalls === initialCountCalls);
@@ -2438,29 +2547,38 @@ app.whenReady().then(async () => {
       const sideTTaskBtn = document.querySelector('[data-task-id="side-t"] button');
       sideTTaskBtn.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 80, clientY: 220 }));
       await wait(80);
-      check('system terminal task context menu omits One-click review and skips git status check', !document.querySelector('[data-task-review-trigger]') && reviewGitCalls === 0);
+      check('system terminal task context menu omits One-click review and handoff and skips git status check', !document.querySelector('[data-task-review-trigger]') && !document.querySelector('[data-task-handoff-trigger]') && reviewGitCalls === 0);
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
       await wait(40);
-      // 2) AI 任务有未提交改动：显示「2 个改动」并支持展开审核 Agent 列表；短时间内再次右键命中缓存不重复调用 git
+      // 2) AI 任务有未提交改动：显示「2 个改动」并支持展开审核/交接 Agent 列表；当前 CLI 在审核中沉底、在交接中置顶
       const sideATaskBtn = document.querySelector('[data-task-id="side-a"] button');
       sideATaskBtn.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 80, clientY: 160 }));
       await wait(80);
       const taskMenu = document.querySelector('[role="menu"]');
       const menuButtons = [...taskMenu.querySelectorAll('[role="menuitem"]')].map((b) => b.textContent.trim());
       const reviewIdx = menuButtons.findIndex((txt) => txt.includes('一键审核'));
+      const handoffIdx = menuButtons.findIndex((txt) => txt.includes('一键交接'));
       const renameIdx = menuButtons.findIndex((txt) => txt.includes('重命名'));
-      check('task context menu puts One-click review directly above Rename with live change count badge', reviewIdx >= 0 && renameIdx > reviewIdx && taskMenu.querySelector('[data-task-review-badge]')?.textContent?.trim() === '2 个改动' && reviewGitCalls === 1);
+      check('task context menu puts One-click review and handoff above Rename with live change count badge', reviewIdx >= 0 && handoffIdx === reviewIdx + 1 && renameIdx > handoffIdx && taskMenu.querySelector('[data-task-review-badge]')?.textContent?.trim() === '2 个改动' && reviewGitCalls === 1);
       taskMenu.querySelector('[data-task-review-trigger]').click();
       await wait(80);
       const reviewSub = document.querySelector('[data-task-review-submenu]');
       const reviewCliIds = [...(reviewSub?.querySelectorAll('[data-review-cli]') ?? [])].map((b) => b.getAttribute('data-review-cli'));
-      check('clicking One-click review opens existing AI CLI list without system terminal', Boolean(reviewSub) && reviewCliIds.length >= 2 && !reviewCliIds.includes('terminal'));
+      check('clicking One-click review opens AI CLI list without terminal and puts current CLI at the bottom', Boolean(reviewSub) && reviewCliIds.length >= 2 && !reviewCliIds.includes('terminal') && reviewCliIds[reviewCliIds.length - 1] === 'codex');
       reviewSub.querySelector('[data-review-cli="claude"]').click();
       await wait(60);
       check('choosing a review agent fires onReviewTask and closes the menu', window.events.includes('review:side-a:claude') && !document.querySelector('[data-task-review-submenu]'));
       sideATaskBtn.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 80, clientY: 160 }));
       await wait(60);
       check('reopening context menu within cache TTL reuses git status without extra git call', reviewGitCalls === 1 && document.querySelector('[data-task-review-badge]')?.textContent?.trim() === '2 个改动');
+      document.querySelector('[data-task-handoff-trigger]').click();
+      await wait(80);
+      const handoffSub = document.querySelector('[data-task-handoff-submenu]');
+      const handoffCliIds = [...(handoffSub?.querySelectorAll('[data-handoff-cli]') ?? [])].map((b) => b.getAttribute('data-handoff-cli'));
+      check('clicking One-click handoff opens AI CLI list with current CLI at the top', Boolean(handoffSub) && handoffCliIds.length >= 2 && !handoffCliIds.includes('terminal') && handoffCliIds[0] === 'codex');
+      handoffSub.querySelector('[data-handoff-cli="codex"]').click();
+      await wait(60);
+      check('choosing a handoff agent fires onHandoffTask and closes the menu', window.events.includes('handoff:side-a:codex') && !document.querySelector('[data-task-handoff-submenu]'));
       // 3) 工作区干净的 AI 任务：仍保留入口并标明「审最近提交」
       const sideCTaskBtn = document.querySelector('[data-task-id="side-c"] button');
       sideCTaskBtn.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 80, clientY: 200 }));
@@ -2576,6 +2694,15 @@ app.whenReady().then(async () => {
             { id: 'aider', name: 'Aider', command: 'aider' },
           ],
           selectWorkspaceDirectory: async () => cwd + '-second',
+          validateWorkspaceDirectory: async (dir) => ({ ok: Boolean(dir), path: dir }),
+          createProject: async ({ parentDir, name, initGit }) => {
+            window.__createdProjects = (window.__createdProjects || []).concat([{ parentDir, name, initGit }]);
+            const bs = String.fromCharCode(92);
+            const sep = parentDir.includes('/') ? '/' : bs;
+            let trimmed = parentDir;
+            while (trimmed.endsWith('/') || trimmed.endsWith(bs)) trimmed = trimmed.slice(0, -1);
+            return { ok: true, path: trimmed + sep + name, gitInitialized: Boolean(initGit) };
+          },
           createSession: async () => ({ success: true }),
           killSession: () => { killedSessions++; },
           getAllQuotas: async () => ({
@@ -2690,7 +2817,16 @@ app.whenReady().then(async () => {
         await new Promise(resolve => setTimeout(resolve, 260));
         check('Antigravity sends /model and Enter to its own terminal', JSON.stringify(pickerWrites.slice(beforeGeminiPicker)) === JSON.stringify([['agy', '/model'], ['agy', String.fromCharCode(13)]]));
         document.querySelector('button[aria-label="在 workbench-shell-check 中新建任务"]').click(); await wait();
+        const radialPalette = document.querySelector('[data-cli-radial-palette]');
+        const radialSectors = [...document.querySelectorAll('[data-radial-sector]')];
         const cliMenuButtons = [...document.querySelectorAll('[role="menuitem"][data-cli-menu-item]')];
+        const paletteRect = radialPalette?.getBoundingClientRect();
+        const paletteCenter = paletteRect ? { x: paletteRect.left + paletteRect.width / 2, y: paletteRect.top + paletteRect.width / 2 } : null;
+        const radii = paletteCenter ? cliMenuButtons.map((node) => {
+          const r = node.getBoundingClientRect();
+          return Math.hypot(r.left + r.width / 2 - paletteCenter.x, r.top + r.height / 2 - paletteCenter.y);
+        }) : [];
+        check('folder plus opens a circular radial palette with evenly spaced CLI slots', Boolean(radialPalette) && radialSectors.length === cliMenuButtons.length && radii.length >= 2 && (Math.max(...radii) - Math.min(...radii)) < 3);
         const cliMenuNames = cliMenuButtons.map(node => node.querySelector('span.truncate')?.textContent);
         check('folder plus sorts CLIs alphabetically by name and ends the list with the terminal', cliMenuNames.join('|') === 'Aider|Antigravity|Claude Code|Codex|Kimi Code|OpenCode|Pi|Qwen Code|系统终端');
         const firstCliItem = cliMenuButtons[0];
@@ -2709,8 +2845,14 @@ app.whenReady().then(async () => {
           menuCliIds().slice(0, 3).join('|') === 'codex|qwen|aider' && pin('Qwen Code').getAttribute('aria-checked') === 'true'
             && document.querySelectorAll('aside [data-task-id]').length === taskCount);
         document.body.click(); await wait();
-        [...document.querySelectorAll('aside button')].find(button => button.textContent.trim() === '添加文件夹').click();
+        [...document.querySelectorAll('aside button')].find(button => button.textContent.trim() === '新建项目').click();
         await wait();
+        const projectDialog = () => document.querySelector('[role="dialog"][aria-labelledby="new-project-modal-title"]');
+        check('clicking sidebar New project opens the create project modal', Boolean(projectDialog()));
+        projectDialog().querySelector('[data-project-mode="existing"]').click(); await wait();
+        [...projectDialog().querySelectorAll('button')].find(button => button.textContent.includes('浏览')).click(); await wait();
+        [...projectDialog().querySelectorAll('button')].find(button => button.textContent.includes('打开文件夹')).click(); await wait();
+        check('opening an existing folder closes the project modal', !projectDialog());
         document.querySelector('button[aria-label="在 workbench-shell-check-second 中新建任务"]').click(); await wait();
         check('another folder shares the CLI pin order', menuCliIds().slice(0, 3).join('|') === 'codex|qwen|aider');
         pin('Codex').click(); await wait();
@@ -2734,6 +2876,21 @@ app.whenReady().then(async () => {
         check('Dashboard and Home have mutually exclusive active states', dashboardNav.getAttribute('aria-current') === 'page' && !homeNav.hasAttribute('aria-current'));
         homeNav.click(); await wait();
         check('Home returns from Dashboard to the start page', homeNav.getAttribute('aria-current') === 'page' && !dashboardNav.hasAttribute('aria-current') && document.querySelector('main h2')?.getClientRects().length > 0);
+        const homeNewProjectBtn = document.querySelector('[data-empty-new-project]');
+        check('start page exposes a New project trigger', homeNewProjectBtn?.textContent.trim() === '新建项目');
+        homeNewProjectBtn.click(); await wait();
+        check('clicking start page New project opens the create project modal in create mode',
+          Boolean(projectDialog()) && projectDialog().querySelector('[data-project-mode="create"]')?.getAttribute('aria-selected') === 'true');
+        const nameInput = projectDialog().querySelector('#new-project-name');
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(nameInput, 'demo-project');
+        nameInput.dispatchEvent(new Event('input', { bubbles: true })); await wait();
+        check('create project modal shows full target path preview',
+          Boolean(projectDialog().querySelector('[data-project-preview-path]')?.textContent.includes('demo-project')));
+        [...projectDialog().querySelectorAll('button')].find(button => button.textContent.includes('创建项目')).click(); await wait();
+        check('submitting create project closes modal and adds folder to sidebar',
+          !projectDialog()
+          && Boolean(window.__createdProjects?.some(item => item.name === 'demo-project' && item.initGit === true))
+          && Boolean(document.querySelector('button[aria-label="在 demo-project 中新建任务"]')));
         row('codex').querySelector('button').click(); await wait();
         check('selecting a task after Home brings back the same terminal', !homeNav.hasAttribute('aria-current') && terminal?.getClientRects().length > 0 && killedSessions === 0);
         document.querySelector('header button[aria-label="折叠左侧导航栏"]').click(); await wait();

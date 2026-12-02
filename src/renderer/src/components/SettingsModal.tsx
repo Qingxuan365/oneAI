@@ -1,9 +1,10 @@
 import React, { useEffect, useState } from 'react';
-import { ArrowUpCircle, Clock, CloudRain, ExternalLink, Image as ImageIcon, Info, Keyboard, LucideIcon, Minus, Monitor, Moon, Palette, Plus, RefreshCw, RotateCcw, Settings, SlidersHorizontal, Snowflake, SquareTerminal, Sun, TerminalSquare, Trash2, Users } from 'lucide-react';
+import { ArrowUpCircle, Clock, CloudRain, ExternalLink, Image as ImageIcon, Info, Keyboard, LucideIcon, Minus, Monitor, Moon, Palette, Plus, RefreshCw, RotateCcw, Settings, SlidersHorizontal, Snowflake, SquareTerminal, Sun, TerminalSquare, Trash2, Users, Volume2 } from 'lucide-react';
 import { Account, AppSettings, CustomCli, GreetingSlot, UpdateState } from '../types';
 import { version as appVersion } from '../../../../package.json';
 import { THEME_OPTIONS } from '../themes';
 import { playTaskDoneSound } from '../taskDoneSound';
+import { playRestReminderVoice, stopRestReminderVoice } from '../restReminderVoice';
 import { Modal } from './Modal';
 import { LANGUAGES, T, dateLocale, t } from '../i18n';
 import { AccountsSettings } from './AccountsSettings';
@@ -289,6 +290,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const reminderHours = Number.isFinite(settings.workReminderHours) ? settings.workReminderHours : 1;
   const setReminderHours = (hours: number) => update({ workReminderHours: Number.isFinite(hours) ? Math.max(1, Math.min(12, Math.trunc(hours))) : 1 });
   const setClockOffset =(hours: number) => update({ clockOffsetHours: Number.isFinite(hours) ? Math.max(-24, Math.min(24, Math.trunc(hours))) : 0 });
+  useEffect(() => {
+    if (!isOpen) stopRestReminderVoice();
+    return () => stopRestReminderVoice();
+  }, [isOpen]);
   const optionClass = (active: boolean) => (active ? 'option-active' : 'option');
   const row = 'flex items-center justify-between gap-3 rounded-xl border border-line/80 bg-muted/75 px-3.5 py-2.5 text-ui text-fg-muted';
 
@@ -823,9 +828,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <div className={row}>
                   <span>
                     <span className="block">{t('到时语音播报')}</span>
-                    <span className="block text-xs text-fg-faint">{t('关闭后仍会显示提醒弹框')}</span>
+                    <span className="block text-xs text-fg-faint">{t('温柔女声离线播报；关闭后仍会显示提醒弹框')}</span>
                   </span>
-                  <Switch label={t('到时语音播报')} checked={settings.voiceReminderEnabled} onChange={(checked) => update({ voiceReminderEnabled: checked })} />
+                  <span className="flex shrink-0 items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void playRestReminderVoice(reminderHours)}
+                      className="btn-ghost h-7 px-2 text-xs"
+                      aria-label={t('试听休息提醒语音')}
+                    >
+                      <Volume2 size={13} aria-hidden="true" />
+                      <span>{t('试听')}</span>
+                    </button>
+                    <Switch label={t('到时语音播报')} checked={settings.voiceReminderEnabled} onChange={(checked) => { update({ voiceReminderEnabled: checked }); if (!checked) stopRestReminderVoice(); }} />
+                  </span>
                 </div>
               </Section>
 

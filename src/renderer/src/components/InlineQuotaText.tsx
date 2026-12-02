@@ -1,7 +1,10 @@
 import React, { useEffect, useState } from 'react';
-import { ChevronDown, RotateCw, X } from 'lucide-react';
+import { ArrowRightLeft, ChevronDown, RotateCw, X } from 'lucide-react';
 import { QuotaData } from '../types';
 import { t } from '../i18n';
+
+/** 上下文占用超过该百分比时，在状态栏 Ctx 旁提示新建交接 */
+export const HANDOFF_CTX_THRESHOLD = 50;
 
 interface InlineQuotaTextProps {
   quota: QuotaData | null;
@@ -10,6 +13,10 @@ interface InlineQuotaTextProps {
   onRefresh: () => Promise<void>;
   onOpenModelPicker?: () => void;
   modelPickerDisabled?: boolean;
+  /** 上下文超过阈值时点击新建交接的回调；缺省时不显示交接提醒 */
+  onHandoffTask?: () => void;
+  /** 隐藏当前任务的交接提醒 */
+  onDismissHandoffHint?: () => void;
   /** 传入当前语言，使 React.memo 在切换语言时同步重绘 */
   language?: string;
 }
@@ -79,7 +86,7 @@ function formatTokens(n: number): string {
  * 状态栏额度与会话用量，所有 CLI 共用。额度行显示 5h / 7d 进度条与模型，
  * 用量行显示 Tokens / Cache / Cost / Ctx。窄栏由容器查询收起次要详情。
  */
-export const InlineQuotaText: React.FC<InlineQuotaTextProps> = React.memo(({ quota, onRefresh, row, onOpenModelPicker, modelPickerDisabled }) => {
+export const InlineQuotaText: React.FC<InlineQuotaTextProps> = React.memo(({ quota, onRefresh, row, onOpenModelPicker, modelPickerDisabled, onHandoffTask, onDismissHandoffHint }) => {
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [confirmingModelPicker, setConfirmingModelPicker] = useState(false);
   useEffect(() => {
@@ -180,6 +187,45 @@ export const InlineQuotaText: React.FC<InlineQuotaTextProps> = React.memo(({ quo
     </span>
   );
 
+  const showHandoffHint = Boolean(
+    onHandoffTask
+    && quota.ctxPercent !== undefined
+    && quota.ctxPercent > HANDOFF_CTX_THRESHOLD,
+  );
+  const handoffUrgent = (quota.ctxPercent ?? 0) >= 85;
+  const handoffHintNode = showHandoffHint && (
+    <span
+      data-handoff-ctx-hint
+      className={`quota-handoff-hint inline-flex shrink-0 items-center gap-0.5 rounded border px-1.5 py-px font-sans text-2xs leading-tight whitespace-nowrap transition-colors ${
+        handoffUrgent
+          ? 'border-danger/40 bg-danger/10 text-danger'
+          : 'border-warning/35 bg-warning/10 text-warning'
+      }`}
+    >
+      <button
+        type="button"
+        onClick={onHandoffTask}
+        title={t('上下文已超过 50%（当前 {percent}%），点击新建交接窗口继续', { percent: quota.ctxPercent! })}
+        aria-label={t('上下文已超过 50%，新建交接')}
+        className="inline-flex items-center gap-1 rounded-sm hover:underline focus-visible:outline focus-visible:outline-1 focus-visible:outline-accent"
+      >
+        <ArrowRightLeft size={11} className="shrink-0" aria-hidden="true" />
+        <span>{t('新建交接')}</span>
+      </button>
+      {onDismissHandoffHint && (
+        <button
+          type="button"
+          onClick={onDismissHandoffHint}
+          title={t('暂时忽略此提醒')}
+          aria-label={t('忽略交接提醒')}
+          className="ml-0.5 inline-flex h-3.5 w-3.5 items-center justify-center rounded-sm opacity-75 hover:opacity-100 focus-visible:outline focus-visible:outline-1 focus-visible:outline-accent"
+        >
+          <X size={10} aria-hidden="true" />
+        </button>
+      )}
+    </span>
+  );
+
   if (row === 'usage') {
     const hasBreakdown = quota.tokenInput !== undefined || quota.tokenOutput !== undefined || quota.tokenCache !== undefined;
     const hasTokens = hasBreakdown || quota.tokens !== undefined;
@@ -237,6 +283,7 @@ export const InlineQuotaText: React.FC<InlineQuotaTextProps> = React.memo(({ quo
           </span>
         )}
         {ctxNode}
+        {handoffHintNode}
       </div>
     );
   }

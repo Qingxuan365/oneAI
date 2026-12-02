@@ -29,6 +29,10 @@ interface StatusBarProps {
   onOpenModelPicker?: () => void;
   modelPickerTaskId?: string;
   modelPickerDisabled?: boolean;
+  /** 上下文超过 50% 时点击新建交接 */
+  onHandoffTask?: () => void;
+  /** 暂时忽略当前任务的交接提醒 */
+  onDismissHandoffHint?: () => void;
   /** 传入当前语言，使 React.memo 在切换语言时同步重绘 */
   language?: string;
 }
@@ -143,6 +147,8 @@ export const StatusBar: React.FC<StatusBarProps> = React.memo(({
   onOpenModelPicker,
   modelPickerTaskId,
   modelPickerDisabled,
+  onHandoffTask,
+  onDismissHandoffHint,
   language,
 }) => {
   return (
@@ -166,7 +172,7 @@ export const StatusBar: React.FC<StatusBarProps> = React.memo(({
       </div>
       <div className="flex min-h-0 flex-1 items-center gap-3 overflow-hidden">
         <div id="oneai-statusbar-usage" className="min-w-0 flex-1 overflow-hidden">
-          {showQuota && <InlineQuotaText row="usage" quota={quota} onRefresh={onRefreshQuota} language={language} />}
+          {showQuota && <InlineQuotaText row="usage" quota={quota} onRefresh={onRefreshQuota} onHandoffTask={onHandoffTask} onDismissHandoffHint={onDismissHandoffHint} language={language} />}
         </div>
         <SystemStatsText language={language} />
       </div>

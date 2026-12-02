@@ -101,22 +101,24 @@ try {
         import { estimateModelCostUsd } from './src/main/model-pricing';
         import { buildDashboardStats, readDiskCache, scheduleSaveDiskCache } from './src/main/usage-stats';
         import { computeDashboardView } from './src/renderer/src/dashboardMetrics';
-        import { startOutcome } from './src/renderer/src/taskStatus';
+        import { startOutcome, isTerminalProtocolReply } from './src/renderer/src/taskStatus';
         import { detectLanguage, isLanguage, translate } from './src/shared/i18n';
         import { getLanguage, setLanguage, t } from './src/main/i18n';
         import { isLocalOrLinkLocalHost, listTracks, parsePlaylist, readBodyTextCapped, resolveAllowedTrack, serveMusicTrack } from './src/main/music-library';
         import { readTaskSummaries, readSessionDirectory } from './src/main/task-summary';
-        import { allowPreviewFilePaths, readPreview, resolveInside, savePreview } from './src/main/file-preview';
+        import { allowPreviewFilePaths, parseDiffChangeHunks, readPreview, resolveInside, savePreview } from './src/main/file-preview';
         import { copyProjectFile, listProjectDirectory } from './src/main/project-tree';
+        import { createProjectDirectory, validateProjectName, validateWorkspaceDirectory } from './src/main/project-create';
+        import { suggestProjectParentDir } from './src/renderer/src/workspaceState';
         import { listLocalGitBranches, readGitBranch, switchLocalGitBranch } from './src/main/git-branch';
-        import { commitGitChanges, parseGitStatusPorcelain, readGitChangeDiff, readGitStatus } from './src/main/git-commit';
+        import { commitGitChanges, parseGitDiffNumstat, parseGitStatusPorcelain, readGitChangeDiff, readGitStatus } from './src/main/git-commit';
         import { listGitConflicts, readGitConflictDiff } from './src/main/git-conflicts';
         import { setBoundedMap } from './src/main/fs-utils';
         import { folderKey, quoteTerminalPath, extractPathMatches } from './src/shared/paths';
         import { buildReleaseUrl, canUseAutoUpdater, compareSemver, extractVersionFromReleaseUrl, normalizeReleaseNotes, selectLocalizedReleaseNotes } from './src/main/updater';
         import { detectInstalledClis, isNodeVersionAtLeast, listKnownClis, mergePathStrings, parseNodeVersion } from './src/main/cli-detect';
         import { cleanInstallLogChunk, selectInstallableClis } from './src/main/cli-installer';
-        import { buildReviewPrompt, buildReviewTaskTitle } from './src/renderer/src/reviewPrompt';
+        import { buildHandoffPrompt, buildHandoffTaskTitle, buildReviewPrompt, buildReviewTaskTitle } from './src/renderer/src/reviewPrompt';
         import { describeGreetingSlotRanges, normalizeTimeString, resolveWorkGreeting } from './src/renderer/src/workGreeting';
         import { readWorkspaceBackgroundImage } from './src/main/workspace-background';
         import { BUILTIN_MACOS_WALLPAPERS, clampBackgroundBlur, clampBackgroundOpacity } from './src/renderer/src/workspaceBackgrounds';
@@ -127,6 +129,9 @@ try {
         import { setLanguage as setRendererLanguage } from './src/renderer/src/i18n';
         import { quotaCliOf, sanitizeCustomClis, toCliDef } from './src/renderer/src/customClis';
         import { summaryFormatOf } from './src/renderer/src/taskSummary';
+        import { parseCreateTableColumns, readSqliteTable } from './src/main/sqlite-reader';
+        import { deleteSessionHistory, listAgySessions, listOpencodeSessions, listPiSessions } from './src/main/session-history';
+        import { playRestReminderVoice, resolveRestReminderAudioPath, stopRestReminderVoice } from './src/renderer/src/restReminderVoice';
 
         test('Traditional Chinese is detected, translated, and accepted by main-process i18n', () => {
           for (const locale of ['zh-TW', 'zh-HK', 'zh_MO', 'zh-Hant', 'zh-Hant-CN']) assert.equal(detectLanguage(locale), 'zh-TW');
@@ -298,6 +303,16 @@ try {
           assert.equal(startOutcome(selected, 'waiting').status, 'waiting');
           assert.equal(startOutcome(createRes, 'running').status, 'idle');
           assert.equal(startOutcome(missingRestart, 'waiting').status, 'error');
+          assert.equal(isTerminalProtocolReply('\\x1b[I'), true);
+          assert.equal(isTerminalProtocolReply('\\x1b[O'), true);
+          assert.equal(isTerminalProtocolReply('\\x1b[1;1R'), true);
+          assert.equal(isTerminalProtocolReply('\\x1b[?62;4c'), true);
+          assert.equal(isTerminalProtocolReply('\\x1b]11;rgb:1e1e/1e1e/1e1e\\x1b\\\\'), true);
+          assert.equal(isTerminalProtocolReply('\\x1b[?0u'), true);
+          assert.equal(isTerminalProtocolReply('a'), false);
+          assert.equal(isTerminalProtocolReply('\\r'), false);
+          assert.equal(isTerminalProtocolReply('\\x1b[A'), false);
+          assert.equal(isTerminalProtocolReply('\\x1b[200~hello\\x1b[201~'), false);
 
           // Fast exit records exitCode in snapshot
           spawned[0].emitExit(17);
@@ -670,6 +685,23 @@ try {
           assert.equal((await savePreview(cwd, 'notes.md', '# edited', '# hello')).ok, true);
           assert.equal(await fsp.readFile(insideText, 'utf8'), '# edited');
           assert.equal((await savePreview(cwd, 'notes.md', 'stale', '# hello')).ok, false);
+
+          const parsedHunks = parseDiffChangeHunks([
+            'diff --git a/demo.ts b/demo.ts',
+            '--- a/demo.ts',
+            '+++ b/demo.ts',
+            '@@ -2,1 +2,2 @@',
+            '-const oldVal = 1;',
+            '+const newVal = 2;',
+            '+const extraVal = 3;',
+            '@@ -10,2 +11,0 @@',
+            '-removedA();',
+            '-removedB();',
+          ].join('\\n'), 20);
+          assert.deepEqual(parsedHunks, [
+            { startLine: 2, endLine: 3, kind: 'change', insertBeforeLine: 2, deletedLines: ['const oldVal = 1;'] },
+            { startLine: 11, endLine: 11, kind: 'delete', insertBeforeLine: 12, deletedLines: ['removedA();', 'removedB();'] },
+          ]);
           assert.equal((await savePreview(cwd, extSecret, 'bad', 'top-secret')).ok, false);
           await fsp.writeFile(path.join(cwd, 'script.ts'), 'code');
           assert.equal((await savePreview(cwd, 'script.ts', 'bad', 'code')).ok, false);
@@ -915,6 +947,8 @@ try {
           assert.equal(unbornStatus.ok, true);
           if (!unbornStatus.ok) return;
           assert.equal(unbornStatus.entries.length, 2);
+          assert.equal(unbornStatus.insertions, 2);
+          assert.equal(unbornStatus.deletions, 0);
           assert.equal(unbornStatus.entries.find((e) => e.path === 'first.txt')?.status, 'untracked');
           const firstDiff = await readGitChangeDiff(subdir, 'first.txt');
           assert.equal(firstDiff.ok, true);
@@ -942,14 +976,29 @@ try {
           }
 
           // Existing HEAD: partial selection commits modified + untracked literal path while preserving staged keep-staged.txt
-          await fsp.writeFile(path.join(repo, 'first.txt'), 'updated first\\n');
+          await fsp.writeFile(path.join(repo, 'first.txt'), 'updated first\\nsecond line\\n');
           const bracketFile = 'sub/note [1].txt';
           await fsp.writeFile(path.join(repo, bracketFile), 'literal path\\n');
+          const midStatus = await readGitStatus(subdir);
+          assert.equal(midStatus.ok, true);
+          if (midStatus.ok) {
+            // keep-staged.txt (+1) + first.txt (+2/-1) + untracked bracketFile (+1) => +4 / -1
+            assert.equal(midStatus.insertions, 4);
+            assert.equal(midStatus.deletions, 1);
+          }
+          assert.deepEqual(parseGitDiffNumstat('12\\t3\\tsrc/a.ts\\n-\\t-\\timg.png\\n4\\t0\\tsrc/b.ts\\n'), { insertions: 16, deletions: 3 });
           const modDiff = await readGitChangeDiff(subdir, 'first.txt');
           assert.equal(modDiff.ok, true);
           if (modDiff.ok) {
             assert.match(modDiff.diff, /-hello initial/);
             assert.match(modDiff.diff, /\\+updated first/);
+          }
+          const previewWithChanges = await readPreview(repo, 'first.txt');
+          assert.equal(previewWithChanges.kind, 'text');
+          if (previewWithChanges.kind === 'text') {
+            assert.deepEqual(previewWithChanges.changes, [
+              { startLine: 1, endLine: 2, kind: 'change', insertBeforeLine: 1, deletedLines: ['hello initial'] },
+            ]);
           }
           const partialCommit = await commitGitChanges(subdir, ['first.txt', bracketFile], 'feat: update first and add bracket note');
           assert.equal(partialCommit.ok, true);
@@ -969,7 +1018,11 @@ try {
           assert.equal(cleanCommit.ok, true);
           const emptyStatus = await readGitStatus(subdir);
           assert.equal(emptyStatus.ok, true);
-          if (emptyStatus.ok) assert.equal(emptyStatus.entries.length, 0);
+          if (emptyStatus.ok) {
+            assert.equal(emptyStatus.entries.length, 0);
+            assert.equal(emptyStatus.insertions, 0);
+            assert.equal(emptyStatus.deletions, 0);
+          }
           assert.equal((await commitGitChanges(subdir, ['keep-staged.txt'], 'noop')).ok, false);
 
           // Pre-commit hook failure surfaces hook stderr and cleans up intent-to-add on untracked files
@@ -1387,6 +1440,28 @@ try {
           assert.equal(enPrompt.includes('{'), false);
 
           setRendererLanguage('zh-CN');
+          assert.equal(buildHandoffTaskTitle('Auth Refactor'), '交接：Auth Refactor');
+          assert.equal(buildHandoffTaskTitle('交接：Auth Refactor'), '交接：Auth Refactor');
+          const zhHandoff = buildHandoffPrompt({
+            taskTitle: 'Auth\\nRefactor',
+            sourceCliName: 'Claude Code',
+            summary: '剩余接口联调与测试',
+            branch: 'feat/auth',
+            changedFiles: ['src/auth.ts'],
+          });
+          assert.equal(zhHandoff.includes('\\n'), false);
+          assert.equal(zhHandoff.includes('未完成'), true);
+          assert.equal(zhHandoff.includes('src/auth.ts'), true);
+          assert.equal(zhHandoff.includes('{'), false);
+
+          setRendererLanguage('en');
+          assert.equal(buildHandoffTaskTitle('Auth Refactor'), 'Handoff: Auth Refactor');
+          assert.equal(buildHandoffTaskTitle('Handoff: Auth Refactor'), 'Handoff: Auth Refactor');
+          const enHandoff = buildHandoffPrompt({ taskTitle: 'Auth Refactor', sourceCliName: 'Codex' });
+          assert.equal(enHandoff.includes('unfinished development'), true);
+          assert.equal(enHandoff.includes('{'), false);
+
+          setRendererLanguage('zh-CN');
         });
 
         test('Work schedule greeting resolves periods, custom messages, localized defaults, and overnight shifts', () => {
@@ -1563,6 +1638,340 @@ try {
             assert.equal(validateAccount({ cliId: 'codex', name: 'ok', configDir: '\\\\\\\\nas\\\\share\\\\codex-alt', env: '' }, []), '');
           } finally {
             (globalThis as any).window = prevWindow;
+          }
+        });
+
+        test('project-create validates names, creates directories, handles git init and existing folders', async () => {
+          setLanguage('zh-CN');
+          const parentRoot = path.join(fixtureRoot, 'project-create-parent');
+          fs.mkdirSync(parentRoot, { recursive: true });
+          const existingFile = path.join(parentRoot, 'plain-file.txt');
+          fs.writeFileSync(existingFile, 'hello');
+
+          // 名称校验
+          assert.equal(validateProjectName('   ').ok, false);
+          assert.equal(validateProjectName('a/b').ok, false);
+          assert.equal(validateProjectName('..').ok, false);
+          assert.equal(validateProjectName('bad:name').ok, false);
+          assert.equal(validateProjectName('trailing.').ok, false);
+          assert.equal(validateProjectName('CON').ok, false);
+          assert.equal(validateProjectName('my-app').ok, true);
+
+          // 已有目录校验（支持去掉首尾引号）
+          const validDir = await validateWorkspaceDirectory('"' + parentRoot + '"');
+          assert.equal(validDir.ok, true);
+          assert.equal(validDir.path, path.resolve(parentRoot));
+          assert.equal((await validateWorkspaceDirectory(existingFile)).ok, false);
+          assert.equal((await validateWorkspaceDirectory(path.join(parentRoot, 'not-exists'))).ok, false);
+          assert.equal((await validateWorkspaceDirectory('relative/dir')).ok, false);
+
+          // 创建新项目（不初始化 Git）
+          const created = await createProjectDirectory({ parentDir: parentRoot, name: 'alpha-app', initGit: false });
+          assert.equal(created.ok, true);
+          assert.equal(created.gitInitialized, false);
+          assert.equal(created.path, path.join(path.resolve(parentRoot), 'alpha-app'));
+          assert.equal(fs.statSync(created.path!).isDirectory(), true);
+
+          // 重名目录拒绝覆盖
+          const duplicate = await createProjectDirectory({ parentDir: parentRoot, name: 'alpha-app', initGit: false });
+          assert.equal(duplicate.ok, false);
+          assert.match(duplicate.error || '', /已存在/);
+
+          // 重名文件同样拒绝
+          const dupFile = await createProjectDirectory({ parentDir: parentRoot, name: 'plain-file.txt', initGit: false });
+          assert.equal(dupFile.ok, false);
+
+          // 创建新项目并初始化 Git（成功）
+          const gitCalledDirs: string[] = [];
+          const withGit = await createProjectDirectory(
+            { parentDir: parentRoot, name: 'beta-git', initGit: true },
+            async (dir) => { gitCalledDirs.push(dir); },
+          );
+          assert.equal(withGit.ok, true);
+          assert.equal(withGit.gitInitialized, true);
+          assert.equal(withGit.gitWarning, undefined);
+          assert.deepEqual(gitCalledDirs, [path.join(path.resolve(parentRoot), 'beta-git')]);
+
+          // Git 初始化失败时目录仍保留并给出提醒
+          const gitFailed = await createProjectDirectory(
+            { parentDir: parentRoot, name: 'gamma-nogit', initGit: true },
+            async () => {
+              const err = new Error('spawn git ENOENT') as NodeJS.ErrnoException;
+              err.code = 'ENOENT';
+              throw err;
+            },
+          );
+          assert.equal(gitFailed.ok, true);
+          assert.equal(gitFailed.gitInitialized, false);
+          assert.match(gitFailed.gitWarning || '', /未检测到 Git/);
+          assert.equal(fs.statSync(gitFailed.path!).isDirectory(), true);
+
+          // 默认父目录推导：已有项目取父目录，非侧栏目录保留原样，已记忆目录优先
+          assert.equal(
+            suggestProjectParentDir('D:\\\\GitHub\\\\OneAI', [{ path: 'D:\\\\GitHub\\\\OneAI' }]),
+            'D:\\\\GitHub',
+          );
+          assert.equal(
+            suggestProjectParentDir('D:\\\\OneAI', [{ path: 'D:\\\\OneAI' }]),
+            'D:\\\\',
+          );
+          assert.equal(
+            suggestProjectParentDir('C:\\\\Users\\\\tester', []),
+            'C:\\\\Users\\\\tester',
+          );
+          assert.equal(
+            suggestProjectParentDir('D:\\\\GitHub\\\\OneAI', [{ path: 'D:\\\\GitHub\\\\OneAI' }], 'E:\\\\Projects'),
+            'E:\\\\Projects',
+          );
+        });
+
+        test('sqlite-reader parses DDL columns, WAL commits, overflow strings and fallback tables', async () => {
+          const cols = parseCreateTableColumns('CREATE TABLE \`session_v2\` (\`id\` text PRIMARY KEY, \`title\` text, \`note\` text DEFAULT "a,b", CONSTRAINT \`fk\` FOREIGN KEY (\`id\`) REFERENCES \`x\`(\`id\`))');
+          assert.deepEqual(cols.map((c) => c.name), ['id', 'title', 'note']);
+
+          const sqliteMod = (() => {
+            try { return require('node:sqlite'); } catch { return null; }
+          })();
+          if (!sqliteMod?.DatabaseSync) return;
+
+          const dbFile = path.join(fixtureRoot, 'sqlite-reader-wal.db');
+          const db = new sqliteMod.DatabaseSync(dbFile);
+          db.exec('PRAGMA journal_mode = WAL;');
+          db.exec('CREATE TABLE items (pk INTEGER PRIMARY KEY, name TEXT, payload TEXT, score REAL, flag INTEGER);');
+          const longText = '中文长文本溢出测试-'.repeat(420);
+          db.prepare('INSERT INTO items (name, payload, score, flag) VALUES (?, ?, ?, ?)').run('alpha', longText, 3.5, 1);
+          db.prepare('INSERT INTO items (name, payload, score, flag) VALUES (?, ?, ?, ?)').run('beta', 'from-wal', -2.25, 0);
+          // 保持连接打开（数据停留在 -wal 尚未 checkpoint）以验证 WAL 帧叠加读取
+          try {
+            const res = await readSqliteTable(dbFile, ['missing_table', 'items']);
+            assert.equal(res?.table, 'items');
+            assert.equal(res?.rows.length, 2);
+            assert.equal(res?.rows[0].pk, 1);
+            assert.equal(res?.rows[0].name, 'alpha');
+            assert.equal(res?.rows[0].payload, longText);
+            assert.equal(res?.rows[0].score, 3.5);
+            assert.equal(res?.rows[0].flag, 1);
+            assert.equal(res?.rows[1].pk, 2);
+            assert.equal(res?.rows[1].name, 'beta');
+            assert.equal(res?.rows[1].payload, 'from-wal');
+            assert.equal(res?.rows[1].score, -2.25);
+            assert.equal(res?.rows[1].flag, 0);
+          } finally {
+            db.close();
+          }
+
+          assert.equal(await readSqliteTable(path.join(fixtureRoot, 'missing.db'), ['items']), null);
+        });
+
+        test('session-history lists Pi, Antigravity CLI and OpenCode sessions with proper filtering and resume commands', async () => {
+          // 1. Pi JSONL sessions (custom session_info name, user prompt fallback, empty session filtered out)
+          const piRoot = path.join(fixtureRoot, 'pi-sessions');
+          const piSub = path.join(piRoot, '--D--Demo--');
+          await fsp.mkdir(piSub, { recursive: true });
+          const piNormal = path.join(piSub, '2026-12-01_11111111-1111-1111-1111-111111111111.jsonl');
+          const piRenamed = path.join(piSub, '2026-12-02_22222222-2222-2222-2222-222222222222.jsonl');
+          const piEmpty = path.join(piSub, '2026-12-02_33333333-3333-3333-3333-333333333333.jsonl');
+          await fsp.writeFile(piNormal, [
+            JSON.stringify({ type: 'session', version: 3, id: '11111111-1111-1111-1111-111111111111', cwd: 'D:/Demo/App' }),
+            JSON.stringify({ type: 'message', message: { role: 'user', content: [{ type: 'text', text: '排查 Pi 历史读取' }] } }),
+          ].join('\\n'));
+          await fsp.writeFile(piRenamed, [
+            JSON.stringify({ type: 'session', version: 3, id: '22222222-2222-2222-2222-222222222222', cwd: 'D:/Demo/App' }),
+            JSON.stringify({ type: 'message', message: { role: 'user', content: 'first prompt' } }),
+            JSON.stringify({ type: 'session_info', name: 'Renamed Pi Task' }),
+          ].join('\\n'));
+          await fsp.writeFile(piEmpty, JSON.stringify({ type: 'session', version: 3, id: '33333333-3333-3333-3333-333333333333', cwd: 'D:/Demo/App' }) + '\\n');
+          const piList = await listPiSessions(piRoot);
+          assert.equal(piList.length, 2);
+          const piById = new Map(piList.map((item) => [item.id, item]));
+          assert.equal(piById.get('11111111-1111-1111-1111-111111111111')?.title, '排查 Pi 历史读取');
+          assert.equal(piById.get('11111111-1111-1111-1111-111111111111')?.command, 'pi --session 11111111-1111-1111-1111-111111111111');
+          assert.equal(piById.get('22222222-2222-2222-2222-222222222222')?.title, 'Renamed Pi Task');
+
+          const sqliteMod = (() => {
+            try { return require('node:sqlite'); } catch { return null; }
+          })();
+          if (!sqliteMod?.DatabaseSync) return;
+
+          // 2. Antigravity CLI conversation_summaries.db (only conversations/*.db count as live sessions; leftover brain/<id> dirs after clean are ignored)
+          const agyRoot = path.join(fixtureRoot, 'agy-home');
+          await fsp.mkdir(path.join(agyRoot, 'conversations'), { recursive: true });
+          await fsp.mkdir(path.join(agyRoot, 'brain', 'agy-cli-1'), { recursive: true });
+          await fsp.mkdir(path.join(agyRoot, 'brain', 'agy-cleaned-1'), { recursive: true });
+          await fsp.writeFile(path.join(agyRoot, 'conversations', 'agy-cli-1.db'), '');
+          await fsp.writeFile(path.join(agyRoot, 'conversations', 'agy-cli-2.db'), '');
+          await fsp.writeFile(path.join(agyRoot, 'conversations', 'agy-ide-1.db'), '');
+          await fsp.writeFile(path.join(agyRoot, 'conversations', 'agy-child-1.db'), '');
+          await fsp.writeFile(
+            path.join(agyRoot, 'history.jsonl'),
+            JSON.stringify({ conversationId: 'agy-cli-2', workspace: 'E:/Fallback/Workspace', display: 'fallback' }) + '\\n',
+          );
+          const agyDb = new sqliteMod.DatabaseSync(path.join(agyRoot, 'conversation_summaries.db'));
+          agyDb.exec(\`
+            PRAGMA journal_mode = WAL;
+            CREATE TABLE conversation_summaries (
+              conversation_id TEXT PRIMARY KEY,
+              title TEXT NOT NULL DEFAULT '',
+              preview TEXT NOT NULL DEFAULT '',
+              last_modified_time DATETIME NOT NULL,
+              workspace_uris TEXT NOT NULL,
+              parent_conversation_id TEXT NOT NULL DEFAULT '',
+              nesting_depth INTEGER NOT NULL DEFAULT 0,
+              app_data_dir TEXT NOT NULL DEFAULT ''
+            );
+          \`);
+          const insertAgy = agyDb.prepare(
+            'INSERT INTO conversation_summaries VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+          );
+          insertAgy.run('agy-cli-1', '中文项目排查', 'preview-1', '2026-12-02 15:19:09.3100635+00:00', '["file:///E:/%E9%A1%B9%E7%9B%AE/OneAI"]', '', 0, 'antigravity-cli');
+          insertAgy.run('agy-cli-2', '', '用预览当标题', '2026-12-02 14:00:00+00:00', '', '', 0, 'antigravity-cli');
+          insertAgy.run('agy-cleaned-1', 'Cleaned But Brain Kept', 'cleaned', '2026-12-02 15:10:00+00:00', '["file:///D:/Cleaned"]', '', 0, 'antigravity-cli');
+          insertAgy.run('agy-ide-1', 'IDE Session', 'ide', '2026-12-02 15:00:00+00:00', '["file:///D:/IDE"]', '', 0, 'antigravity');
+          insertAgy.run('agy-child-1', 'Subagent', 'sub', '2026-12-02 15:00:00+00:00', '["file:///D:/Sub"]', 'agy-cli-1', 1, 'antigravity-cli');
+          insertAgy.run('agy-orphan-1', 'Deleted', 'gone', '2026-12-02 15:00:00+00:00', '["file:///D:/Gone"]', '', 0, 'antigravity-cli');
+          try {
+            const agyList = await listAgySessions(agyRoot);
+            assert.equal(agyList.length, 2);
+            assert.equal(agyList[0].id, 'agy-cli-1');
+            assert.equal(agyList[0].title, '中文项目排查');
+            assert.equal(agyList[0].cwd.includes('项目'), true);
+            assert.equal(agyList[0].command, 'agy --resume agy-cli-1');
+            assert.equal(agyList[1].id, 'agy-cli-2');
+            assert.equal(agyList[1].title, '用预览当标题');
+            assert.equal(agyList[1].cwd.includes('Fallback'), true);
+
+            // Batch deletion invokes agy once for existing .db files, verifies removal on disk (keeping brain/ intact),
+            // and marks skipped active conversations as failed even when agy exits 0.
+            const calls: string[][] = [];
+            const batchRes = await deleteSessionHistory(
+              [{ cliId: 'agy', id: 'agy-cli-1' }, { cliId: 'agy', id: 'agy-cli-2' }],
+              {
+                runAgyClean: async (ids) => {
+                  calls.push(ids);
+                  if (ids.includes('agy-cli-1')) {
+                    await fsp.rm(path.join(agyRoot, 'conversations', 'agy-cli-1.db'), { force: true });
+                  }
+                  // Simulate agy-cli-2 being active/skipped while agy exits 0
+                  return true;
+                },
+              },
+            );
+            assert.deepEqual(calls, [['agy-cli-1', 'agy-cli-2']]);
+            assert.deepEqual(batchRes, { deleted: 1, failed: 1 });
+            const afterDelete = await listAgySessions(agyRoot);
+            assert.deepEqual(afterDelete.map((item) => item.id), ['agy-cli-2']);
+
+            // Retrying agy-cli-2 once closed succeeds and removes it from the list
+            const retryRes = await deleteSessionHistory(
+              [{ cliId: 'agy', id: 'agy-cli-2' }],
+              {
+                runAgyClean: async (ids) => {
+                  for (const id of ids) {
+                    await fsp.rm(path.join(agyRoot, 'conversations', id + '.db'), { force: true });
+                  }
+                  return true;
+                },
+              },
+            );
+            assert.deepEqual(retryRes, { deleted: 1, failed: 0 });
+            assert.deepEqual(await listAgySessions(agyRoot), []);
+          } finally {
+            agyDb.close();
+          }
+
+          // 3. OpenCode opencode.db (session_v2 + WAL, filtering child & archived sessions)
+          const ocDbPath = path.join(fixtureRoot, 'opencode.db');
+          const ocDb = new sqliteMod.DatabaseSync(ocDbPath);
+          ocDb.exec(\`
+            PRAGMA journal_mode = WAL;
+            CREATE TABLE session_v2 (
+              id TEXT PRIMARY KEY,
+              parent_id TEXT,
+              directory TEXT NOT NULL,
+              title TEXT,
+              time_created INTEGER NOT NULL,
+              time_updated INTEGER NOT NULL,
+              time_archived INTEGER
+            );
+          \`);
+          const insertOc = ocDb.prepare('INSERT INTO session_v2 VALUES (?, ?, ?, ?, ?, ?, ?)');
+          insertOc.run('ses_main_001', null, 'C:/Users/demo/project', 'OpenCode 主会话', 1795677615642, 1795678392818, null);
+          insertOc.run('ses_child_002', 'ses_main_001', 'C:/Users/demo/project', 'Child', 1795677615642, 1795678392900, null);
+          insertOc.run('ses_arch_003', null, 'C:/Users/demo/project', 'Archived', 1795677615642, 1795678392950, 1795678392999);
+          try {
+            const ocList = await listOpencodeSessions(ocDbPath);
+            assert.equal(ocList.length, 1);
+            assert.equal(ocList[0].id, 'ses_main_001');
+            assert.equal(ocList[0].cliId, 'opencode');
+            assert.equal(ocList[0].title, 'OpenCode 主会话');
+            assert.equal(ocList[0].command, 'opencode --session ses_main_001');
+          } finally {
+            ocDb.close();
+          }
+        });
+
+        test('restReminderVoice maps localized audio assets, ships all 39 MP3s, and replaces playback cleanly', async () => {
+          assert.equal(resolveRestReminderAudioPath(1, 'zh-CN'), './audio/rest-reminder/zh-CN/1.mp3');
+          assert.equal(resolveRestReminderAudioPath(12, 'zh-TW'), './audio/rest-reminder/zh-TW/12.mp3');
+          assert.equal(resolveRestReminderAudioPath(3, 'en'), './audio/rest-reminder/en/3.mp3');
+          assert.equal(resolveRestReminderAudioPath(13, 'zh-CN'), './audio/rest-reminder/zh-CN/long.mp3');
+          assert.equal(resolveRestReminderAudioPath(0, 'en'), './audio/rest-reminder/en/long.mp3');
+          assert.equal(resolveRestReminderAudioPath(Number.NaN, 'zh-TW'), './audio/rest-reminder/zh-TW/long.mp3');
+
+          // Verify all 39 offline MP3 files exist and start with valid MP3/ID3 headers
+          for (const lang of ['zh-CN', 'zh-TW', 'en'] as const) {
+            for (const slot of ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', 'long']) {
+              const abs = path.join(process.cwd(), 'public', 'audio', 'rest-reminder', lang, slot + '.mp3');
+              const buf = fs.readFileSync(abs);
+              assert.ok(buf.length > 5_000, 'Expected non-empty MP3: ' + abs);
+              const isId3 = buf[0] === 0x49 && buf[1] === 0x44 && buf[2] === 0x33;
+              const isMpegFrame = buf[0] === 0xff && (buf[1] & 0xe0) === 0xe0;
+              assert.ok(isId3 || isMpegFrame, 'Expected valid MP3 header: ' + abs);
+            }
+          }
+
+          // Verify playback lifecycle with mock Audio: overlapping calls pause the previous one, and failures return false
+          const originalAudio = (globalThis as { Audio?: unknown }).Audio;
+          const created: Array<{ src: string; paused: boolean; volume: number }> = [];
+          let shouldReject = false;
+          class MockAudio {
+            src: string;
+            preload = '';
+            volume = 1;
+            currentTime = 0;
+            paused = false;
+            constructor(src: string) {
+              this.src = src;
+              created.push(this);
+            }
+            addEventListener() {}
+            pause() {
+              this.paused = true;
+            }
+            play() {
+              return shouldReject ? Promise.reject(new Error('blocked')) : Promise.resolve();
+            }
+          }
+          (globalThis as { Audio?: unknown }).Audio = MockAudio;
+          try {
+            assert.equal(await playRestReminderVoice(1, 'zh-CN'), true);
+            assert.equal(created.length, 1);
+            assert.equal(created[0].src, './audio/rest-reminder/zh-CN/1.mp3');
+            assert.equal(created[0].paused, false);
+
+            assert.equal(await playRestReminderVoice(2, 'en', 0.5), true);
+            assert.equal(created[0].paused, true);
+            assert.equal(created[1].src, './audio/rest-reminder/en/2.mp3');
+            assert.equal(created[1].volume, 0.5);
+
+            stopRestReminderVoice();
+            assert.equal(created[1].paused, true);
+
+            shouldReject = true;
+            assert.equal(await playRestReminderVoice(1, 'zh-CN'), false);
+          } finally {
+            stopRestReminderVoice();
+            (globalThis as { Audio?: unknown }).Audio = originalAudio;
           }
         });
       `,

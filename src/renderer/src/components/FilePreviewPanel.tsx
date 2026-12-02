@@ -1,10 +1,15 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Pencil, Save, RefreshCw, X } from 'lucide-react';
-import { FilePreviewResult } from '../types';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { CaseSensitive, ChevronDown, ChevronUp, Pencil, RefreshCw, Save, Search, X } from 'lucide-react';
+import { FilePreviewChangeHunk, FilePreviewResult } from '../types';
 import { ConfirmDialog } from './ConfirmDialog';
 import { PreviewMinimap } from './PreviewMinimap';
 import { t } from '../i18n';
 import { highlightPreview } from '../previewHighlight';
+
+interface PreviewToken {
+  text: string;
+  className?: string;
+}
 
 interface FilePreviewPanelProps {
   embedded?: boolean;
@@ -25,10 +30,118 @@ interface FilePreviewPanelProps {
   language?: string;
 }
 
+export interface PreviewSearchMatch {
+  /** 0-based 行索引 */
+  line: number;
+  start: number;
+  end: number;
+  /** 0-based 全局匹配序号 */
+  index: number;
+}
+
 const MIN_WIDTH = 280;
 const MIN_TERMINAL_WIDTH = 320;
 const LARGE_PREVIEW_LINES = 400;
+const MAX_SEARCH_MATCHES = 5000;
 const LARGE_LINE_STYLE: React.CSSProperties = { contentVisibility: 'auto', containIntrinsicSize: 'auto 20px' };
+
+/** 在按行拆分的文本中查找所有非重叠关键词匹配，返回平铺列表与按行索引。 */
+export function findPreviewMatches(
+  lines: string[],
+  query: string,
+  matchCase: boolean,
+): { matches: PreviewSearchMatch[]; byLine: Map<number, PreviewSearchMatch[]> } {
+  const matches: PreviewSearchMatch[] = [];
+  const byLine = new Map<number, PreviewSearchMatch[]>();
+  if (!query) return { matches, byLine };
+  const needle = matchCase ? query : query.toLowerCase();
+  const needleLen = needle.length;
+  if (needleLen === 0) return { matches, byLine };
+
+  for (let lineIdx = 0; lineIdx < lines.length; lineIdx++) {
+    const raw = lines[lineIdx];
+    const haystack = matchCase ? raw : raw.toLowerCase();
+    let from = 0;
+    while (from <= haystack.length - needleLen) {
+      const pos = haystack.indexOf(needle, from);
+      if (pos === -1) break;
+      const item: PreviewSearchMatch = { line: lineIdx, start: pos, end: pos + needleLen, index: matches.length };
+      matches.push(item);
+      const list = byLine.get(lineIdx);
+      if (list) list.push(item);
+      else byLine.set(lineIdx, [item]);
+      if (matches.length >= MAX_SEARCH_MATCHES) return { matches, byLine };
+      from = pos + needleLen;
+    }
+  }
+  return { matches, byLine };
+}
+
+function renderTextSegments(
+  text: string,
+  baseOffset: number,
+  lineMatches: PreviewSearchMatch[],
+  activeMatchIndex: number,
+  tokenClassName?: string,
+  keyPrefix = 't',
+): React.ReactNode {
+  const endOffset = baseOffset + text.length;
+  const parts: React.ReactNode[] = [];
+  let cursor = baseOffset;
+  let segIndex = 0;
+
+  for (const m of lineMatches) {
+    if (m.end <= cursor) continue;
+    if (m.start >= endOffset) break;
+    const overlapStart = Math.max(cursor, m.start);
+    const overlapEnd = Math.min(endOffset, m.end);
+    if (overlapStart > cursor) {
+      const slice = text.slice(cursor - baseOffset, overlapStart - baseOffset);
+      parts.push(tokenClassName ? <span key={`${keyPrefix}-${segIndex++}`} className={tokenClassName}>{slice}</span> : slice);
+    }
+    const hitSlice = text.slice(overlapStart - baseOffset, overlapEnd - baseOffset);
+    const isActive = m.index === activeMatchIndex;
+    parts.push(
+      <mark
+        key={`${keyPrefix}-m-${segIndex++}`}
+        data-preview-search-match
+        data-preview-search-active={isActive ? 'true' : undefined}
+        className={`rounded-sm ${isActive ? 'bg-warning/65 text-fg ring-1 ring-warning' : 'bg-warning/25 text-fg'} ${tokenClassName ?? ''}`.trim()}
+      >
+        {hitSlice}
+      </mark>,
+    );
+    cursor = overlapEnd;
+  }
+
+  if (cursor < endOffset) {
+    const tail = text.slice(cursor - baseOffset);
+    parts.push(tokenClassName ? <span key={`${keyPrefix}-${segIndex++}`} className={tokenClassName}>{tail}</span> : tail);
+  }
+  return parts;
+}
+
+function renderPreviewLine(
+  text: string,
+  tokens: PreviewToken[] | undefined,
+  lineMatches: PreviewSearchMatch[] | undefined,
+  activeMatchIndex: number,
+): React.ReactNode {
+  if (!lineMatches || lineMatches.length === 0) {
+    return tokens?.length
+      ? tokens.map((token, i) => (token.className ? <span key={i} className={token.className}>{token.text}</span> : token.text))
+      : text || ' ';
+  }
+  if (tokens?.length) {
+    let offset = 0;
+    return tokens.map((token, i) => {
+      const node = renderTextSegments(token.text, offset, lineMatches, activeMatchIndex, token.className, `tk${i}`);
+      offset += token.text.length;
+      return <React.Fragment key={i}>{node}</React.Fragment>;
+    });
+  }
+  return renderTextSegments(text, 0, lineMatches, activeMatchIndex, undefined, 'p');
+}
 
 function formatSize(size?: number): string {
   if (size === undefined) return '';
@@ -42,6 +155,16 @@ export const FilePreviewPanel: React.FC<FilePreviewPanelProps> = React.memo(({ c
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState('');
   const [pending, setPending] = useState<(() => void) | null>(null);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [matchCase, setMatchCase] = useState(false);
+  const [activeMatchIndex, setActiveMatchIndex] = useState(0);
+  const [activeChangeIndex, setActiveChangeIndex] = useState(0);
+  const [changeJumpSeq, setChangeJumpSeq] = useState(0);
+  const [searchJumpSeq, setSearchJumpSeq] = useState(0);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+
   const draftKey = JSON.stringify([cwd, filePath]);
   const draft = drafts[draftKey];
   const dirty = Object.values(drafts).some((item) => item.content !== item.original);
@@ -61,20 +184,114 @@ export const FilePreviewPanel: React.FC<FilePreviewPanelProps> = React.memo(({ c
   const asideRef = useRef<HTMLElement | null>(null);
   const [result, setResult] = useState<FilePreviewResult | null>(null);
   const [reloadCount, setReloadCount] = useState(0);
-  const targetLineRef = useRef<HTMLDivElement>(null);
+  const targetLineRef = useRef<HTMLDivElement | null>(null);
+  const activeChangeRef = useRef<HTMLDivElement | null>(null);
+  const activeMatchLineRef = useRef<HTMLDivElement | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const textContent = useMemo(() => (result?.kind === 'text' ? result.content.replace(/\r\n?/g, '\n') : ''), [result]);
   const lines = useMemo(() => (result?.kind === 'text' ? textContent.split('\n') : []), [result, textContent]);
   const highlightedLines = useMemo(() => (result?.kind === 'text' ? highlightPreview(textContent, result.path || filePath) : null), [result, textContent, filePath]);
+  const changes = useMemo<FilePreviewChangeHunk[]>(() => (result?.kind === 'text' && result.changes ? result.changes : []), [result]);
 
-  // 内容加载完成或目标行变化后，把目标行滚动到视野中央
+  const { addedLines, deletedBeforeLine } = useMemo(() => {
+    const added = new Set<number>();
+    const deleted = new Map<number, Array<{ hunkIndex: number; lines: string[] }>>();
+    changes.forEach((hunk, hunkIndex) => {
+      if (hunk.kind === 'change') {
+        for (let ln = hunk.startLine; ln <= hunk.endLine; ln++) added.add(ln);
+      }
+      if (hunk.deletedLines && hunk.deletedLines.length > 0) {
+        const beforeLine = hunk.insertBeforeLine ?? hunk.startLine;
+        const list = deleted.get(beforeLine);
+        if (list) list.push({ hunkIndex, lines: hunk.deletedLines });
+        else deleted.set(beforeLine, [{ hunkIndex, lines: hunk.deletedLines }]);
+      }
+    });
+    return { addedLines: added, deletedBeforeLine: deleted };
+  }, [changes]);
+
+  const editable = result?.kind === 'text' && /\.(md|markdown|txt)$/i.test(filePath) && !result.content.includes('\ufffd');
+  const searchableLines = useMemo(
+    () => (editable && editing && draft ? draft.content.replace(/\r\n?/g, '\n').split('\n') : lines),
+    [editable, editing, draft, lines],
+  );
+  const { matches: searchMatches, byLine: searchByLine } = useMemo(
+    () => (searchOpen && result?.kind === 'text' ? findPreviewMatches(searchableLines, searchQuery, matchCase) : { matches: [], byLine: new Map<number, PreviewSearchMatch[]>() }),
+    [searchOpen, result?.kind, searchableLines, searchQuery, matchCase],
+  );
+  const searchMatchLineSet = useMemo(() => new Set(searchByLine.keys()), [searchByLine]);
+  const clampedMatchIndex = searchMatches.length > 0 ? Math.min(activeMatchIndex, searchMatches.length - 1) : 0;
+  const activeMatch = searchMatches[clampedMatchIndex];
+  const clampedChangeIndex = changes.length > 0 ? Math.min(activeChangeIndex, changes.length - 1) : 0;
+  const activeChange = changes[clampedChangeIndex];
+  const effectiveTargetLine = line ?? (changes.length > 0 ? changes[clampedChangeIndex]?.startLine : undefined);
+
+  // 搜索词或大小写开关变化时回到第一个匹配
   useEffect(() => {
-    if (result?.kind === 'text') targetLineRef.current?.scrollIntoView({ block: 'center' });
-  }, [result, line]);
+    setActiveMatchIndex(0);
+    if (searchQuery) setSearchJumpSeq((seq) => seq + 1);
+  }, [searchQuery, matchCase]);
+
+  // 初始加载完成或目标行变化后，优先滚动到显式行号，否则自动锚定到第一处 Git 修改位置
+  useEffect(() => {
+    if (result?.kind !== 'text' || editing) return;
+    if (line !== undefined) {
+      targetLineRef.current?.scrollIntoView({ block: 'center' });
+    } else if (changes.length > 0) {
+      activeChangeRef.current?.scrollIntoView({ block: 'center' });
+    }
+  }, [result, line, editing, changes.length]);
+
+  // 点击「上一处 / 下一处修改」时主动滚动到对应修改块
+  useEffect(() => {
+    if (changeJumpSeq === 0 || result?.kind !== 'text' || editing) return;
+    activeChangeRef.current?.scrollIntoView({ block: 'center' });
+  }, [changeJumpSeq, clampedChangeIndex, result?.kind, editing]);
+
+  // 搜索命中变化时滚动到当前匹配（编辑模式定位并选中 textarea 文本）
+  useEffect(() => {
+    if (!searchOpen || !activeMatch || result?.kind !== 'text') return;
+    if (editable && editing && textareaRef.current) {
+      let charOffset = 0;
+      for (let i = 0; i < activeMatch.line; i++) charOffset += searchableLines[i].length + 1;
+      const start = charOffset + activeMatch.start;
+      const end = charOffset + activeMatch.end;
+      textareaRef.current.setSelectionRange(start, end);
+      return;
+    }
+    activeMatchLineRef.current?.scrollIntoView({ block: 'center' });
+  }, [searchOpen, activeMatch, searchJumpSeq, editable, editing, result?.kind, searchableLines]);
+
+  const openSearch = useCallback(() => {
+    if (result?.kind !== 'text') return;
+    setSearchOpen(true);
+    window.setTimeout(() => {
+      searchInputRef.current?.focus();
+      searchInputRef.current?.select();
+    }, 30);
+  }, [result?.kind]);
+
+  const closeSearch = useCallback(() => {
+    setSearchOpen(false);
+    asideRef.current?.focus();
+  }, []);
+
+  const stepSearch = useCallback((delta: number) => {
+    if (searchMatches.length === 0) return;
+    setActiveMatchIndex((prev) => (prev + delta + searchMatches.length) % searchMatches.length);
+    setSearchJumpSeq((seq) => seq + 1);
+  }, [searchMatches.length]);
+
+  const stepChange = useCallback((delta: number) => {
+    if (changes.length === 0) return;
+    setActiveChangeIndex((prev) => (prev + delta + changes.length) % changes.length);
+    setChangeJumpSeq((seq) => seq + 1);
+  }, [changes.length]);
 
   // 换文件时先清空；同一文件再次点击或手动刷新时保留旧内容直到新内容到达，避免闪烁
   useEffect(() => {
     setResult(null); setEditing(false); setSaveError('');
+    setActiveChangeIndex(0); setActiveMatchIndex(0);
     setDrafts((old) => Object.fromEntries(Object.entries(old).filter(([, item]) => item.content !== item.original)));
   }, [cwd, filePath]);
   useEffect(() => {
@@ -114,32 +331,83 @@ export const FilePreviewPanel: React.FC<FilePreviewPanelProps> = React.memo(({ c
   const name = filePath.split(/[\\/]/).pop() || filePath;
   const notice = (text: string) => <p className="p-4 text-ui text-fg-subtle">{text}</p>;
   const isLargeFile = lines.length > LARGE_PREVIEW_LINES;
+  const trailingDeletedBlocks = useMemo(() => {
+    const tail: Array<{ hunkIndex: number; lines: string[] }> = [];
+    for (const [beforeLine, blocks] of deletedBeforeLine.entries()) {
+      if (beforeLine > lines.length) tail.push(...blocks);
+    }
+    return tail;
+  }, [deletedBeforeLine, lines.length]);
 
   let body: React.ReactNode = notice(t('读取中…'));
-  const editable = result?.kind === 'text' && /\.(md|markdown|txt)$/i.test(filePath) && !result.content.includes('\ufffd');
   if (editable && editing && draft) {
-    body = <textarea aria-label={t('编辑文件内容')} value={draft.content.replace(/\r\n/g, '\n')} disabled={saving}
+    body = <textarea ref={textareaRef} aria-label={t('编辑文件内容')} value={draft.content.replace(/\r\n/g, '\n')} disabled={saving}
       onChange={(event) => {
         const newline = draft.original.includes('\r\n') ? '\r\n' : '\n';
         const content = event.target.value.replace(/\r?\n/g, newline);
         setDrafts((old) => ({ ...old, [draftKey]: { ...draft, content } }));
       }} spellCheck={false} className="h-full w-full resize-none bg-transparent p-3 font-mono text-xs leading-relaxed text-fg outline-none" />;
   } else if (result?.kind === 'text') {
+    const activeChangeUsesDeletedAnchor = Boolean(
+      activeChange?.kind === 'delete' && activeChange.deletedLines && activeChange.deletedLines.length > 0,
+    );
+    const renderDeletedBlocks = (blocks: Array<{ hunkIndex: number; lines: string[] }> | undefined, keyPrefix: string) => (
+      blocks?.map((block) => (
+        <React.Fragment key={`${keyPrefix}-h${block.hunkIndex}`}>
+          {block.lines.map((delText, dIdx) => {
+            const isActiveDeletedAnchor = activeChangeUsesDeletedAnchor && block.hunkIndex === clampedChangeIndex && dIdx === 0;
+            return (
+              <div
+                key={`${keyPrefix}-h${block.hunkIndex}-d${dIdx}`}
+                ref={isActiveDeletedAnchor ? activeChangeRef : undefined}
+                data-preview-deleted-line
+                className="-mx-3 select-none border-l-2 border-danger bg-danger/15 pl-2.5 pr-3 text-fg-muted"
+              >
+                <span className="mr-1.5 inline-block text-danger/85" aria-hidden="true">-</span>
+                {delText || ' '}
+              </div>
+            );
+          })}
+        </React.Fragment>
+      ))
+    );
+
     body = (
       <pre className="preview-code m-0 min-h-full select-text whitespace-pre-wrap break-all p-3 font-mono text-xs leading-relaxed text-fg">
         {lines.map((text, index) => {
-          const isTarget = index + 1 === line;
+          const lineNo = index + 1;
+          const isTarget = lineNo === line;
+          const isAdded = addedLines.has(lineNo);
+          const isActiveChangeAnchor = !activeChangeUsesDeletedAnchor && activeChange?.startLine === lineNo;
+          const isActiveSearchLine = activeMatch?.line === index;
+          const lineMatches = searchByLine.get(index);
+          const keepRendered = isTarget || isActiveChangeAnchor || isActiveSearchLine || Boolean(lineMatches?.length);
+          const lineClass = [
+            isAdded ? '-mx-3 border-l-2 border-success bg-success/15 pl-2.5 pr-3' : '',
+            isTarget ? (isAdded ? 'ring-1 ring-inset ring-accent/70' : 'bg-accent/20') : '',
+          ].filter(Boolean).join(' ') || undefined;
+          const setLineRef = (node: HTMLDivElement | null) => {
+            if (isTarget) targetLineRef.current = node;
+            if (isActiveChangeAnchor) activeChangeRef.current = node;
+            if (isActiveSearchLine) activeMatchLineRef.current = node;
+          };
+          const deletedBefore = deletedBeforeLine.get(lineNo);
           return (
-            <div
-              key={index}
-              ref={isTarget ? targetLineRef : undefined}
-              style={isLargeFile && !isTarget ? LARGE_LINE_STYLE : undefined}
-              className={isTarget ? 'bg-accent/20' : undefined}
-            >
-              {highlightedLines?.[index]?.length ? highlightedLines[index].map((token, i) => (token.className ? <span key={i} className={token.className}>{token.text}</span> : token.text)) : text || ' '}
-            </div>
+            <React.Fragment key={index}>
+              {renderDeletedBlocks(deletedBefore, `b${lineNo}`)}
+              <div
+                ref={isTarget || isActiveChangeAnchor || isActiveSearchLine ? setLineRef : undefined}
+                data-preview-line={lineNo}
+                data-preview-added-line={isAdded ? 'true' : undefined}
+                style={isLargeFile && !keepRendered ? LARGE_LINE_STYLE : undefined}
+                className={lineClass}
+              >
+                {renderPreviewLine(text, highlightedLines?.[index], lineMatches, clampedMatchIndex)}
+              </div>
+            </React.Fragment>
           );
         })}
+        {renderDeletedBlocks(trailingDeletedBlocks, 'tail')}
       </pre>
     );
   } else if (result?.kind === 'image') {
@@ -155,7 +423,17 @@ export const FilePreviewPanel: React.FC<FilePreviewPanelProps> = React.memo(({ c
   return (
     <aside
       ref={asideRef}
-      className={`${embedded ? 'bg-transparent' : 'glass-surface border-l border-line/70'} relative flex h-full shrink-0 flex-col`}
+      tabIndex={-1}
+      onKeyDown={(event) => {
+        if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && (event.key === 'f' || event.key === 'F')) {
+          if (result?.kind === 'text') {
+            event.preventDefault();
+            event.stopPropagation();
+            openSearch();
+          }
+        }
+      }}
+      className={`${embedded ? 'bg-transparent' : 'glass-surface border-l border-line/70'} relative flex h-full shrink-0 flex-col outline-none`}
       style={embedded ? { width: '100%', minWidth: 0, flex: 1 } : { width, maxWidth: `calc(100% - ${MIN_TERMINAL_WIDTH}px)` }}
       aria-label={t('文件预览')}
     >
@@ -168,9 +446,39 @@ export const FilePreviewPanel: React.FC<FilePreviewPanelProps> = React.memo(({ c
         onDoubleClick={() => onResetWidth?.()}
         className="absolute -left-1 top-0 z-10 h-full w-2 cursor-col-resize hover:bg-accent/30"
       />}
-      <header className={`${embedded ? 'bg-transparent' : 'glass-panel'} flex h-10 shrink-0 items-center gap-2 border-b border-line/70 px-3`}>
+      <header className={`${embedded ? 'bg-transparent' : 'glass-panel'} flex h-10 shrink-0 items-center gap-1.5 border-b border-line/70 px-3`}>
         <span className="min-w-0 flex-1 truncate text-ui font-medium text-fg" title={filePath}>{name}</span>
+        {!editing && changes.length > 0 && (
+          <div data-preview-change-nav className="flex shrink-0 items-center gap-0.5 rounded-md border border-line/70 bg-muted/50 px-1 py-0.5 text-2xs tabular-nums text-fg-subtle">
+            <button
+              type="button"
+              onClick={() => stepChange(0)}
+              title={t('定位到当前修改位置')}
+              className="px-0.5 hover:text-fg"
+            >
+              {t('{current}/{total} 处修改', { current: clampedChangeIndex + 1, total: changes.length })}
+            </button>
+            <button type="button" onClick={() => stepChange(-1)} aria-label={t('上一处修改')} title={t('上一处修改')} className="icon-btn h-4 w-4">
+              <ChevronUp size={12} />
+            </button>
+            <button type="button" onClick={() => stepChange(1)} aria-label={t('下一处修改')} title={t('下一处修改')} className="icon-btn h-4 w-4">
+              <ChevronDown size={12} />
+            </button>
+          </div>
+        )}
         {result && 'size' in result && <span className="shrink-0 text-xs text-fg-faint">{formatSize(result.size)}</span>}
+        {result?.kind === 'text' && (
+          <button
+            type="button"
+            className={`icon-btn ${searchOpen ? 'bg-hover text-fg' : ''}`}
+            aria-label={t('在文件中搜索')}
+            aria-expanded={searchOpen}
+            title={t('在文件中搜索 (Ctrl+F)')}
+            onClick={() => (searchOpen ? closeSearch() : openSearch())}
+          >
+            <Search size={13} />
+          </button>
+        )}
         {editable && <button type="button" className="icon-btn" aria-label={t('编辑文件')} title={t('编辑文件')} onClick={() => {
           if ((!draft || draft.content === draft.original) && result?.kind === 'text') setDrafts((old) => ({ ...old, [draftKey]: { content: result.content, original: result.content } }));
           setEditing((value) => !value);
@@ -183,12 +491,74 @@ export const FilePreviewPanel: React.FC<FilePreviewPanelProps> = React.memo(({ c
           <X size={14} />
         </button>
       </header>
+      {searchOpen && result?.kind === 'text' && (
+        <div role="search" data-preview-search-bar className="flex shrink-0 items-center gap-1 border-b border-line/70 bg-panel/70 px-2.5 py-1.5 text-xs text-fg">
+          <label className="flex min-w-0 flex-1 items-center gap-1.5 rounded-lg border border-line-strong/75 bg-canvas/85 px-2 focus-within:border-accent focus-within:ring-2 focus-within:ring-accent/20">
+            <Search size={12} className="shrink-0 text-fg-faint" aria-hidden="true" />
+            <input
+              ref={searchInputRef}
+              type="text"
+              value={searchQuery}
+              onChange={(event) => setSearchQuery(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') {
+                  event.preventDefault();
+                  stepSearch(event.shiftKey ? -1 : 1);
+                } else if (event.key === 'Escape') {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  closeSearch();
+                }
+              }}
+              placeholder={t('在文件中搜索')}
+              aria-label={t('在文件中搜索')}
+              className="h-6 min-w-0 flex-1 bg-transparent font-mono text-xs text-fg placeholder-fg-faint select-text !outline-none"
+            />
+          </label>
+          {searchQuery && (
+            <span
+              role="status"
+              data-preview-search-count
+              className={`shrink-0 px-1 text-2xs tabular-nums ${searchMatches.length === 0 ? 'text-danger' : 'text-fg-subtle'}`}
+            >
+              {searchMatches.length === 0 ? t('无结果') : `${clampedMatchIndex + 1}/${searchMatches.length}`}
+            </span>
+          )}
+          <button
+            type="button"
+            onClick={() => setMatchCase((value) => !value)}
+            aria-pressed={matchCase}
+            title={t('区分大小写')}
+            aria-label={t('区分大小写')}
+            className={`icon-btn h-6 w-6 ${matchCase ? 'bg-primary text-white enabled:hover:bg-primary-hover enabled:hover:text-white' : ''}`}
+          >
+            <CaseSensitive size={14} />
+          </button>
+          <button type="button" disabled={searchMatches.length === 0} onClick={() => stepSearch(-1)} title={t('上一个 (Shift+Enter)')} aria-label={t('上一个匹配')} className="icon-btn h-6 w-6">
+            <ChevronUp size={14} />
+          </button>
+          <button type="button" disabled={searchMatches.length === 0} onClick={() => stepSearch(1)} title={t('下一个 (Enter)')} aria-label={t('下一个匹配')} className="icon-btn h-6 w-6">
+            <ChevronDown size={14} />
+          </button>
+          <button type="button" onClick={closeSearch} title={t('关闭搜索 (Esc)')} aria-label={t('关闭搜索')} className="icon-btn h-6 w-6">
+            <X size={14} />
+          </button>
+        </div>
+      )}
       {dirty && <div className="px-3 py-1 text-xs text-warning">{t('有未保存的修改')} <button type="button" disabled={saving} className="underline" onClick={() => guarded(discard)}>{t('放弃修改')}</button></div>}
       {saveError && <p role="alert" className="px-3 py-1 text-xs text-danger">{saveError}</p>}
       <ConfirmDialog options={pending ? { title: t('有未保存的修改'), message: t('放弃未保存的修改并继续？'), confirmLabel: t('放弃修改'), danger: true } : null} onResolve={(confirmed) => { const action = pending; setPending(null); if (confirmed) { discard(); action?.(); } }} />
       <div className="flex min-h-0 flex-1">
         <div ref={scrollRef} className="min-h-0 min-w-0 flex-1 overflow-auto">{body}</div>
-        {minimap && !editing && result?.kind === 'text' && <PreviewMinimap lines={lines} scrollRef={scrollRef} targetLine={line} />}
+        {minimap && !editing && result?.kind === 'text' && (
+          <PreviewMinimap
+            lines={lines}
+            scrollRef={scrollRef}
+            targetLine={effectiveTargetLine}
+            changes={changes}
+            searchMatchLines={searchOpen && searchQuery ? searchMatchLineSet : undefined}
+          />
+        )}
       </div>
     </aside>
   );

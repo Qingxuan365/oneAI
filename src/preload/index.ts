@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type {
   CliInstallEvent,
+  CreateProjectOptions,
   ElectronTerminalAPI,
   HistoryAccountRef,
   HistoryEntry,
@@ -41,6 +42,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   cancelWindowClose: () => ipcRenderer.send('window:cancel-close'),
   setCloseToTray: (enabled: boolean) => ipcRenderer.send('window:set-close-to-tray', enabled),
   selectWorkspaceDirectory: (currentPath?: string, title?: string) => ipcRenderer.invoke('workspace:select-directory', currentPath, title),
+  createProject: (options: CreateProjectOptions) => ipcRenderer.invoke('workspace:create-project', options),
+  validateWorkspaceDirectory: (dir: string) => ipcRenderer.invoke('workspace:validate-directory', dir),
   selectWorkspaceBackgroundImage: (currentPath?: string) => ipcRenderer.invoke('workspace:select-background-image', currentPath),
   readWorkspaceBackgroundImage: (filePath: string) => ipcRenderer.invoke('workspace:read-background-image', filePath),
   listMusic: (dir?: string) => ipcRenderer.invoke('music:list', dir),

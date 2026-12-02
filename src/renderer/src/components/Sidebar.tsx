@@ -1,5 +1,5 @@
-import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ArrowUpCircle, BedDouble, ChevronRight, ChevronsDownUp, ChevronsUpDown, Copy, FileDiff, Folder, FolderOpen, FolderPlus, GitBranch, GripVertical, History, House, LayoutDashboard, Moon, PanelLeftOpen, Pencil, Pin, Plus, RotateCcw, Settings, ShieldCheck, SlidersHorizontal, Sun, Trash2, User, X } from 'lucide-react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { ArrowRightLeft, ArrowUpCircle, BedDouble, ChevronRight, ChevronsDownUp, ChevronsUpDown, Copy, FileDiff, Folder, FolderOpen, FolderPlus, GitBranch, GripVertical, History, House, LayoutDashboard, Moon, PanelLeftOpen, Pencil, Pin, Plus, RotateCcw, Settings, ShieldCheck, SlidersHorizontal, Sun, Trash2, User, X } from 'lucide-react';
 import { Account, CliDef, FolderEntry, GitStatusResult, HistoryEntry, MusicStream, TaskSession, UpdateState, WorkScheduleGreetings } from '../types';
 
 const NO_STREAMS: MusicStream[] = [];
@@ -19,6 +19,7 @@ import { summaryFormatOf, formatAgo, formatClock } from '../taskSummary';
 import { BrandIcon } from './BrandIcon';
 import { AppLogo } from './AppLogo';
 import { MusicPlayer } from './MusicPlayer';
+import { CliRadialPalette } from './CliRadialPalette';
 import { version } from '../../../../package.json';
 import { t } from '../i18n';
 import { sortClisAlphabetically } from '../clis';
@@ -26,62 +27,41 @@ import { defaultGreetingText, resolveGreetingSlot } from '../workGreeting';
 
 interface FolderTaskRoute {
   id: string;
-  /** 从文件夹起点沿竖线向下、向右折入卡片左缘并顺时针环绕整张卡片的连续路径 */
+  /** 从文件夹起点沿竖线向下、圆润拐弯向右流进卡片左缘中点的单段进线路径 */
   d: string;
-  /** 路径总长（px），用于让不同深度的任务保持一致的流光速度 */
+  /** 进线总长（px），用于保持脉冲点平稳流速 */
   length: number;
-  /** 仅卡片外沿之前的竖线终点 y，用于合并主干高度 */
+  /** 卡片左缘中点 y，用于合并主干高度 */
   y: number;
-  /** 卡片左缘中点 x 与外沿右边界，用于 SVG 尺寸 */
+  /** 卡片左缘 x，用于 SVG 宽度 */
   x: number;
-  right: number;
-  bottom: number;
 }
 
-/** 构造「顶部 (1, 0) → 沿竖线向下 → 圆润拐弯向右 → 卡片左缘中点 → 顺时针绕卡片圆角边框一圈」的连续路径 */
-function buildTaskCircuitPath(
+/** 构造「顶部 (1, 0) → 沿竖线向下 → 圆润拐弯向右 → 卡片左缘中点」的进线路径 */
+function buildTaskLeadPath(
   left: number,
   top: number,
-  width: number,
   height: number,
-  radius: number,
 ): { d: string; length: number; cy: number } {
   const x0 = 1;
   const xCard = Math.max(x0 + 4, left);
-  const w = Math.max(20, width);
   const h = Math.max(18, height);
-  const xRight = xCard + w;
-  const yTop = top;
-  const yBottom = top + h;
   const cy = top + h / 2;
-  const r = Math.min(radius, w / 2, h / 2);
-  const cornerR = Math.min(4, (xCard - x0) / 2, Math.max(0, cy - 1));
+  const cornerR = Math.min(5, (xCard - x0) / 2, Math.max(0, cy - 1));
 
   const d = [
     `M ${x0} 0`,
     `V ${(cy - cornerR).toFixed(2)}`,
     `Q ${x0} ${cy.toFixed(2)} ${(x0 + cornerR).toFixed(2)} ${cy.toFixed(2)}`,
     `H ${xCard.toFixed(2)}`,
-    `V ${(yTop + r).toFixed(2)}`,
-    `A ${r} ${r} 0 0 1 ${(xCard + r).toFixed(2)} ${yTop.toFixed(2)}`,
-    `H ${(xRight - r).toFixed(2)}`,
-    `A ${r} ${r} 0 0 1 ${xRight.toFixed(2)} ${(yTop + r).toFixed(2)}`,
-    `V ${(yBottom - r).toFixed(2)}`,
-    `A ${r} ${r} 0 0 1 ${(xRight - r).toFixed(2)} ${yBottom.toFixed(2)}`,
-    `H ${(xCard + r).toFixed(2)}`,
-    `A ${r} ${r} 0 0 1 ${xCard.toFixed(2)} ${(yBottom - r).toFixed(2)}`,
-    `V ${cy.toFixed(2)}`,
   ].join(' ');
 
-  // 进线长度（竖段 + 圆角 + 水平段）+ 圆角矩形整圈周长
   const leadLen = Math.max(0, cy - cornerR) + (Math.PI * 0.5 * cornerR) + Math.max(0, xCard - x0 - cornerR);
-  const cardPerimeter = 2 * ((w - 2 * r) + (h - 2 * r)) + 2 * Math.PI * r;
-  return { d, length: Math.round((leadLen + cardPerimeter) * 10) / 10, cy };
+  return { d, length: Math.round(leadLen * 10) / 10, cy };
 }
 
 function FolderTaskPulses({ runningIds, layoutKey }: { runningIds: string; layoutKey: string }) {
   const svg = useRef<SVGSVGElement>(null);
-  const uid = useId();
   const [routes, setRoutes] = useState<FolderTaskRoute[]>([]);
 
   useLayoutEffect(() => {
@@ -92,21 +72,17 @@ function FolderTaskPulses({ runningIds, layoutKey }: { runningIds: string; layou
       node instanceof HTMLElement && running.has(node.dataset.taskId ?? ''));
     const measure = () => {
       const next: FolderTaskRoute[] = rows.map((row) => {
-        // 容器有 1px border-l，SVG 位于 -left-px -top-[5px]；加 1px 与容器外沿对齐，再内缩 0.75px 使描边正好贴在卡片圆角边框上
-        const cardLeft = row.offsetLeft + 1.75;
-        const cardTop = 5 + row.offsetTop + 0.75;
-        const cardWidth = Math.max(20, row.offsetWidth - 1.5);
-        const cardHeight = Math.max(18, row.offsetHeight - 1.5);
-        const radius = parseFloat(getComputedStyle(row).borderTopLeftRadius) || 8;
-        const { d, length, cy } = buildTaskCircuitPath(cardLeft, cardTop, cardWidth, cardHeight, radius);
+        // 容器有 1px border-l，SVG 位于 -left-px -top-[5px]；加 1px 与容器外沿对齐，精准接入卡片左缘中点
+        const cardLeft = row.offsetLeft + 1;
+        const cardTop = 5 + row.offsetTop;
+        const cardHeight = Math.max(18, row.offsetHeight);
+        const { d, length, cy } = buildTaskLeadPath(cardLeft, cardTop, cardHeight);
         return {
           id: row.dataset.taskId!,
           d,
           length,
           y: cy,
           x: cardLeft,
-          right: cardLeft + cardWidth,
-          bottom: cardTop + cardHeight,
         };
       });
       setRoutes((previous) => previous.length === next.length
@@ -125,100 +101,46 @@ function FolderTaskPulses({ runningIds, layoutKey }: { runningIds: string; layou
     };
   }, [runningIds, layoutKey]);
 
-  const yMax = Math.max(0, ...routes.map((route) => route.bottom));
-  const xMax = Math.max(1, ...routes.map((route) => route.right));
+  const yMax = Math.max(0, ...routes.map((route) => route.y + 4));
+  const xMax = Math.max(1, ...routes.map((route) => route.x + 2));
   const trunkEndY = Math.max(0, ...routes.map((route) => route.y));
-  const gradId = `folder-neon-grad-${uid.replace(/[^a-zA-Z0-9_-]/g, '')}`;
-  const glowFilterId = `folder-neon-glow-${uid.replace(/[^a-zA-Z0-9_-]/g, '')}`;
-  const coreFilterId = `folder-neon-core-${uid.replace(/[^a-zA-Z0-9_-]/g, '')}`;
-
-  // 双向渐隐霓虹光束切片：相对光束总长 L 的 [tailInset, headInset] 占比，头短尾长、平滑叠加无阶梯
-  const coreLayers: ReadonlyArray<{ tail: number; head: number; opacity: number; width: number; primary?: boolean }> = [
-    { tail: 0.00, head: 0.00, opacity: 0.16, width: 2.3 },
-    { tail: 0.14, head: 0.03, opacity: 0.20, width: 2.0 },
-    { tail: 0.28, head: 0.06, opacity: 0.24, width: 1.85 },
-    { tail: 0.42, head: 0.09, opacity: 0.28, width: 1.7, primary: true },
-    { tail: 0.56, head: 0.12, opacity: 0.30, width: 1.55 },
-    { tail: 0.68, head: 0.16, opacity: 0.32, width: 1.4 },
-  ];
 
   return (
-    <svg ref={svg} width={xMax + 2} height={yMax + 2} data-folder-task-pulses aria-hidden="true"
+    <svg ref={svg} width={xMax} height={yMax} data-folder-task-pulses aria-hidden="true"
       className="pointer-events-none absolute -left-px -top-[5px] z-[2] !mt-0 overflow-visible text-accent"
       fill="none" strokeLinecap="round" strokeLinejoin="round">
-      <defs>
-        <linearGradient id={gradId} gradientUnits="userSpaceOnUse" x1="0" y1="0" x2={xMax} y2={Math.max(40, yMax)}>
-          <stop offset="0%" className="folder-task-neon-stop-a" />
-          <stop offset="38%" className="folder-task-neon-stop-b" />
-          <stop offset="72%" className="folder-task-neon-stop-c" />
-          <stop offset="100%" className="folder-task-neon-stop-a" />
-        </linearGradient>
-        <filter id={glowFilterId} filterUnits="userSpaceOnUse" x={-14} y={-14} width={xMax + 30} height={yMax + 30}>
-          <feGaussianBlur stdDeviation="2.0" />
-        </filter>
-        <filter id={coreFilterId} filterUnits="userSpaceOnUse" x={-8} y={-8} width={xMax + 18} height={yMax + 18}>
-          <feGaussianBlur stdDeviation="0.85" />
-        </filter>
-      </defs>
-      {/* 柔和常亮导轨底线：垂直主干 + 各运行中卡片的接入支线与圆角边框 */}
+      {/* 柔和导轨底线：垂直主干 + 各运行中卡片的接入支线 */}
       {trunkEndY > 0 && (
         <path data-folder-task-trunk d={`M 1 0 V ${trunkEndY.toFixed(2)}`} className="folder-task-rail-line" />
       )}
       {routes.map((route) => {
-        const period = Math.max(220, route.length);
-        const beamLen = Math.min(132, Math.round(period * 0.24));
-        const duration = `${(period / 225).toFixed(2)}s`;
-        const sliceStyle = (tailFrac: number, headFrac: number): React.CSSProperties => {
-          // 区间位于 [s - beamLen + tailInset, s - headInset]，前端与尾端均平滑内缩
-          const tailInset = beamLen * tailFrac;
-          const headInset = beamLen * headFrac;
-          const len = Math.max(4, Math.round((beamLen - tailInset - headInset) * 10) / 10);
-          const from = Math.round((beamLen - tailInset) * 10) / 10;
-          const to = Math.round((from - period) * 10) / 10;
-          return {
-            strokeDasharray: `${len} ${Math.max(1, period - len)}`,
-            '--flow-from': `${from}px`,
-            '--flow-to': `${to}px`,
-            '--flow-duration': duration,
-          } as React.CSSProperties;
-        };
+        // 每条进线同一时刻只流动一颗单色脉冲点：从上方竖线滑下、圆润向右流进任务卡片左缘
+        const dotOuter = 14;
+        const dotCore = 6;
+        const travel = route.length + dotOuter;
+        const gap = Math.ceil(travel + 24);
+        const duration = `${Math.min(2.4, Math.max(1.5, travel / 85)).toFixed(2)}s`;
+        const outerStyle: React.CSSProperties = {
+          strokeDasharray: `${dotOuter} ${gap}`,
+          '--flow-from': `${dotOuter}px`,
+          '--flow-to': `${(-route.length).toFixed(1)}px`,
+          '--flow-duration': duration,
+        } as React.CSSProperties;
+        const coreStyle: React.CSSProperties = {
+          strokeDasharray: `${dotCore} ${gap + (dotOuter - dotCore)}`,
+          '--flow-from': `${dotCore + 1}px`,
+          '--flow-to': `${(dotCore + 1 - travel).toFixed(1)}px`,
+          '--flow-duration': duration,
+        } as React.CSSProperties;
         return (
           <g key={route.id} data-folder-task-circuit={route.id}>
             <path d={route.d} className="folder-task-rail-line" />
-            {/* 霓虹外光晕层：经高斯模糊向边框内外柔和扩散，消除任何生硬边缘 */}
-            <g filter={`url(#${glowFilterId})`} className="folder-task-flow-glow-group">
-              <path
-                d={route.d}
-                stroke={`url(#${gradId})`}
-                className="folder-task-flow-beam folder-task-flow-halo-outer"
-                style={sliceStyle(0.02, 0.04)}
-              />
-              <path
-                d={route.d}
-                stroke={`url(#${gradId})`}
-                className="folder-task-flow-beam folder-task-flow-halo-inner"
-                style={sliceStyle(0.24, 0.10)}
-              />
-            </g>
-            {/* 霓虹灯管渐变主体：6 层同源渐变双向渐隐叠加，过渡顺滑无断层 */}
-            {coreLayers.map((layer, index) => (
-              <path
-                key={index}
-                d={route.d}
-                data-folder-task-pulse={layer.primary ? route.id : undefined}
-                stroke={`url(#${gradId})`}
-                strokeWidth={layer.width}
-                strokeOpacity={layer.opacity}
-                className="folder-task-flow-beam"
-                style={sliceStyle(layer.tail, layer.head)}
-              />
-            ))}
-            {/* 灯管亮心：微柔羽化高光藏在光束亮心区内部，呈现通透霓虹灯管感 */}
+            <path d={route.d} className="folder-task-flow-beam folder-task-pulse-tail" style={outerStyle} />
             <path
               d={route.d}
-              filter={`url(#${coreFilterId})`}
-              className="folder-task-flow-beam folder-task-flow-filament"
-              style={sliceStyle(0.54, 0.16)}
+              data-folder-task-pulse={route.id}
+              className="folder-task-flow-beam folder-task-pulse-dot"
+              style={coreStyle}
             />
           </g>
         );
@@ -282,6 +204,8 @@ interface SidebarProps {
   onRenameTask?: (taskId: string, title: string) => void;
   /** 一键审核：把指定任务当前完成的功能交给另一个 CLI Agent 审核；可复用右键菜单已按需读到的 Git 状态 */
   onReviewTask?: (taskId: string, cliId: string, accountId?: string, prefetchedGitStatus?: GitStatusResult | null) => void;
+  /** 一键交接：在上下文较长时新建一个任务窗口继续推进当前未完成的功能 */
+  onHandoffTask?: (taskId: string, cliId: string, accountId?: string, prefetchedGitStatus?: GitStatusResult | null) => void;
   onResumeHistory?: (entry: HistoryEntry) => void;
   onOpenHistory?: () => void;
   onOpenSettings?: () => void;
@@ -307,7 +231,8 @@ const BranchBadge: React.FC<{ branch?: string | null }> = ({ branch }) => (branc
   </span>
 ) : null);
 
-type MenuState = { x: number; y: number; kind: 'new' | 'folder' | 'task' | 'recent-folder'; folderPath?: string; taskId?: string; focusFirst?: boolean };
+type MenuAnchorRect = { left: number; right: number; top: number; bottom: number; width: number; height: number };
+type MenuState = { x: number; y: number; kind: 'new' | 'folder' | 'task' | 'recent-folder'; folderPath?: string; taskId?: string; focusFirst?: boolean; anchorRect?: MenuAnchorRect };
 
 function clampSidebarWidth(width: number): number {
   const max = Math.max(240, Math.min(480, Math.floor(window.innerWidth * 0.45)));
@@ -354,6 +279,7 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
   onCloseTask,
   onRenameTask,
   onReviewTask,
+  onHandoffTask,
   onResumeHistory,
   onOpenHistory,
   onOpenSettings,
@@ -388,6 +314,7 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
   const [greetingSlot, setGreetingSlot] = useState(() => resolveGreetingSlot(clockOffsetHours, workStartTime, workEndTime));
   const greetingText = greetingMessages?.[greetingSlot.slot]?.trim() || defaultGreetingText(greetingSlot.slot);
   const [editing, setEditing] = useState<{ id: string; draft: string } | null>(null);
+  const [pendingRenameFocusId, setPendingRenameFocusId] = useState<string | null>(null);
   const [openRecent, setOpenRecent] = useState<ReadonlySet<string>>(() => new Set());
   // 文件夹拖拽排序：以手柄拖动整行；任务拖拽排序：只在所属文件夹内
   const [draggedFolder, setDraggedFolder] = useState<string | null>(null);
@@ -418,7 +345,7 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
     return () => window.clearInterval(timer);
   }, [clockOffsetHours, workStartTime, workEndTime]);
 
-  // 结束重命名：Esc 取消、Enter / 失焦保存；键盘结束时把焦点还给任务行，避免落到 body
+  // 结束重命名：Esc 取消、Enter / 失焦保存；键盘结束时把焦点还给任务行，避免落到 body，并抑制蓝色焦点外框
   const finishRename = (save: boolean, refocus: boolean) => {
     if (!editing || finishingRef.current) return;
     finishingRef.current = true;
@@ -426,11 +353,19 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
     const title = draft.trim();
     if (save && title) onRenameTask?.(id, title);
     setEditing(null);
-    requestAnimationFrame(() => {
-      finishingRef.current = false;
-      if (refocus) taskButtons.current.get(id)?.focus();
-    });
+    if (refocus) setPendingRenameFocusId(id);
+    queueMicrotask(() => { finishingRef.current = false; });
   };
+
+  useLayoutEffect(() => {
+    if (!pendingRenameFocusId || editing) return;
+    const button = taskButtons.current.get(pendingRenameFocusId);
+    setPendingRenameFocusId(null);
+    if (button) {
+      button.dataset.renameFocused = 'true';
+      button.focus();
+    }
+  }, [pendingRenameFocusId, editing]);
 
   // 切换、恢复或快捷键选中任务后，保证当前任务行在侧栏可见区域内（含折叠窄条与刚展开侧栏时）
   const activeTask = tasks.find((task) => task.id === activeTaskId);
@@ -454,7 +389,7 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
     return { taskOrder: order, tasksByFolder: byFolder };
   }, [folders, tasks]);
   const tasksOf = (folderPath: string) => tasksByFolder.get(folderKey(folderPath)) ?? [];
-  const [gitChangeCounts, setGitChangeCounts] = useState<Record<string, number>>({});
+  const [gitChanges, setGitChanges] = useState<Record<string, { count: number; insertions?: number; deletions?: number }>>({});
   const gitChangePathsKey = isCollapsed ? '' : folders
     .filter((folder) => folder.isExpanded && gitBranches[folderKey(folder.path)] != null)
     .map((folder) => folder.path).join('\n');
@@ -474,7 +409,7 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
           const result = await read(dir).catch(() => null);
           if (disposed) return;
           const key = folderKey(dir);
-          setGitChangeCounts((prev) => {
+          setGitChanges((prev) => {
             if (!result?.ok) {
               if (!(key in prev)) return prev;
               const next = { ...prev };
@@ -482,7 +417,11 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
               return next;
             }
             const count = result.totalCount ?? result.entries.length;
-            return prev[key] === count ? prev : { ...prev, [key]: count };
+            const insertions = typeof result.insertions === 'number' ? result.insertions : undefined;
+            const deletions = typeof result.deletions === 'number' ? result.deletions : undefined;
+            const current = prev[key];
+            if (current && current.count === count && current.insertions === insertions && current.deletions === deletions) return prev;
+            return { ...prev, [key]: { count, insertions, deletions } };
           });
         }
       } finally {
@@ -531,25 +470,27 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
   const menuRef = useRef<HTMLDivElement>(null);
   const menuTriggerRef = useRef<HTMLElement | null>(null);
   const [menuPos, setMenuPos] = useState<{ left: number; top: number } | null>(null);
-  const [reviewSubmenuOpen, setReviewSubmenuOpen] = useState(false);
-  const reviewSubmenuOpenRef = useRef(false);
-  reviewSubmenuOpenRef.current = reviewSubmenuOpen;
+  const [taskSubmenu, setTaskSubmenu] = useState<'review' | 'handoff' | null>(null);
+  const taskSubmenuRef = useRef<'review' | 'handoff' | null>(null);
+  taskSubmenuRef.current = taskSubmenu;
   const reviewTriggerRef = useRef<HTMLButtonElement>(null);
-  const reviewSubmenuRef = useRef<HTMLDivElement>(null);
-  const [reviewSubmenuPos, setReviewSubmenuPos] = useState<{ left: number; top: number } | null>(null);
+  const handoffTriggerRef = useRef<HTMLButtonElement>(null);
+  const taskSubmenuPanelRef = useRef<HTMLDivElement>(null);
+  const [taskSubmenuPos, setTaskSubmenuPos] = useState<{ left: number; top: number } | null>(null);
   useEffect(() => {
-    setReviewSubmenuOpen(false);
-    setReviewSubmenuPos(null);
+    setTaskSubmenu(null);
+    setTaskSubmenuPos(null);
   }, [menu]);
   useEffect(() => {
     if (!menu) return;
-    const close = () => { setReviewSubmenuOpen(false); setMenu(null); };
+    const close = () => { setTaskSubmenu(null); setMenu(null); };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        if (reviewSubmenuOpenRef.current) {
-          setReviewSubmenuOpen(false);
+        if (taskSubmenuRef.current) {
+          const activeTrigger = taskSubmenuRef.current === 'handoff' ? handoffTriggerRef.current : reviewTriggerRef.current;
+          setTaskSubmenu(null);
           requestAnimationFrame(() => {
-            if (reviewTriggerRef.current?.isConnected) reviewTriggerRef.current.focus();
+            if (activeTrigger?.isConnected) activeTrigger.focus();
           });
           return;
         }
@@ -578,20 +519,21 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
     });
   }, [menu]);
   useLayoutEffect(() => {
-    if (!reviewSubmenuOpen || !menuRef.current || !reviewSubmenuRef.current) {
-      setReviewSubmenuPos(null);
+    if (!taskSubmenu || !menuRef.current || !taskSubmenuPanelRef.current) {
+      setTaskSubmenuPos(null);
       return;
     }
     const parentRect = menuRef.current.getBoundingClientRect();
-    const triggerRect = reviewTriggerRef.current?.getBoundingClientRect() ?? parentRect;
-    const subRect = reviewSubmenuRef.current.getBoundingClientRect();
+    const triggerEl = taskSubmenu === 'handoff' ? handoffTriggerRef.current : reviewTriggerRef.current;
+    const triggerRect = triggerEl?.getBoundingClientRect() ?? parentRect;
+    const subRect = taskSubmenuPanelRef.current.getBoundingClientRect();
     const fitsRight = parentRect.right + 4 + subRect.width <= window.innerWidth - 8;
     const left = fitsRight
       ? parentRect.right + 4
       : Math.max(8, parentRect.left - subRect.width - 4);
     const top = Math.max(8, Math.min(triggerRect.top - 4, window.innerHeight - subRect.height - 8));
-    setReviewSubmenuPos({ left, top });
-  }, [reviewSubmenuOpen, menuPos]);
+    setTaskSubmenuPos({ left, top });
+  }, [taskSubmenu, menuPos]);
   useEffect(() => {
     if (!menu || !menuRef.current) return;
     const target = menu.focusFirst
@@ -600,9 +542,24 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
     requestAnimationFrame(() => target.focus());
   }, [menu]);
   const menuTask = menu?.taskId ? tasks.find((task) => task.id === menu.taskId) : undefined;
-  const reviewClis = useMemo(() => newTaskClis.filter((cli) => cli.id !== 'terminal'), [newTaskClis]);
-  const canShowReview = Boolean(onReviewTask && reviewClis.length > 0 && menuTask && menuTask.groupId !== 'terminal');
-  const reviewTargetCwd = menu?.kind === 'task' && canShowReview && menuTask ? menuTask.cwd : null;
+  const aiClis = useMemo(() => newTaskClis.filter((cli) => cli.id !== 'terminal'), [newTaskClis]);
+  // 一键审核：把当前任务使用的 CLI 沉到底部，防止顺手点到自己审核自己
+  const reviewClis = useMemo(() => {
+    if (!menuTask) return aiClis;
+    const others = aiClis.filter((cli) => cli.id !== menuTask.groupId);
+    const current = aiClis.filter((cli) => cli.id === menuTask.groupId);
+    return [...others, ...current];
+  }, [aiClis, menuTask]);
+  // 一键交接：把当前任务使用的 CLI 放在最顶部，方便同 CLI 开干净上下文续跑，也支持切换其他 CLI
+  const handoffClis = useMemo(() => {
+    if (!menuTask) return aiClis;
+    const current = aiClis.filter((cli) => cli.id === menuTask.groupId);
+    const others = aiClis.filter((cli) => cli.id !== menuTask.groupId);
+    return [...current, ...others];
+  }, [aiClis, menuTask]);
+  const canShowReview = Boolean(onReviewTask && aiClis.length > 0 && menuTask && menuTask.groupId !== 'terminal');
+  const canShowHandoff = Boolean(onHandoffTask && aiClis.length > 0 && menuTask && menuTask.groupId !== 'terminal');
+  const reviewTargetCwd = menu?.kind === 'task' && (canShowReview || canShowHandoff) && menuTask ? menuTask.cwd : null;
   const reviewTargetKnownNonGit = reviewTargetCwd
     ? Object.prototype.hasOwnProperty.call(gitBranches, folderKey(reviewTargetCwd)) && gitBranches[folderKey(reviewTargetCwd)] === null
     : false;
@@ -668,15 +625,16 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
   const menuItemClass = 'flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-hover focus-visible:bg-hover focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-40';
   const accountedClis = (cliId: string) => accounts.filter((account) => account.cliId === cliId);
 
-  const handleReviewSubmenuKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
-    const items = reviewSubmenuRef.current
-      ? [...reviewSubmenuRef.current.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)')]
+  const handleTaskSubmenuKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const items = taskSubmenuPanelRef.current
+      ? [...taskSubmenuPanelRef.current.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)')]
       : [];
     if (e.key === 'ArrowLeft') {
       e.preventDefault();
       e.stopPropagation();
-      setReviewSubmenuOpen(false);
-      reviewTriggerRef.current?.focus();
+      const trigger = taskSubmenu === 'handoff' ? handoffTriggerRef.current : reviewTriggerRef.current;
+      setTaskSubmenu(null);
+      trigger?.focus();
       return;
     }
     if (items.length === 0) return;
@@ -708,7 +666,14 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
     }
     menuTriggerRef.current = e.currentTarget as HTMLElement;
     const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
-    setMenu({ x: rect.left, y: rect.bottom + 4, kind: 'new', folderPath, focusFirst: e.detail === 0 });
+    setMenu({
+      x: rect.left,
+      y: rect.bottom + 4,
+      kind: 'new',
+      folderPath,
+      focusFirst: e.detail === 0,
+      anchorRect: { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom, width: rect.width, height: rect.height },
+    });
   };
 
   const handleMenuKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
@@ -836,6 +801,20 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
     ? tasksOf(menu.folderPath).some((task) => !isTaskAlive(task.status))
     : false;
   const menuNode = menuVisible && menu && (
+    menu.kind === 'new' && menu.folderPath ? (
+      <CliRadialPalette
+        anchorRect={menu.anchorRect ?? { left: menu.x, right: menu.x, top: menu.y, bottom: menu.y, width: 0, height: 0 }}
+        folderPath={menu.folderPath}
+        clis={folderPlusClis}
+        pinnedCliSet={pinnedCliSet}
+        accountsForCli={accountedClis}
+        focusFirst={menu.focusFirst}
+        onSelectCli={(cliId, accountId) => onNewTask(menu.folderPath!, cliId, accountId)}
+        onTogglePin={onToggleCliPin}
+        onCustomNewTask={onCustomNewTask ? () => onCustomNewTask(menu.folderPath!) : undefined}
+        onClose={() => setMenu(null)}
+      />
+    ) : (
     <div
       ref={menuRef}
       role="menu"
@@ -846,7 +825,7 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
       onContextMenu={(e) => e.preventDefault()}
       onKeyDown={handleMenuKeyDown}
     >
-      {(menu.kind === 'new' || menu.kind === 'folder') && menu.folderPath && newTaskItems(menu.folderPath, menu.kind === 'new')}
+      {menu.kind === 'folder' && menu.folderPath && newTaskItems(menu.folderPath, false)}
       {menu.kind === 'folder' && menu.folderPath && (
         <>
           <div className="my-1 border-t border-line" role="separator" />
@@ -896,137 +875,194 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
       )}
       {menu.kind === 'task' && menuTask && (
         <>
-          {canShowReview && (
+          {(canShowReview || canShowHandoff) && (
             <>
-              <button
-                ref={reviewTriggerRef}
-                type="button"
-                role="menuitem"
-                aria-haspopup="menu"
-                aria-expanded={reviewSubmenuOpen}
-                data-task-review-trigger
-                data-review-git-state={reviewGitHint?.kind ?? 'idle'}
-                title={reviewButtonTitle}
-                className={`${menuItemClass} justify-between ${reviewSubmenuOpen ? 'bg-hover text-fg' : ''}`}
-                onMouseEnter={() => setReviewSubmenuOpen(true)}
-                onClick={() => setReviewSubmenuOpen((open) => !open)}
-                onKeyDown={(e) => {
-                  if (e.key === 'ArrowRight') {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    setReviewSubmenuOpen(true);
-                    requestAnimationFrame(() => {
-                      reviewSubmenuRef.current?.querySelector<HTMLButtonElement>('[role="menuitem"]:not(:disabled)')?.focus();
-                    });
-                  }
-                }}
-              >
-                <span className="flex min-w-0 items-center gap-2">
-                  <ShieldCheck size={13} className="shrink-0 text-accent" />
-                  <span className="truncate">{t('一键审核')}</span>
-                </span>
-                <span className="flex shrink-0 items-center gap-1">
-                  {reviewStatusBadge && (
-                    <span
-                      data-task-review-badge
-                      className={`rounded px-1.5 py-0.5 text-2xs leading-none ${
-                        reviewGitHint?.kind === 'changes'
-                          ? 'bg-accent/15 text-accent'
-                          : 'bg-hover text-fg-faint'
-                      }`}
-                    >
-                      {reviewStatusBadge}
-                    </span>
-                  )}
+              {canShowReview && (
+                <button
+                  ref={reviewTriggerRef}
+                  type="button"
+                  role="menuitem"
+                  aria-haspopup="menu"
+                  aria-expanded={taskSubmenu === 'review'}
+                  data-task-review-trigger
+                  data-review-git-state={reviewGitHint?.kind ?? 'idle'}
+                  title={reviewButtonTitle}
+                  className={`${menuItemClass} justify-between ${taskSubmenu === 'review' ? 'bg-hover text-fg' : ''}`}
+                  onMouseEnter={() => setTaskSubmenu('review')}
+                  onClick={() => setTaskSubmenu((current) => (current === 'review' ? null : 'review'))}
+                  onKeyDown={(e) => {
+                    if (e.key === 'ArrowRight') {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setTaskSubmenu('review');
+                      requestAnimationFrame(() => {
+                        taskSubmenuPanelRef.current?.querySelector<HTMLButtonElement>('[role="menuitem"]:not(:disabled)')?.focus();
+                      });
+                    }
+                  }}
+                >
+                  <span className="flex min-w-0 items-center gap-2">
+                    <ShieldCheck size={13} className="shrink-0 text-accent" />
+                    <span className="truncate">{t('一键审核')}</span>
+                  </span>
+                  <span className="flex shrink-0 items-center gap-1">
+                    {reviewStatusBadge && (
+                      <span
+                        data-task-review-badge
+                        className={`rounded px-1.5 py-0.5 text-2xs leading-none ${
+                          reviewGitHint?.kind === 'changes'
+                            ? 'bg-accent/15 text-accent'
+                            : 'bg-hover text-fg-faint'
+                        }`}
+                      >
+                        {reviewStatusBadge}
+                      </span>
+                    )}
+                    <ChevronRight size={13} className="shrink-0 text-fg-faint" aria-hidden="true" />
+                  </span>
+                </button>
+              )}
+              {canShowHandoff && (
+                <button
+                  ref={handoffTriggerRef}
+                  type="button"
+                  role="menuitem"
+                  aria-haspopup="menu"
+                  aria-expanded={taskSubmenu === 'handoff'}
+                  data-task-handoff-trigger
+                  title={t('新建干净上下文的任务窗口，继续推进当前未完成的功能')}
+                  className={`${menuItemClass} justify-between ${taskSubmenu === 'handoff' ? 'bg-hover text-fg' : ''}`}
+                  onMouseEnter={() => setTaskSubmenu('handoff')}
+                  onClick={() => setTaskSubmenu((current) => (current === 'handoff' ? null : 'handoff'))}
+                  onKeyDown={(e) => {
+                    if (e.key === 'ArrowRight') {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setTaskSubmenu('handoff');
+                      requestAnimationFrame(() => {
+                        taskSubmenuPanelRef.current?.querySelector<HTMLButtonElement>('[role="menuitem"]:not(:disabled)')?.focus();
+                      });
+                    }
+                  }}
+                >
+                  <span className="flex min-w-0 items-center gap-2">
+                    <ArrowRightLeft size={13} className="shrink-0 text-accent" />
+                    <span className="truncate">{t('一键交接')}</span>
+                  </span>
                   <ChevronRight size={13} className="shrink-0 text-fg-faint" aria-hidden="true" />
-                </span>
-              </button>
+                </button>
+              )}
               <div className="my-1 border-t border-line" role="separator" />
             </>
           )}
           {!isCollapsed && onRenameTask && (
             <button type="button" role="menuitem" className={menuItemClass}
-              onMouseEnter={() => setReviewSubmenuOpen(false)}
+              onMouseEnter={() => setTaskSubmenu(null)}
               onClick={() => { setEditing({ id: menuTask.id, draft: menuTask.title }); setMenu(null); }}>
               <Pencil size={13} />{t('重命名')}
             </button>
           )}
           {onRestartTask && (
             <button type="button" role="menuitem" className={menuItemClass} disabled={menuTask.status === 'starting'}
-              onMouseEnter={() => setReviewSubmenuOpen(false)}
+              onMouseEnter={() => setTaskSubmenu(null)}
               onClick={() => { setMenu(null); onRestartTask(menuTask.id); }}>
               <RotateCcw size={13} />{isTaskAlive(menuTask.status) ? t('重启终端') : t('启动终端')}
             </button>
           )}
           <button type="button" role="menuitem" className={menuItemClass}
-            onMouseEnter={() => setReviewSubmenuOpen(false)}
+            onMouseEnter={() => setTaskSubmenu(null)}
             onClick={() => { void window.electronAPI?.writeClipboardText?.(menuTask.cwd); setMenu(null); }}>
             <Copy size={13} />{t('复制工作目录')}
           </button>
           {onOpenFolder && (
             <button type="button" role="menuitem" className={menuItemClass}
-              onMouseEnter={() => setReviewSubmenuOpen(false)}
+              onMouseEnter={() => setTaskSubmenu(null)}
               onClick={() => { setMenu(null); onOpenFolder(menuTask.cwd); }}>
               <FolderOpen size={13} />{t('在资源管理器中打开')}
             </button>
           )}
           <div className="my-1 border-t border-line" role="separator" />
           <button type="button" role="menuitem" className={`${menuItemClass} text-danger`}
-            onMouseEnter={() => setReviewSubmenuOpen(false)}
+            onMouseEnter={() => setTaskSubmenu(null)}
             onClick={(e) => { setMenu(null); onCloseTask(menuTask.id, e); }}>
             <X size={13} />{t('关闭任务')}
           </button>
         </>
       )}
     </div>
+    )
   );
-  const reviewSubmenuNode = menuVisible && menu?.kind === 'task' && menuTask && reviewSubmenuOpen && canShowReview && onReviewTask && (
+  const activeSubmenuClis = taskSubmenu === 'handoff' ? handoffClis : reviewClis;
+  const activeSubmenuHandler = taskSubmenu === 'handoff' ? onHandoffTask : onReviewTask;
+  const activeSubmenuCanShow = taskSubmenu === 'handoff' ? canShowHandoff : canShowReview;
+  const taskSubmenuNode = menuVisible && menu?.kind === 'task' && menuTask && taskSubmenu && activeSubmenuCanShow && activeSubmenuHandler && (
     <div
-      ref={reviewSubmenuRef}
+      ref={taskSubmenuPanelRef}
       role="menu"
-      aria-label={t('选择审核 Agent')}
-      data-task-review-submenu
+      aria-label={taskSubmenu === 'handoff' ? t('选择交接 Agent') : t('选择审核 Agent')}
+      data-task-review-submenu={taskSubmenu === 'review' ? '' : undefined}
+      data-task-handoff-submenu={taskSubmenu === 'handoff' ? '' : undefined}
       tabIndex={-1}
-      style={reviewSubmenuPos ?? {
+      style={taskSubmenuPos ?? {
         left: Math.min((menuPos ?? fallbackPos).left + 244, window.innerWidth - 232),
         top: (menuPos ?? fallbackPos).top,
       }}
       className="glass-popover fixed z-50 max-h-[calc(100vh-16px)] w-56 overflow-y-auto overflow-x-hidden rounded-xl border border-line-strong/80 py-1 text-ui text-fg outline-none"
       onClick={(e) => e.stopPropagation()}
       onContextMenu={(e) => e.preventDefault()}
-      onKeyDown={handleReviewSubmenuKeyDown}
+      onKeyDown={handleTaskSubmenuKeyDown}
     >
-      <div className="px-3 py-1 text-2xs font-medium text-fg-faint">{t('选择审核 Agent')}</div>
-      {reviewClis.map((cli, idx) => (
-        <React.Fragment key={cli.id}>
-          {idx > 0 && accountedClis(reviewClis[idx - 1].id).length > 0 && <div className="my-1 border-t border-line/60" role="separator" />}
-          <button
-            type="button"
-            role="menuitem"
-            data-review-cli={cli.id}
-            className={cliMenuItemClass}
-            onClick={() => { setReviewSubmenuOpen(false); setMenu(null); onReviewTask(menuTask.id, cli.id, undefined, reviewPrefetchedStatus); }}
-          >
-            <span className="cli-menu-neon-ring" aria-hidden="true" data-cli-menu-neon />
-            <BrandIcon icon={cli.icon} size={14} />
-            <span className="truncate">{cli.name}</span>
-          </button>
-          {accountedClis(cli.id).map((account) => (
+      <div className="px-3 py-1 text-2xs font-medium text-fg-faint">
+        {taskSubmenu === 'handoff' ? t('选择交接 Agent') : t('选择审核 Agent')}
+      </div>
+      {activeSubmenuClis.map((cli, idx) => {
+        const isCurrentCli = cli.id === menuTask.groupId;
+        const prevCli = idx > 0 ? activeSubmenuClis[idx - 1] : null;
+        const showDivider = idx > 0 && (
+          accountedClis(prevCli!.id).length > 0
+          || (taskSubmenu === 'review' && isCurrentCli)
+          || (taskSubmenu === 'handoff' && prevCli!.id === menuTask.groupId)
+        );
+        return (
+          <React.Fragment key={cli.id}>
+            {showDivider && <div className="my-1 border-t border-line/60" role="separator" />}
             <button
-              key={account.id}
               type="button"
               role="menuitem"
-              data-review-cli={`${cli.id}:${account.id}`}
-              className={`${cliMenuItemClass} pl-7 text-fg-subtle`}
-              onClick={() => { setReviewSubmenuOpen(false); setMenu(null); onReviewTask(menuTask.id, cli.id, account.id, reviewPrefetchedStatus); }}
+              data-review-cli={taskSubmenu === 'review' ? cli.id : undefined}
+              data-handoff-cli={taskSubmenu === 'handoff' ? cli.id : undefined}
+              className={cliMenuItemClass}
+              onClick={() => { setTaskSubmenu(null); setMenu(null); activeSubmenuHandler(menuTask.id, cli.id, undefined, reviewPrefetchedStatus); }}
             >
               <span className="cli-menu-neon-ring" aria-hidden="true" data-cli-menu-neon />
-              <User size={12} />
-              <span className="truncate">{t('用 {name} 审核', { name: account.name })}</span>
+              <BrandIcon icon={cli.icon} size={14} />
+              <span className="min-w-0 flex-1 truncate">{cli.name}</span>
+              {isCurrentCli && (
+                <span className="shrink-0 rounded bg-hover px-1.5 py-0.5 text-2xs leading-none text-fg-faint">
+                  {t('当前')}
+                </span>
+              )}
             </button>
-          ))}
-        </React.Fragment>
-      ))}
+            {accountedClis(cli.id).map((account) => (
+              <button
+                key={account.id}
+                type="button"
+                role="menuitem"
+                data-review-cli={taskSubmenu === 'review' ? `${cli.id}:${account.id}` : undefined}
+                data-handoff-cli={taskSubmenu === 'handoff' ? `${cli.id}:${account.id}` : undefined}
+                className={`${cliMenuItemClass} pl-7 text-fg-subtle`}
+                onClick={() => { setTaskSubmenu(null); setMenu(null); activeSubmenuHandler(menuTask.id, cli.id, account.id, reviewPrefetchedStatus); }}
+              >
+                <span className="cli-menu-neon-ring" aria-hidden="true" data-cli-menu-neon />
+                <User size={12} />
+                <span className="truncate">
+                  {taskSubmenu === 'handoff' ? t('用 {name} 交接', { name: account.name }) : t('用 {name} 审核', { name: account.name })}
+                </span>
+              </button>
+            ))}
+          </React.Fragment>
+        );
+      })}
     </div>
   );
 
@@ -1152,7 +1188,7 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
               <span className={`absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full ${updateState?.phase === 'downloaded' ? 'bg-success' : 'bg-accent'}`} aria-hidden="true" />
             </button>
           )}
-          <button type="button" onClick={onAddFolder} className="icon-btn h-8 w-8" title={t('添加文件夹')} aria-label={t('添加文件夹')}>
+          <button type="button" onClick={onAddFolder} className="icon-btn h-8 w-8" title={t('新建项目')} aria-label={t('新建项目')}>
             <FolderPlus size={15} className="text-accent" />
           </button>
           <button type="button" onClick={onOpenSettings} className="icon-btn h-8 w-8" title={t('设置 (Ctrl+,)')} aria-label={t('设置')}>
@@ -1165,7 +1201,7 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
           )}
         </div>
         {menuNode}
-      {reviewSubmenuNode}
+      {taskSubmenuNode}
         {/* 与展开状态使用同一个 key：两种状态的根都是同一个 aside，React 会复用这个播放器实例，折叠时只隐藏、播放不中断 */}
         {showMusicPlayer && <MusicPlayer key="music-player" directory={musicDirectory} streams={musicStreams} hidden />}
       </aside>
@@ -1254,14 +1290,14 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
 
         {folders.length === 0 && (
           <div className="px-2 py-3">
-            <p className="text-xs leading-relaxed text-fg-faint">{t('还没有文件夹。点击下方「添加文件夹」，再在文件夹里新建任务。')}</p>
+            <p className="text-xs leading-relaxed text-fg-faint">{t('还没有项目。点击下方「新建项目」，再在项目里新建任务。')}</p>
             <button
               type="button"
               onClick={onAddFolder}
               className="mt-2.5 flex w-full items-center justify-center gap-1.5 rounded-md border border-dashed border-line-strong py-2 text-xs font-medium text-fg-muted transition-colors hover:border-accent hover:bg-hover hover:text-accent"
             >
               <FolderPlus size={14} className="text-accent" />
-              <span>{t('添加文件夹')}</span>
+              <span>{t('新建项目')}</span>
             </button>
           </div>
         )}
@@ -1385,13 +1421,29 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
                 {/* 二级：该文件夹里的任务 */}
                 {folder.isExpanded && (
                   <div className="relative ml-[1.4rem] mt-0.5 space-y-1.5 border-l border-line pl-1.5">
-                    {gitBranches[key] != null && gitChangeCounts[key] !== undefined && (
-                      <div data-folder-git-changes className="flex h-7 min-w-0 items-center gap-2 rounded-md px-2 text-xs text-fg-subtle">
-                        <FileDiff size={13} className="shrink-0" aria-hidden="true" />
-                        <span className="truncate">{t('修改文件')}</span>
-                        <span className="ml-auto shrink-0 rounded bg-muted px-1.5 text-2xs tabular-nums">{gitChangeCounts[key]}</span>
-                      </div>
-                    )}
+                    {gitBranches[key] != null && gitChanges[key] !== undefined && (() => {
+                      const change = gitChanges[key];
+                      const showLineStats = change.insertions !== undefined && change.deletions !== undefined
+                        && (change.count > 0 || change.insertions > 0 || change.deletions > 0);
+                      const statsTitle = showLineStats
+                        ? t('{count} 个修改文件，新增 {added} 行，删除 {deleted} 行', { count: change.count, added: change.insertions!, deleted: change.deletions! })
+                        : t('{count} 个修改文件', { count: change.count });
+                      return (
+                        <div data-folder-git-changes title={statsTitle} className="flex h-7 min-w-0 items-center gap-2 rounded-md px-2 text-xs text-fg-subtle">
+                          <FileDiff size={13} className="shrink-0" aria-hidden="true" />
+                          <span className="truncate">{t('修改文件')}</span>
+                          <span className="ml-auto flex shrink-0 items-center gap-1.5 text-2xs tabular-nums">
+                            {showLineStats && (
+                              <>
+                                <span data-folder-git-insertions className="text-success">+{change.insertions}</span>
+                                <span data-folder-git-deletions className="text-danger">-{change.deletions}</span>
+                              </>
+                            )}
+                            <span className="rounded bg-muted px-1.5">{change.count}</span>
+                          </span>
+                        </div>
+                      );
+                    })()}
                     {folderTasks.length === 0 && (
                       <button
                         type="button"
@@ -1514,8 +1566,10 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
                             data-keep-focus
                             ref={(node) => { if (node) taskButtons.current.set(task.id, node); else taskButtons.current.delete(task.id); }}
                             onClick={() => onSelectTask(task.id)}
+                            onBlur={(e) => { delete e.currentTarget.dataset.renameFocused; }}
                             onDoubleClick={() => onRenameTask && setEditing({ id: task.id, draft: task.title })}
                             onKeyDown={(e) => {
+                              delete e.currentTarget.dataset.renameFocused;
                               if (e.key === 'F2' && onRenameTask) setEditing({ id: task.id, draft: task.title });
                               if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown') && onReorderTask) {
                                 e.preventDefault();
@@ -1579,7 +1633,7 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
                     {runningIds && (
                       <FolderTaskPulses
                         runningIds={runningIds}
-                        layoutKey={`${gitBranches[key] != null && gitChangeCounts[key] !== undefined ? 'g1' : 'g0'}\0${editing?.id ?? ''}\0${folderTasks.map((task) => task.id).join('\0')}`}
+                        layoutKey={`${gitBranches[key] != null && gitChanges[key] !== undefined ? 'g1' : 'g0'}\0${editing?.id ?? ''}\0${folderTasks.map((task) => task.id).join('\0')}`}
                       />
                     )}
                   </div>
@@ -1672,16 +1726,16 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
 
       {showMusicPlayer && <MusicPlayer key="music-player" directory={musicDirectory} streams={musicStreams} />}
 
-      {/* 侧边栏底部：添加文件夹与设置 */}
+      {/* 侧边栏底部：新建项目与设置 */}
       <div className="glass-panel flex h-16 shrink-0 items-center gap-1 border-t border-line/70 px-2">
         <button
           type="button"
           onClick={onAddFolder}
           className="flex min-w-0 flex-1 items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-ui font-medium text-fg-muted transition-colors hover:bg-hover/80 hover:text-fg"
-          title={t('把另一个本地文件夹加入侧栏；不会结束已在运行的终端')}
+          title={t('创建新项目或打开已有文件夹加入侧栏；不会结束已在运行的终端')}
         >
           <FolderPlus size={15} className="shrink-0 text-accent" />
-          <span className="truncate">{t('添加文件夹')}</span>
+          <span className="truncate">{t('新建项目')}</span>
         </button>
         <button
           type="button"
@@ -1694,7 +1748,7 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
         </button>
       </div>
       {menuNode}
-      {reviewSubmenuNode}
+      {taskSubmenuNode}
       {onResizeWidth && (
         <div
           ref={resizeHandleRef}

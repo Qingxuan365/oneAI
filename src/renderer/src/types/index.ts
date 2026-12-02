@@ -6,12 +6,15 @@ import type {
   CliInstallOutcome,
   CliInstallPhase,
   CliInstallerMeta,
+  CreateProjectOptions,
+  CreateProjectResult,
   DashboardDailyRecord,
   DashboardProjectInfo,
   DashboardSessionMeta,
   DashboardStats,
   DirectoryListResult,
   DirectoryTreeEntry,
+  FilePreviewChangeHunk,
   FilePreviewResult,
   GitBranchSwitchResult,
   GitChangeDiffResult,
@@ -41,6 +44,7 @@ import type {
   UsageDay,
   UsageRow,
   UsageStats,
+  ValidateWorkspaceDirectoryResult,
   WorkspaceBackgroundImageResult,
 } from '../../../shared/types';
 import { THEME_IDS } from '../../../shared/types';
@@ -55,12 +59,15 @@ export type {
   CliInstallOutcome,
   CliInstallPhase,
   CliInstallerMeta,
+  CreateProjectOptions,
+  CreateProjectResult,
   DashboardDailyRecord,
   DashboardProjectInfo,
   DashboardSessionMeta,
   DashboardStats,
   DirectoryListResult,
   DirectoryTreeEntry,
+  FilePreviewChangeHunk,
   FilePreviewResult,
   GitStatusResult,
   HistoryAccountRef,
@@ -83,6 +90,7 @@ export type {
   UsageDay,
   UsageRow,
   UsageStats,
+  ValidateWorkspaceDirectoryResult,
   WorkspaceBackgroundImageResult,
 };
 
@@ -215,6 +223,8 @@ export interface ElectronTerminalAPI {
   cancelWindowClose?: () => void;
   setCloseToTray?: (enabled: boolean) => void;
   selectWorkspaceDirectory?: (currentPath?: string, title?: string) => Promise<string | null>;
+  createProject?: (options: CreateProjectOptions) => Promise<CreateProjectResult>;
+  validateWorkspaceDirectory?: (dir: string) => Promise<ValidateWorkspaceDirectoryResult>;
   selectWorkspaceBackgroundImage?: (currentPath?: string) => Promise<WorkspaceBackgroundImageResult>;
   readWorkspaceBackgroundImage?: (filePath: string) => Promise<WorkspaceBackgroundImageResult>;
   listMusic?: (dir?: string) => Promise<{ directory: string; tracks: Array<{ name: string; path: string }> }>;

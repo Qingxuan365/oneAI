@@ -182,6 +182,25 @@ export function migrateWorkspaces(input: {
   return { tasks, folders, activeTaskId, lastFolder, extraClis };
 }
 
+/** 推算创建新项目时的默认存放位置：若上次选过存放位置则沿用，否则在当前文件夹属于侧栏已有项目时取其父目录，避免嵌套建进已有仓库。 */
+export function suggestProjectParentDir(
+  workspacePath: string,
+  folders: ReadonlyArray<{ path: string }>,
+  rememberedParent?: string,
+): string {
+  const remembered = rememberedParent?.trim();
+  if (remembered) return remembered;
+  const trimmed = workspacePath.trim().replace(/[\\/]+$/, '');
+  if (!trimmed) return workspacePath;
+  const isListedFolder = folders.some((item) => folderKey(item.path) === folderKey(trimmed));
+  if (!isListedFolder) return workspacePath;
+  const sepIndex = Math.max(trimmed.lastIndexOf('\\'), trimmed.lastIndexOf('/'));
+  if (sepIndex <= 0) return workspacePath;
+  const parent = trimmed.slice(0, sepIndex);
+  if (/^[A-Za-z]:$/.test(parent)) return `${parent}\\`;
+  return parent;
+}
+
 export const historySessionKey = (cliId: string, accountId: string | undefined, sessionId: string) =>
   `${cliId}:${accountId ?? 'default'}:${sessionId}`;
 

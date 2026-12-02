@@ -8,7 +8,7 @@ import '@xterm/xterm/css/xterm.css';
 import { RestartSessionOptions, TaskSession, ThemeId } from '../types';
 import { TerminalSearchBar } from './TerminalSearchBar';
 import { t } from '../i18n';
-import { hasVisibleOutput, noteUserActivity } from '../taskStatus';
+import { hasVisibleOutput, isTerminalProtocolReply, noteUserActivity } from '../taskStatus';
 import { extractPathMatches, PathMatchItem, quoteTerminalPath } from '../../../shared/paths';
 
 // 发给 PTY 的键盘输入与尺寸变化都记一笔，紧随其后的回显 / 重绘输出不算任务在干活（见 taskStatus.ts 的 USER_ECHO_MS）
@@ -934,6 +934,8 @@ export const TerminalViewport = React.memo(forwardRef<TerminalViewportRef, Termi
   const pendingPromptsRef = useRef<Map<string, {
     prompt: string;
     sawOutput: boolean;
+    seenInTasks: boolean;
+    queuedAt: number;
     baselineInputVersion: number | null;
     quietTimer: number | null;
     maxTimer: number | null;
@@ -976,7 +978,7 @@ export const TerminalViewport = React.memo(forwardRef<TerminalViewportRef, Termi
     }
     pending.sawOutput = true;
     if (pending.quietTimer !== null) window.clearTimeout(pending.quietTimer);
-    pending.quietTimer = window.setTimeout(() => { void flushQueuedPrompt(taskId); }, 1200);
+    pending.quietTimer = window.setTimeout(() => { void flushQueuedPrompt(taskId); }, 1800);
   };
 
   const queuePromptOnReady = (taskId: string, prompt: string) => {
@@ -987,6 +989,8 @@ export const TerminalViewport = React.memo(forwardRef<TerminalViewportRef, Termi
     const entry = {
       prompt: trimmed,
       sawOutput: false,
+      seenInTasks: tasksRef.current.some((item) => item.id === taskId),
+      queuedAt: Date.now(),
       baselineInputVersion: instance ? instance.inputVersion : null,
       quietTimer: null as number | null,
       maxTimer: null as number | null,
@@ -996,7 +1000,7 @@ export const TerminalViewport = React.memo(forwardRef<TerminalViewportRef, Termi
       if (!current) return;
       if (current.sawOutput) void flushQueuedPrompt(taskId);
       else cancelQueuedPrompt(taskId);
-    }, 8000);
+    }, 15_000);
     pendingPromptsRef.current.set(taskId, entry);
   };
 
@@ -1067,8 +1071,12 @@ export const TerminalViewport = React.memo(forwardRef<TerminalViewportRef, Termi
         cancelQueuedPrompt(id);
       }
     });
-    for (const id of [...pendingPromptsRef.current.keys()]) {
-      if (!currentTaskIds.has(id)) cancelQueuedPrompt(id);
+    for (const [id, pending] of [...pendingPromptsRef.current.entries()]) {
+      if (currentTaskIds.has(id)) {
+        pending.seenInTasks = true;
+      } else if (pending.seenInTasks || Date.now() - pending.queuedAt > 5_000) {
+        cancelQueuedPrompt(id);
+      }
     }
 
     // 2. 按需创建：任务第一次被选中时才创建 xterm 实例（之后隐藏保活，不销毁）。
@@ -1265,8 +1273,8 @@ export const TerminalViewport = React.memo(forwardRef<TerminalViewportRef, Termi
             lastText = data;
             lastTextAt = now;
           }
-          // 焦点报告由 xterm 自动发送，点击状态栏归还焦点时也不应中断命令提交。
-          if (data !== '\x1b[I' && data !== '\x1b[O') instance.inputVersion++;
+          // 焦点报告与设备/颜色/光标查询应答由 xterm 自动发送，不应算作用户手动输入而中断交接、审核或模型切换。
+          if (!isTerminalProtocolReply(data)) instance.inputVersion++;
           void writePty(task.id, data)?.then((written) => {
             if (written !== false) { stoppedHintShown = false; return; }
             const status = tasksRef.current.find((item) => item.id === task.id)?.status;

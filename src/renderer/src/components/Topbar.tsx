@@ -222,7 +222,12 @@ export const Topbar: React.FC<TopbarProps> = React.memo(({
         data-topbar-neon={isRunning ? 'running' : 'idle'}
         className={`topbar-neon-track${isRunning ? ' is-running' : ''}`}
       >
-        <span className="topbar-neon-beam" />
+        <span className="topbar-pulse-wing topbar-pulse-wing-left">
+          <span className="topbar-neon-beam topbar-neon-beam-left" />
+        </span>
+        <span className="topbar-pulse-wing topbar-pulse-wing-right">
+          <span className="topbar-neon-beam topbar-neon-beam-right" />
+        </span>
       </div>
     </header>
   );
