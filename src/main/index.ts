@@ -6,6 +6,7 @@ import { ptyManager } from './pty-manager';
 import { quotaService } from './quota-service';
 import { startSystemStats } from './system-stats';
 import { setupGitBranch } from './git-branch';
+import { setupGitWorktree } from './git-worktree';
 import { setupGitCommit } from './git-commit';
 import { setupGitConflicts } from './git-conflicts';
 import { setupTaskSummary } from './task-summary';
@@ -16,6 +17,7 @@ import { registerMusicScheme, setupMusicLibrary } from './music-library';
 import { registerMediaPreviewScheme, setupMediaPreview } from './media-preview';
 import { registerHtmlPreviewScheme, setupHtmlPreview } from './html-preview';
 import { setupFilePreview } from './file-preview';
+import { setupDefinitionLocate } from './definition-locate';
 import { setupProjectTree } from './project-tree';
 import { setupProjectEntryOps } from './project-entry-ops';
 import { setupProjectCreate } from './project-create';
@@ -28,6 +30,7 @@ import { setupQuota } from './quota-ipc';
 import { cleanupPastedImages, setupClipboard } from './clipboard-ipc';
 import { setupShell } from './shell-ipc';
 import { setupScreenshot } from './screenshot-ipc';
+import { attachEditContextMenu } from './edit-context-menu';
 import { startDiagnostics, timed, watchWindow } from './diagnostics';
 import { setupUpdater } from './updater';
 
@@ -104,6 +107,8 @@ function createWindow() {
   // 应用只有一个页面：文件拖到终端以外的区域时 Chromium 会把窗口导航到该文件，整个界面被替换。
   // 一律拦截页面跳转（重新加载不经过 will-navigate，不受影响），新窗口也不打开（链接由 shell:open-external 处理）
   mainWindow.webContents.on('will-navigate', (event) => event.preventDefault());
+  // 选中文字或在输入框里右键时弹出复制 / 粘贴菜单
+  attachEditContextMenu(mainWindow.webContents);
   // 应用内不开新窗口；Markdown 预览里点击的 http(s) 外链交给系统浏览器打开
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:\/\//i.test(url)) void shell.openExternal(url).catch(() => {});
@@ -270,10 +275,12 @@ function setupIPC() {
   setupMediaPreview();
   setupHtmlPreview();
   setupFilePreview();
+  setupDefinitionLocate();
   setupProjectTree();
   setupProjectEntryOps();
   setupProjectCreate();
   setupGitBranch();
+  setupGitWorktree();
   setupGitCommit();
   setupGitConflicts();
   setupTaskSummary();

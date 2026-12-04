@@ -42,7 +42,7 @@ interface OnboardingModalProps {
   onFinish: () => void;
 }
 
-const SHOWCASE_ICON_IDS = ['claude', 'codex', 'gemini', 'agy', 'pi', 'kimi', 'opencode', 'cursor-agent', 'copilot', 'grok', 'qwen', 'kiro-cli'];
+const SHOWCASE_ICON_IDS = ['claude', 'codex', 'agy', 'pi', 'kimi', 'opencode', 'grok', 'qwen', 'kiro-cli'];
 const MAX_VISIBLE_INSTALL_CARDS = 5;
 const MAX_LOG_CHARS = 64_000;
 const GIT_DOWNLOAD_URL = 'https://git-scm.com/downloads/win';
@@ -71,9 +71,6 @@ function cliDescription(id: string): string {
     case 'agy': return t('Google Antigravity 终端智能体');
     case 'pi': return t('轻量可扩展的多模型终端编程代理');
     case 'kimi': return t('月之暗面 Kimi Code 终端助手');
-    case 'cursor-agent': return t('Cursor 官方终端编程代理');
-    case 'gemini': return t('Google 开源终端 AI 编程代理');
-    case 'copilot': return t('GitHub 官方 Copilot 终端代理');
     case 'grok': return t('xAI 官方 Grok Build 终端代理');
     case 'kiro-cli': return t('AWS Kiro 官方终端开发代理');
     case 'opencode': return t('开源多模型终端 AI 编程代理');

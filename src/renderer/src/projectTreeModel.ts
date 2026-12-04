@@ -72,6 +72,14 @@ export const JSON_EXTS = new Set(['json', 'jsonc', 'json5', 'yaml', 'yml', 'toml
 export const TEXT_EXTS = new Set(['md', 'mdx', 'txt', 'rst', 'log']);
 export const ARCHIVE_EXTS = new Set(['zip', 'tar', 'gz', 'bz2', 'xz', 'zst', '7z', 'rar']);
 export const CONFIG_EXTS = new Set(['env', 'ini', 'cfg', 'conf', 'properties', 'lock', 'gitignore', 'gitattributes', 'npmrc', 'editorconfig']);
+/** 以下几组只用于目录树图标，不影响文件预览方式 */
+export const DOC_EXTS = new Set(['docx', 'docm', 'doc', 'dotx', 'rtf', 'odt', 'wps', 'pages']);
+export const EBOOK_EXTS = new Set(['epub', 'mobi', 'azw3']);
+export const FONT_EXTS = new Set(['ttf', 'otf', 'woff', 'woff2', 'eot']);
+export const BINARY_EXTS = new Set(['exe', 'msi', 'msix', 'appx', 'dll', 'dmg', 'pkg', 'apk', 'deb', 'rpm', 'jar']);
+export const KEY_EXTS = new Set(['pem', 'key', 'crt', 'cer', 'pfx', 'p12', 'pub', 'gpg']);
+export const DB_EXTS = new Set(['db', 'sqlite', 'sqlite3', 'mdb', 'accdb', 'parquet']);
+export const SCRIPT_EXTS = new Set(['sh', 'bash', 'zsh', 'fish', 'ps1', 'psm1', 'bat', 'cmd']);
 export const CONFIG_NAMES = new Set(['dockerfile', 'makefile', 'gnumakefile', 'justfile', 'procfile', 'rakefile', 'gemfile']);
 
 /** Git 变更标记：文件显示字母，包含变更的文件夹显示圆点 */
@@ -177,4 +185,14 @@ export function buildFlatRows(dirs: ReadonlyMap<string, DirState>, expanded: Rea
   };
 
   return buildRows('', 0, false).rows;
+}
+
+/** 目录树最大化时左侧文件栏的宽度：可拖动，默认 320，最大 500，且不超过工作区的 60%，给右侧预览留出空间 */
+export const TREE_PANE_MIN_WIDTH = 240;
+export const TREE_PANE_DEFAULT_WIDTH = 320;
+export const TREE_PANE_MAX_WIDTH = 500;
+
+export function clampTreePaneWidth(width: number, containerWidth: number): number {
+  const max = Math.max(TREE_PANE_MIN_WIDTH, Math.min(TREE_PANE_MAX_WIDTH, Math.floor(containerWidth * 0.6)));
+  return Math.max(TREE_PANE_MIN_WIDTH, Math.min(max, Math.round(width)));
 }

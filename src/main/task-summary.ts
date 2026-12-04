@@ -7,6 +7,7 @@ import { normalizePathKey, readSlice, readZstHead, readZstTail, setBoundedMap } 
 import { folderKey } from '../shared/paths';
 import type { TaskSummary } from '../shared/types';
 import { quotaService } from './quota-service';
+import { sessionCostUsd } from './task-cost';
 
 interface SummaryTask {
   id: string;
@@ -16,6 +17,7 @@ interface SummaryTask {
   historyId?: string;
   configDir?: string;       // 多账号：该账号的配置目录（CLAUDE_CONFIG_DIR / CODEX_HOME / KIMI_CODE_HOME）
   includeUsage?: boolean;
+  finalCost?: boolean;      // 任务进入停止态时的终态补拉：若文件有变则跳过 60 秒节流重算最终花费
 }
 
 interface SessionInfo {
@@ -126,7 +128,7 @@ async function claudeSessions(home: string, cwd: string): Promise<SessionInfo[]>
   return Promise.all(stats.map(async ({ name, stat }): Promise<SessionInfo> => {
     const file = path.join(dir, name);
     const lastPrompt = await cached(file, stat, () => lastClaudePrompt(file, stat.size).catch(() => null));
-    return { id: path.basename(name, '.jsonl'), birth: stat.birthtimeMs || stat.ctimeMs, lastPrompt };
+    return { id: path.basename(name, '.jsonl'), birth: stat.birthtimeMs || stat.ctimeMs, lastPrompt, file, stat };
   }));
 }
 
@@ -344,7 +346,7 @@ function parseTasks(raw: unknown): SummaryTask[] {
   const tasks: SummaryTask[] = [];
   for (const item of raw.slice(0, MAX_TASKS)) {
     if (typeof item !== 'object' || item === null) continue;
-    const { id, cliId, cwd, createdAt, historyId, configDir, includeUsage } = item as Record<string, unknown>;
+    const { id, cliId, cwd, createdAt, historyId, configDir, includeUsage, finalCost } = item as Record<string, unknown>;
     if (typeof id !== 'string' || !id || (cliId !== 'claude' && cliId !== 'codex' && cliId !== 'kimi')) continue;
     if (typeof cwd !== 'string' || !path.isAbsolute(cwd) || typeof createdAt !== 'number') continue;
     const resolvedConfigDir = resolveConfigDir(configDir);
@@ -352,6 +354,7 @@ function parseTasks(raw: unknown): SummaryTask[] {
     tasks.push({
       id, cliId, cwd, createdAt,
       includeUsage: includeUsage === true,
+      finalCost: finalCost === true,
       historyId: typeof historyId === 'string' && historyId ? historyId : undefined,
       configDir: resolvedConfigDir ?? undefined,
     });
@@ -390,7 +393,12 @@ export async function readTaskSummaries(raw: unknown): Promise<Record<string, Ta
         const assigned = assignSessions(tasks, sessions);
         for (const task of tasks) {
           const session = assigned.get(task.id);
-          result[task.id] = { text: session?.lastPrompt ?? null, sessionId: canUseSession(task, tasks, sessions, session) ? session?.id : undefined };
+          const owned = canUseSession(task, tasks, sessions, session);
+          result[task.id] = { text: session?.lastPrompt ?? null, sessionId: owned ? session?.id : undefined };
+          if (owned && session?.file && session.stat) {
+            const costUsd = await sessionCostUsd('claude', session.file, session.stat, { force: task.finalCost });
+            if (costUsd !== undefined) result[task.id].costUsd = costUsd;
+          }
         }
       }));
       return;
@@ -406,6 +414,13 @@ export async function readTaskSummaries(raw: unknown): Promise<Record<string, Ta
     const grouped = cliId === 'codex'
       ? codex?.byFolder
       : await kimiSessionsByFolder(home, targetFolders, earliest, wantedHistoryIds).catch(() => undefined);
+    let codexFallbackModel: string | undefined;
+    const getCodexFallbackModel = async () => {
+      if (codexFallbackModel === undefined) {
+        codexFallbackModel = (await quotaService.getCodexInfo(home).catch(() => ({ model: '' }))).model || '';
+      }
+      return codexFallbackModel;
+    };
     for (const [fKey, tasks] of folders) {
       const sessions = grouped?.get(fKey) ?? [];
       const assigned = assignSessions(tasks, sessions);
@@ -414,6 +429,13 @@ export async function readTaskSummaries(raw: unknown): Promise<Record<string, Ta
         const session = assigned.get(task.id);
         const summary: TaskSummary = { text: session?.lastPrompt ?? null, sessionId: session?.id };
         result[task.id] = summary;
+        if (cliId === 'codex' && session?.file && session.stat && canUseSession(task, tasks, sessions, session)) {
+          const costUsd = await sessionCostUsd('codex', session.file, session.stat, {
+            force: task.finalCost,
+            fallbackModel: await getCodexFallbackModel(),
+          });
+          if (costUsd !== undefined) summary.costUsd = costUsd;
+        }
         if (cliId !== 'codex' || !task.includeUsage) continue;
         if (canUseSession(task, tasks, sessions, session) && session?.file && session.stat) {
           summary.usage = await quotaService.readCodexTaskUsage(session.file, session.stat);

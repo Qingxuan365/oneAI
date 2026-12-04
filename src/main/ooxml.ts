@@ -16,8 +16,8 @@ export function decodeXmlText(text: string): string {
 }
 
 export function attr(tag: string, name: string): string | undefined {
-  const match = new RegExp(`\\s${name}="([^"]*)"`).exec(tag);
-  return match ? decodeXmlText(match[1]) : undefined;
+  const match = new RegExp(`\\s${name}=(?:"([^"]*)"|'([^']*)')`).exec(tag);
+  return match ? decodeXmlText(match[1] ?? match[2] ?? '') : undefined;
 }
 
 export type XmlToken =

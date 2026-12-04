@@ -76,28 +76,6 @@
     }
   },
   { "id": "aider", "name": "Aider", "command": "aider" },
-  {
-    "id": "cursor-agent",
-    "name": "Cursor Agent",
-    "command": "agent",
-    "aliases": ["cursor-agent"],
-    "installer": {
-      "featuredOrder": 9,
-      "powershellCommand": "irm 'https://cursor.com/install?win32=true' | iex",
-      "docsUrl": "https://cursor.com/docs/cli/installation",
-      "requiresGit": true
-    }
-  },
-  {
-    "id": "copilot",
-    "name": "GitHub Copilot",
-    "command": "copilot",
-    "installer": {
-      "featuredOrder": 10,
-      "powershellCommand": "winget install --id GitHub.Copilot -e --accept-package-agreements --accept-source-agreements",
-      "docsUrl": "https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/install-copilot-cli"
-    }
-  },
   { "id": "amp", "name": "Amp", "command": "amp" },
   { "id": "droid", "name": "Droid", "command": "droid" },
   { "id": "crush", "name": "Crush", "command": "crush" },
@@ -109,25 +87,12 @@
     "name": "Kiro CLI",
     "command": "kiro-cli",
     "installer": {
-      "featuredOrder": 11,
+      "featuredOrder": 9,
       "powershellCommand": "irm https://cli.kiro.dev/install.ps1 | iex",
       "docsUrl": "https://kiro.dev/docs/cli/installation/"
     }
   },
   { "id": "cline", "name": "Cline", "command": "cline" },
-  {
-    "id": "gemini",
-    "name": "Gemini CLI",
-    "command": "gemini",
-    "installer": {
-      "featuredOrder": 12,
-      "powershellCommand": "npm install -g @google/gemini-cli",
-      "docsUrl": "https://geminicli.com/docs/get-started/installation",
-      "requiresNode": true,
-      "minNodeVersion": "20.0.0"
-    },
-    "update": { "npmPackage": "@google/gemini-cli", "command": "npm install -g @google/gemini-cli@latest" }
-  },
   { "id": "vibe", "name": "Mistral Vibe", "command": "vibe" },
   { "id": "kilo", "name": "Kilo Code", "command": "kilo", "aliases": ["kilocode"] },
   { "id": "continue", "name": "Continue", "command": "cn" },

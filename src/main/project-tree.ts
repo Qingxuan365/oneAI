@@ -4,12 +4,26 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { isPathInside, isSamePath } from './fs-utils';
-import type { DirectoryListResult, DirectoryTreeEntry } from '../shared/types';
+import type { DirectoryListResult, DirectoryTreeEntry, MarkdownStats } from '../shared/types';
+import { computeMarkdownStats, isMarkdownFile } from '../shared/markdownStats';
 import { t } from './i18n';
 import { DIMMED_DIR_NAMES } from './project-ignore';
 import { createProjectSearch } from './project-search';
 
 export const MAX_DIR_ENTRIES = 500;
+const MAX_MARKDOWN_STATS_BYTES = 1024 * 1024;
+const MAX_MARKDOWN_STATS_PER_DIR = 80;
+
+async function readMarkdownStatsIfSmall(filePath: string): Promise<MarkdownStats | undefined> {
+  try {
+    const stat = await fs.promises.stat(filePath);
+    if (!stat.isFile() || stat.size > MAX_MARKDOWN_STATS_BYTES) return undefined;
+    const content = await fs.promises.readFile(filePath, 'utf-8');
+    return computeMarkdownStats(content);
+  } catch {
+    return undefined;
+  }
+}
 
 
 const naturalCollator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
@@ -139,6 +153,17 @@ export async function listProjectDirectory(
   const totalCount = items.length;
   const truncated = totalCount > limit;
   const entries = truncated ? items.slice(0, limit) : items;
+
+  let mdBudget = MAX_MARKDOWN_STATS_PER_DIR;
+  const mdTargets = entries.filter((item) => !item.isDir && !item.dimmed && isMarkdownFile(item.name));
+  if (mdTargets.length > 0) {
+    await Promise.all(
+      mdTargets.slice(0, mdBudget).map(async (item) => {
+        const stats = await readMarkdownStatsIfSmall(item.fullPath);
+        if (stats) item.markdownStats = stats;
+      }),
+    );
+  }
 
   return {
     ok: true,

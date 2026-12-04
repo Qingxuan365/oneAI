@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
-import { FolderOpen, Play } from 'lucide-react';
+import { FolderOpen, GitBranch, Play } from 'lucide-react';
 import { Account, CliDef, TaskSession } from '../types';
-import { folderName, nextTaskTitle, tasksInFolder } from '../workspaceState';
+import { folderKey, folderName, nextTaskTitle, tasksInFolder } from '../workspaceState';
 import { BrandIcon } from './BrandIcon';
 import { Modal } from './Modal';
 import { t } from '../i18n';
@@ -21,7 +21,9 @@ interface NewTaskModalProps {
   tasks: TaskSession[];
   /** 配置了多账号的 CLI 可在弹窗中选择账号；accountId 缺省为默认账号 */
   accounts?: Account[];
-  onCreate: (cliId: string, title: string, command: string, cwd: string, accountId?: string) => Promise<{ success: boolean; error?: string }>;
+  /** 文件夹所在 Git 仓库的当前分支；有值时可选择在独立工作树中运行 */
+  gitBranch?: string | null;
+  onCreate: (cliId: string, title: string, command: string, cwd: string, accountId?: string, useWorktree?: boolean) => Promise<{ success: boolean; error?: string }>;
 }
 
 export const NewTaskModal: React.FC<NewTaskModalProps> = ({
@@ -33,6 +35,7 @@ export const NewTaskModal: React.FC<NewTaskModalProps> = ({
   folderPath,
   tasks,
   accounts = [],
+  gitBranch,
   onCreate,
 }) => {
   const [cliId, setCliId] = useState('');
@@ -42,6 +45,8 @@ export const NewTaskModal: React.FC<NewTaskModalProps> = ({
   const [accountId, setAccountId] = useState('');
   const [error, setError] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [useWorktree, setUseWorktree] = useState(false);
+  const [resolvedBranch, setResolvedBranch] = useState<string | null | undefined>(gitBranch);
 
   // 打开时初始化预设值
   React.useEffect(() => {
@@ -55,8 +60,35 @@ export const NewTaskModal: React.FC<NewTaskModalProps> = ({
       ? initialAccountId
       : '';
     setAccountId(validAccount);
+    setUseWorktree(false);
+    setResolvedBranch(gitBranch);
     setError('');
   }, [isOpen, initialCliId, initialAccountId, folderPath]);
+
+  // 手动修改工作目录时，实时按新目录检测 Git 分支，避免工作树选项仍绑定旧目录
+  React.useEffect(() => {
+    if (!isOpen) return;
+    const trimmed = cwd.trim();
+    if (!trimmed || folderKey(trimmed) === folderKey(folderPath)) {
+      setResolvedBranch(gitBranch);
+      return;
+    }
+    const readBranches = window.electronAPI?.getGitBranches;
+    if (!readBranches) {
+      setResolvedBranch(null);
+      return;
+    }
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      void readBranches([trimmed]).then((map) => {
+        if (cancelled) return;
+        setResolvedBranch(map?.[trimmed] ?? null);
+      }).catch(() => {
+        if (!cancelled) setResolvedBranch(null);
+      });
+    }, 200);
+    return () => { cancelled = true; window.clearTimeout(timer); };
+  }, [isOpen, cwd, folderPath, gitBranch]);
 
   const cli = clis.find((item) => item.id === cliId);
   if (!isOpen || !cli) return null;
@@ -88,7 +120,7 @@ export const NewTaskModal: React.FC<NewTaskModalProps> = ({
     setIsSubmitting(true);
     setError('');
     try {
-      const result = await onCreate(cli.id, title.trim(), command.trim(), cwd.trim(), accountId || undefined);
+      const result = await onCreate(cli.id, title.trim(), command.trim(), cwd.trim(), accountId || undefined, Boolean(resolvedBranch) && useWorktree);
       if (result.success) onClose();
       else setError(result.error || t('终端启动失败，请检查工作目录和启动命令。'));
     } catch (err) {
@@ -193,6 +225,16 @@ export const NewTaskModal: React.FC<NewTaskModalProps> = ({
           </div>
           <p className={hint}>{t('改成其他目录时，任务会出现在对应的文件夹下。')}</p>
         </div>
+
+        {resolvedBranch && (
+          <label htmlFor="new-task-worktree" className="flex cursor-pointer items-start gap-2.5 rounded-lg bg-muted/50 px-3 py-2.5">
+            <input id="new-task-worktree" type="checkbox" checked={useWorktree} onChange={(e) => setUseWorktree(e.target.checked)} className="mt-0.5" />
+            <span className="min-w-0">
+              <span className="flex items-center gap-1.5 text-xs font-medium text-fg"><GitBranch size={12} className="text-violet" />{t('在独立工作树中运行')}</span>
+              <span className="mt-1 block text-xs text-fg-faint">{t('在仓库旁的独立目录和新分支里运行，多个任务并行改动互不覆盖；完成后右键任务可合并回 {branch} 或丢弃。', { branch: resolvedBranch })}</span>
+            </span>
+          </label>
+        )}
       </form>
     </Modal>
   );

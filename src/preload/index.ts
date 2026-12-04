@@ -1,4 +1,6 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
+import type { DefinitionRequest, DefinitionTarget } from '../shared/definitionRequest';
+import type { GitWorktreeActionResult, GitWorktreeCreateResult, GitWorktreeStats, TaskWorktree } from '../shared/types';
 import type {
   CliInstallEvent,
   CreateProjectOptions,
@@ -102,6 +104,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
 
   getSessionShellActivity: (ids: string[]) =>
     ipcRenderer.invoke('terminal:shell-activity', ids),
+  getSessionPorts: (ids: string[]): Promise<Record<string, number[]> | null> =>
+    ipcRenderer.invoke('terminal:ports', ids),
 
   writeSession: (id: string, data: string) =>
     ipcRenderer.invoke('terminal:write', { id, data }),
@@ -136,6 +140,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.invoke('preview:deck-image', cwd, filePath, entry),
   openPreviewExternally: (cwd: string, filePath: string) =>
     ipcRenderer.invoke('preview:open-default', cwd, filePath),
+  locateDefinition: (cwd: string, fromFile: string, request: DefinitionRequest): Promise<DefinitionTarget | null> =>
+    ipcRenderer.invoke('preview:locate-definition', cwd, fromFile, request),
 
   listDirectory: (rootPath: string, relDir?: string) =>
     ipcRenderer.invoke('fs:list-dir', rootPath, relDir),
@@ -192,12 +198,16 @@ contextBridge.exposeInMainWorld('electronAPI', {
   getGitBranches: (paths: string[]) => ipcRenderer.invoke('git:branches', paths),
   listLocalGitBranches: (dir: string) => ipcRenderer.invoke('git:list-local-branches', dir),
   switchLocalGitBranch: (dir: string, branch: string) => ipcRenderer.invoke('git:switch-local-branch', dir, branch),
+  createGitWorktree: (dir: string, title: string): Promise<GitWorktreeCreateResult> => ipcRenderer.invoke('git:worktree-create', dir, title),
+  readGitWorktreeStats: (worktrees: TaskWorktree[]): Promise<Record<string, GitWorktreeStats | null>> => ipcRenderer.invoke('git:worktree-stats', worktrees),
+  mergeGitWorktree: (worktree: TaskWorktree): Promise<GitWorktreeActionResult> => ipcRenderer.invoke('git:worktree-merge', worktree),
+  removeGitWorktree: (worktree: TaskWorktree): Promise<GitWorktreeActionResult> => ipcRenderer.invoke('git:worktree-remove', worktree),
   listGitConflicts: (dir: string) => ipcRenderer.invoke('git:list-conflicts', dir),
   readGitConflictDiff: (dir: string, file: string) => ipcRenderer.invoke('git:conflict-diff', dir, file),
   readGitStatus: (dir: string) => ipcRenderer.invoke('git:status', dir),
   readGitChangeDiff: (dir: string, file: string) => ipcRenderer.invoke('git:change-diff', dir, file),
   commitGitChanges: (dir: string, files: string[], message: string) => ipcRenderer.invoke('git:commit', dir, files, message),
-  getTaskSummaries: (tasks: Array<{ id: string; cliId: string; cwd: string; createdAt: number; historyId?: string; configDir?: string; includeUsage?: boolean }>) => ipcRenderer.invoke('task:summaries', tasks),
+  getTaskSummaries: (tasks: Array<{ id: string; cliId: string; cwd: string; createdAt: number; historyId?: string; configDir?: string; includeUsage?: boolean; finalCost?: boolean }>) => ipcRenderer.invoke('task:summaries', tasks),
 
   onQuotaUpdate: (callback: (quotas: Record<string, QuotaData>) => void) => {
     const subscription = (_event: Electron.IpcRendererEvent, value: Record<string, QuotaData>) => callback(value);

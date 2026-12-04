@@ -28,7 +28,9 @@ export function useSidebarMenu() {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         if (taskSubmenuRef.current) {
-          const activeTrigger = taskSubmenuRef.current === 'handoff' ? handoffTriggerRef.current : reviewTriggerRef.current;
+          const activeTrigger = taskSubmenuRef.current === 'handoff'
+            ? handoffTriggerRef.current
+            : reviewTriggerRef.current;
           setTaskSubmenu(null);
           requestAnimationFrame(() => {
             if (activeTrigger?.isConnected) activeTrigger.focus();
@@ -66,7 +68,9 @@ export function useSidebarMenu() {
       return;
     }
     const parentRect = menuRef.current.getBoundingClientRect();
-    const triggerEl = taskSubmenu === 'handoff' ? handoffTriggerRef.current : reviewTriggerRef.current;
+    const triggerEl = taskSubmenu === 'handoff'
+      ? handoffTriggerRef.current
+      : reviewTriggerRef.current;
     const triggerRect = triggerEl?.getBoundingClientRect() ?? parentRect;
     const subRect = taskSubmenuPanelRef.current.getBoundingClientRect();
     const fitsRight = parentRect.right + 4 + subRect.width <= window.innerWidth - 8;

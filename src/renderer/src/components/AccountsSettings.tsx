@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { ArrowLeftRight, FolderCog, FolderOpen, LogIn, Pencil, Plus, RotateCw, Trash2 } from 'lucide-react';
 import { Account, LoginStatus } from '../types';
 import { getLanguage, t } from '../i18n';
-import { ACCOUNT_CLIS, accountCli, countEnvLines, defaultConfigDir, nextAccountName, parseEnvLines, suggestConfigDir, toSessionAccount, validateAccount } from '../accounts';
+import { ACCOUNT_CLIS, accountCli, credentialStorageNote, countEnvLines, defaultConfigDir, nextAccountName, parseEnvLines, suggestConfigDir, toSessionAccount, validateAccount } from '../accounts';
 import { Modal } from './Modal';
 
 interface AccountsSettingsProps {
@@ -472,6 +472,7 @@ export const AccountsSettings: React.FC<AccountsSettingsProps> = ({ isActive, ac
                 <p id="account-dir-help" className="mt-2 text-xs leading-relaxed text-fg-faint">
                   {draft.id ? t('目录不存在时启动任务会自动创建；请为每个账号使用不同的目录。') : t('可直接使用建议目录，也可改用已有配置。目录不存在时会自动创建。')}
                 </p>
+                <p className="mt-1.5 text-xs leading-relaxed text-fg-faint" data-account-credential-note>{credentialStorageNote(draft.cliId)}</p>
                 {dirNotice && dirNotice.dir === draftDirTrimmed && dirNotice.isFile && (
                   <p className="mt-1.5 text-xs leading-relaxed text-danger" data-account-dir-notice="file">
                     {t('所选路径是已存在的文件，请改用文件夹路径。')}

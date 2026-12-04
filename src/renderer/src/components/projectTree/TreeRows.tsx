@@ -137,6 +137,15 @@ export function TreeRows({ rows, rootPath, activeKey, gitMarks, feedback, hasAct
               </span>
               {renderEntryIcon(entry, isExpanded)}
               <span className={`min-w-0 flex-1 truncate ${gitMarks?.root === rootPath && !entry.isDir && gitMarks.files.get(entry.relPath) ? `tree-name-${gitMarks.files.get(entry.relPath)}` : ''}`}>{entry.name}</span>
+              {!entry.isDir && entry.markdownStats && (
+                <span
+                  data-tree-md-stats
+                  className="shrink-0 text-2xs tabular-nums text-fg-faint"
+                  title={t('{words} 字 · 预计阅读 {minutes} 分钟', { words: entry.markdownStats.words.toLocaleString(), minutes: entry.markdownStats.minutes })}
+                >
+                  {t('{words} 字 · {minutes} 分', { words: entry.markdownStats.words.toLocaleString(), minutes: entry.markdownStats.minutes })}
+                </span>
+              )}
               {(() => {
                 if (gitMarks?.root !== rootPath) return null;
                 if (entry.isDir) {

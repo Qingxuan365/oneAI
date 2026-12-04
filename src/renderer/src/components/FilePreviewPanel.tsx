@@ -15,6 +15,9 @@ import { renderKindOf, renderModeLabels } from '../previewViewMode';
 import { delimiterOf, parseDelimited, MAX_TABLE_COLS, MAX_TABLE_ROWS } from '../delimitedText';
 import { t } from '../i18n';
 import { highlightPreview } from '../previewHighlight';
+import { supportsDefinitionJump } from '../../../shared/definition';
+import { computeMarkdownStats } from '../../../shared/markdownStats';
+import { usePreviewDefinitionJump } from '../hooks/usePreviewDefinitionJump';
 
 interface PreviewToken {
   text: string;
@@ -24,10 +27,13 @@ interface PreviewToken {
 interface FilePreviewPanelProps {
   embedded?: boolean;
   onDirtyChange?: (dirty: boolean) => void;
+  onFileSaved?: () => void;
   cwd: string;
   filePath: string;
   /** 从终端点击 `文件:行号` 时定位并高亮的行（从 1 开始） */
   line?: number;
+  /** Ctrl+单击跳到别的文件里的定义时打开该文件（行号从 1 开始）；不提供时只在当前文件内跳转 */
+  onNavigate?: (path: string, line?: number) => void;
   /** 每次从终端点击都会变化，用来重新读取同一个文件 */
   openedAt?: number;
   /** 是否在右侧显示代码缩略图，由「设置 → 终端 → 文件预览」控制，默认显示 */
@@ -162,7 +168,7 @@ function formatSize(size?: number): string {
 }
 
 /** 文件预览与 Markdown / TXT 源码编辑；保存校验由主进程执行。 */
-export const FilePreviewPanel: React.FC<FilePreviewPanelProps> = React.memo(({ cwd, filePath, line, openedAt, minimap = true, width, onResize, onResetWidth, onClose, embedded = false, onDirtyChange }) => {
+export const FilePreviewPanel: React.FC<FilePreviewPanelProps> = React.memo(({ cwd, filePath, line, onNavigate, openedAt, minimap = true, width, onResize, onResetWidth, onClose, embedded = false, onDirtyChange, onFileSaved }) => {
   const [editing, setEditing] = useState(false);
   const [drafts, setDrafts] = useState<Record<string, { content: string; original: string }>>({});
   const [saving, setSaving] = useState(false);
@@ -194,6 +200,7 @@ export const FilePreviewPanel: React.FC<FilePreviewPanelProps> = React.memo(({ c
       if (!value?.ok) { setSaveError(value?.message || t('保存失败')); return; }
       setDrafts((old) => ({ ...old, [draftKey]: { content: draft.content, original: draft.content } }));
       setResult({ kind: 'text', path: filePath, size: new TextEncoder().encode(draft.content).length, content: draft.content });
+      onFileSaved?.();
     } catch (error) { setSaveError(String(error)); } finally { setSaving(false); }
   };
   const asideRef = useRef<HTMLElement | null>(null);
@@ -207,8 +214,18 @@ export const FilePreviewPanel: React.FC<FilePreviewPanelProps> = React.memo(({ c
   const lines = useMemo(() => (result?.kind === 'text' ? textContent.split('\n') : []), [result, textContent]);
   const renderKind = renderKindOf(result, filePath);
   const showRendered = Boolean(renderKind) && viewMode === 'rendered' && !editing;
+  const markdownStats = useMemo(
+    () => (renderKind === 'markdown' && result?.kind === 'text' ? computeMarkdownStats(draft?.content ?? result.content) : null),
+    [renderKind, result, draft?.content],
+  );
   // 渲染视图下不需要源码高亮，省掉大文件的分词开销
   const highlightedLines = useMemo(() => (result?.kind === 'text' && !showRendered ? highlightPreview(textContent, result.path || filePath) : null), [result, textContent, filePath, showRendered]);
+  // Ctrl+单击跳转到定义：只在逐行渲染的代码文件里提供
+  const definitionJump = usePreviewDefinitionJump(
+    scrollRef, lines, result?.path || filePath,
+    result?.kind === 'text' && !showRendered && !editing && Boolean(highlightedLines) && supportsDefinitionJump(result.path || filePath),
+    { cwd, onNavigate },
+  );
   const table = useMemo(
     () => (showRendered && renderKind === 'table' ? parseDelimited(textContent, delimiterOf(filePath, textContent)) : null),
     [showRendered, renderKind, textContent, filePath],
@@ -518,6 +535,7 @@ export const FilePreviewPanel: React.FC<FilePreviewPanelProps> = React.memo(({ c
       ref={asideRef}
       tabIndex={-1}
       onKeyDown={(event) => {
+        if (definitionJump.goBack(event)) { event.stopPropagation(); return; }
         if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && (event.key === 'f' || event.key === 'F')) {
           if (result?.kind === 'text' && !showRendered) {
             event.preventDefault();
@@ -558,6 +576,15 @@ export const FilePreviewPanel: React.FC<FilePreviewPanelProps> = React.memo(({ c
               <ChevronDown size={12} />
             </button>
           </div>
+        )}
+        {markdownStats && (
+          <span
+            data-preview-md-stats
+            className="shrink-0 text-xs tabular-nums text-fg-faint"
+            title={t('约按每分钟 400 字估算阅读时长')}
+          >
+            {t('{words} 字 · 约 {minutes} 分钟', { words: markdownStats.words.toLocaleString(), minutes: markdownStats.minutes })}
+          </span>
         )}
         {result && 'size' in result && <span className="shrink-0 text-xs text-fg-faint">{formatSize(result.size)}</span>}
         {renderKind && !editing && (
@@ -651,8 +678,9 @@ export const FilePreviewPanel: React.FC<FilePreviewPanelProps> = React.memo(({ c
       {dirty && <div className="px-3 py-1 text-xs text-warning">{t('有未保存的修改')} <button type="button" disabled={saving} className="underline" onClick={() => guarded(discard)}>{t('放弃修改')}</button></div>}
       {saveError && <p role="alert" className="px-3 py-1 text-xs text-danger">{saveError}</p>}
       <ConfirmDialog options={pending ? { title: t('有未保存的修改'), message: t('放弃未保存的修改并继续？'), confirmLabel: t('放弃修改'), danger: true } : null} onResolve={(confirmed) => { const action = pending; setPending(null); if (confirmed) { discard(); action?.(); } }} />
-      <div className="flex min-h-0 flex-1">
-        <div ref={scrollRef} className="min-h-0 min-w-0 flex-1 overflow-auto"><PreviewErrorBoundary resetKey={`${result?.path ?? ''}|${reloadCount}|${result?.kind ?? ''}`}>{body}</PreviewErrorBoundary></div>
+      <div className="relative flex min-h-0 flex-1">
+        {definitionJump.notice && <div role="status" data-definition-notice className="pointer-events-none absolute left-1/2 top-2 z-10 -translate-x-1/2 rounded-lg bg-panel/95 px-2.5 py-1 text-2xs text-fg-subtle shadow-sm ring-1 ring-line/70">{definitionJump.notice}</div>}
+        <div ref={scrollRef} className="min-h-0 min-w-0 flex-1 overflow-auto" onMouseMove={definitionJump.onMouseMove} onMouseDown={definitionJump.onMouseDown} onMouseLeave={definitionJump.onMouseLeave}><PreviewErrorBoundary resetKey={`${result?.path ?? ''}|${reloadCount}|${result?.kind ?? ''}`}>{body}</PreviewErrorBoundary></div>
         {minimap && !editing && result?.kind === 'text' && !showRendered && (
           <PreviewMinimap
             lines={lines}

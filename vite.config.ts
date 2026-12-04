@@ -87,7 +87,7 @@ export default defineConfig({
             "default-src 'self'",
             `script-src ${scriptSrc}`,
             "style-src 'self' 'unsafe-inline'",
-            "img-src 'self' oneai-bg: oneai-html: https: http: data: blob:",
+            "img-src 'self' oneai-bg: oneai-html: oneai-media: https: http: data: blob:",
             "media-src 'self' oneai-music: oneai-media: https: http: data: blob:",
             "font-src 'self' data:",
             "connect-src 'self' oneai-music:",

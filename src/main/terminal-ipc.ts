@@ -9,6 +9,8 @@ export function setupTerminal(): void {
   ipcMain.handle('terminal:get-snapshot', async (_event, { id }) => ptyManager.getSessionSnapshot(id));
   ipcMain.handle('terminal:shell-activity', (_event, ids: unknown) =>
     Array.isArray(ids) ? ptyManager.getSessionShellActivity(ids) : null);
+  ipcMain.handle('terminal:ports', (_event, ids: unknown) =>
+    Array.isArray(ids) ? ptyManager.getSessionPorts(ids.filter((id): id is string => typeof id === 'string').slice(0, 100)) : null);
   ipcMain.on('terminal:acknowledge', (_event, { id, seq }) => ptyManager.acknowledge(id, seq));
   ipcMain.handle('terminal:write', async (_event, { id, data }) => ptyManager.writeSession(id, data));
   ipcMain.handle('terminal:resize', async (_event, { id, cols, rows }) => {

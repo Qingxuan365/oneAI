@@ -1,6 +1,6 @@
 import React, { useMemo } from 'react';
-import { ArrowRightLeft, ChevronRight, Copy, FolderOpen, FolderPlus, Pencil, Pin, RotateCcw, ShieldCheck, SlidersHorizontal, Trash2, User, X } from 'lucide-react';
-import { Account, CliDef, TaskSession } from '../../types';
+import { ArrowRightLeft, ChevronRight, Copy, FolderOpen, FolderPlus, GitMerge, Pencil, Pin, PinOff, RotateCcw, ShieldCheck, SlidersHorizontal, Trash2, User, X } from 'lucide-react';
+import { Account, CliDef, FolderEntry, TaskSession } from '../../types';
 import { isTaskAlive } from '../../taskStatus';
 import { folderKey } from '../../workspaceState';
 import { BrandIcon } from '../BrandIcon';
@@ -11,10 +11,11 @@ import type { SidebarMenuController } from '../../hooks/useSidebarMenu';
 import { useReviewGitHint } from '../../hooks/useReviewGitHint';
 import { orderHandoffClis, orderReviewClis, prefetchedReviewStatus } from '../../sidebarModel';
 
-type MenuCallbacks = Pick<SidebarProps, 'onNewTask' | 'onCustomNewTask' | 'onToggleCliPin' | 'onOpenFolder' | 'onClearStoppedTasks' | 'onRemoveFolder' | 'onPinRecentFolder' | 'onReviewTask' | 'onHandoffTask' | 'onRestartTask' | 'onCloseTask' | 'onRenameTask'>;
+type MenuCallbacks = Pick<SidebarProps, 'onNewTask' | 'onCustomNewTask' | 'onToggleCliPin' | 'onOpenFolder' | 'onClearStoppedTasks' | 'onRemoveFolder' | 'onPinRecentFolder' | 'onReviewTask' | 'onHandoffTask' | 'onRestartTask' | 'onCloseTask' | 'onWorktreeAction' | 'onRenameTask' | 'onToggleFolderPin'>;
 
 interface SidebarContextMenuProps extends MenuCallbacks {
   menuCtl: SidebarMenuController;
+  folders: FolderEntry[];
   tasks: TaskSession[];
   isCollapsed: boolean;
   accounts: Account[];
@@ -28,7 +29,7 @@ interface SidebarContextMenuProps extends MenuCallbacks {
 
 /** 侧栏右键菜单：新建任务（CLI 轮盘）、文件夹、最近任务文件夹与任务行四种，任务菜单带一键审核 / 交接子菜单 */
 export function SidebarContextMenu(props: SidebarContextMenuProps) {
-  const { tasks, isCollapsed, accounts, newTaskClis, folderPlusClis, pinnedCliSet, gitBranches, tasksOf, setEditing, onNewTask, onCustomNewTask, onToggleCliPin, onOpenFolder, onClearStoppedTasks, onRemoveFolder, onPinRecentFolder, onReviewTask, onHandoffTask, onRestartTask, onCloseTask, onRenameTask } = props;
+  const { folders, tasks, isCollapsed, accounts, newTaskClis, folderPlusClis, pinnedCliSet, gitBranches, tasksOf, setEditing, onNewTask, onCustomNewTask, onToggleCliPin, onOpenFolder, onClearStoppedTasks, onRemoveFolder, onPinRecentFolder, onReviewTask, onHandoffTask, onRestartTask, onCloseTask, onWorktreeAction, onRenameTask, onToggleFolderPin } = props;
   const { menu, setMenu, menuRef, menuGhostRef, menuPos, taskSubmenu, setTaskSubmenu, reviewTriggerRef, handoffTriggerRef, taskSubmenuPanelRef, taskSubmenuGhostRef, taskSubmenuPos } = props.menuCtl;
   const menuTask = menu?.taskId ? tasks.find((task) => task.id === menu.taskId) : undefined;
   const aiClis = useMemo(() => newTaskClis.filter((cli) => cli.id !== 'terminal'), [newTaskClis]);
@@ -62,7 +63,9 @@ export function SidebarContextMenu(props: SidebarContextMenuProps) {
     if (e.key === 'ArrowLeft') {
       e.preventDefault();
       e.stopPropagation();
-      const trigger = taskSubmenu === 'handoff' ? handoffTriggerRef.current : reviewTriggerRef.current;
+      const trigger = taskSubmenu === 'handoff'
+        ? handoffTriggerRef.current
+        : reviewTriggerRef.current;
       setTaskSubmenu(null);
       trigger?.focus();
       return;
@@ -172,6 +175,9 @@ export function SidebarContextMenu(props: SidebarContextMenuProps) {
   const fallbackPos = menu
     ? { left: Math.max(8, Math.min(menu.x, window.innerWidth - 232)), top: Math.max(8, Math.min(menu.y, window.innerHeight - 200)) }
     : { left: 8, top: 8 };
+  const menuFolderPinned = menu?.kind === 'folder' && menu.folderPath
+    ? Boolean(folders.find((folder) => folderKey(folder.path) === folderKey(menu.folderPath!))?.pinned)
+    : false;
   const folderHasStopped = menu?.kind === 'folder' && menu.folderPath
     ? tasksOf(menu.folderPath).some((task) => !isTaskAlive(task.status))
     : false;
@@ -208,6 +214,10 @@ export function SidebarContextMenu(props: SidebarContextMenuProps) {
       {menu.kind === 'folder' && menu.folderPath && (
         <>
           <div className="my-1 border-t border-line" role="separator" />
+          <button type="button" role="menuitem" className={menuItemClass}
+            onClick={() => { setMenu(null); onToggleFolderPin(menu.folderPath!); }}>
+            {menuFolderPinned ? <><PinOff size={13} />{t('取消置顶项目')}</> : <><Pin size={13} />{t('置顶项目')}</>}
+          </button>
           {onOpenFolder && (
             <button type="button" role="menuitem" className={menuItemClass}
               onClick={() => { setMenu(null); onOpenFolder(menu.folderPath!); }}>
@@ -359,6 +369,22 @@ export function SidebarContextMenu(props: SidebarContextMenuProps) {
               onClick={() => { setMenu(null); onOpenFolder(menuTask.cwd); }}>
               <FolderOpen size={13} />{t('在资源管理器中打开')}
             </button>
+          )}
+          {menuTask.worktree && onWorktreeAction && (
+            <>
+              <div className="my-1 border-t border-line" role="separator" />
+              <button type="button" role="menuitem" className={menuItemClass} data-worktree-merge
+                title={t('把分支 {branch} 合并到 {base}', { branch: menuTask.worktree.branch, base: menuTask.worktree.base })}
+                onMouseEnter={() => setTaskSubmenu(null)}
+                onClick={() => { setMenu(null); onWorktreeAction(menuTask.id, 'merge'); }}>
+                <GitMerge size={13} className="text-violet" /><span className="truncate">{t('合并到 {base}', { base: menuTask.worktree.base })}</span>
+              </button>
+              <button type="button" role="menuitem" className={`${menuItemClass} ctx-menu-item-danger text-danger`} data-worktree-discard
+                onMouseEnter={() => setTaskSubmenu(null)}
+                onClick={() => { setMenu(null); onWorktreeAction(menuTask.id, 'discard'); }}>
+                <Trash2 size={13} />{t('丢弃工作树')}
+              </button>
+            </>
           )}
           <div className="my-1 border-t border-line" role="separator" />
           <button type="button" role="menuitem" className={`${menuItemClass} ctx-menu-item-danger text-danger`}

@@ -50,8 +50,20 @@ function toFrame(image: NativeImage): BgraFrame {
   return { data: image.toBitmap({ scaleFactor: scale }), width, height };
 }
 
+const CAPTURE_ATTEMPTS = 5;
+const CAPTURE_RETRY_MS = 50;
+
+/**
+ * capturePage 在页面刚重绘时偶尔返回空图（尺寸 0）：稍等后重试，仍为空就报错。
+ * 空图不能交给长截图当首帧，否则之后每一帧尺寸都对不上、全部接不上。
+ */
 async function captureFrame(event: IpcMainInvokeEvent, rect: Rect): Promise<BgraFrame> {
-  return toFrame(await event.sender.capturePage(rect));
+  for (let attempt = 1; ; attempt++) {
+    const image = await event.sender.capturePage(rect);
+    if (!image.isEmpty()) return toFrame(image);
+    if (attempt >= CAPTURE_ATTEMPTS) throw new Error(t('截图失败'));
+    await new Promise((resolve) => setTimeout(resolve, CAPTURE_RETRY_MS));
+  }
 }
 
 function sessionFor(event: IpcMainInvokeEvent): ScreenshotSession | null {

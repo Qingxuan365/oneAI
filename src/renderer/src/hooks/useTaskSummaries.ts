@@ -39,6 +39,7 @@ export function useTaskSummaries(tasks: TaskSession[], accounts: Account[], allC
     const refresh = () => {
       if (document.hidden || pending) return;
       const stoppedFetchIds: string[] = [];
+      const stoppedSet = new Set<string>();
       const activeCandidate = summaryCandidates.find((item) => item.id === activeTaskId);
       const toFetch = summaryCandidates
         .filter((item) => {
@@ -46,12 +47,23 @@ export function useTaskSummaries(tasks: TaskSession[], accounts: Account[], allC
           // Include peers in the active task's folder when deciding whether its log can be attributed.
           if ((activeCandidate?.cliId === 'codex' || activeCandidate?.cliId === 'claude')
             && item.cliId === activeCandidate.cliId && item.configDir === activeCandidate.configDir
-            && folderKey(item.cwd) === folderKey(activeCandidate.cwd)) return true;
+            && folderKey(item.cwd) === folderKey(activeCandidate.cwd)) {
+            if (!settledStoppedIdsRef.current.has(item.id)) {
+              stoppedFetchIds.push(item.id);
+              stoppedSet.add(item.id);
+            }
+            return true;
+          }
           if (settledStoppedIdsRef.current.has(item.id)) return false;
           stoppedFetchIds.push(item.id);
+          stoppedSet.add(item.id);
           return true;
         })
-        .map(({ alive: _alive, ...rest }) => ({ ...rest, includeUsage: rest.id === activeTaskId && rest.cliId === 'codex' }));
+        .map(({ alive: _alive, ...rest }) => ({
+          ...rest,
+          includeUsage: rest.id === activeTaskId && rest.cliId === 'codex',
+          ...(stoppedSet.has(rest.id) ? { finalCost: true } : {}),
+        }));
       if (toFetch.length === 0) return;
       pending = true;
       void read(toFetch).then((fetched) => {

@@ -150,9 +150,6 @@ function lightningPulse(age: number, duration: number, hasRestrike: boolean): nu
 }
 
 const SPLASH_ALPHA_BANDS = [0.86, 0.54, 0.24];
-// 雨丝分段：[起点比例, 终点比例, 透明度]，从尾到头逐段变实
-const STREAK_BANDS: ReadonlyArray<readonly [number, number, number]> = [[0, 0.34, 0.32], [0.34, 0.68, 0.72], [0.68, 1, 1]];
-let streakBuffer = new Float32Array(1024);
 const SPLASH_GRAVITY = 320;
 
 function makeRainSplash(
@@ -446,17 +443,16 @@ function resolveRainColors(theme: ThemeId): [string, string, string, string] {
 
 function makeDrop(width: number, height: number, factor: number, randomY: boolean): RainDrop {
   const roll = Math.random();
-  // 远中近三层速度差拉开一些；雨丝长度 = 自身下落速度 × 曝光时间，越快越长，接近真实拍到的雨
-  const layer: 0 | 1 | 2 = roll < 0.45 ? 0 : roll < 0.8 ? 1 : 2;
-  const depth = layer === 0 ? 0.56 : layer === 1 ? 0.88 : 1.28;
-  const speed = (440 + factor * 820) * depth * (0.86 + Math.random() * 0.28);
-  const length = speed * 0.021 * (0.9 + Math.random() * 0.2);
+  const layer: 0 | 1 | 2 = roll < 0.42 ? 0 : roll < 0.8 ? 1 : 2;
+  const depth = layer === 0 ? 0.62 : layer === 1 ? 0.88 : 1.18;
+  const baseLen = (9 + factor * 19) * depth;
+  const baseSpeed = (440 + factor * 820) * depth;
   return {
     x: Math.random() * (width + 240) - 120,
-    y: randomY ? Math.random() * height : -length - Math.random() * 140,
+    y: randomY ? Math.random() * height : -baseLen - Math.random() * 140,
     layer,
-    length,
-    speed,
+    length: baseLen * (0.8 + Math.random() * 0.45),
+    speed: baseSpeed * (0.86 + Math.random() * 0.28),
     jitter: (Math.random() - 0.5) * 0.04,
   };
 }
@@ -696,18 +692,16 @@ export const WorkspaceRain: React.FC<WorkspaceRainProps> = React.memo(({ intensi
         const lastTextY = surfaces[surfaces.length - 1]?.y ?? 0;
         const windRatio = 0.08 + factor * 0.14 + ambientGust(now) * (0.04 + factor * 0.06);
         const widths: [number, number, number] = [
-          0.6 + factor * 0.3,
+          0.65 + factor * 0.35,
           0.85 + factor * 0.55,
-          1.2 + factor * 0.8,
+          1.15 + factor * 0.75,
         ];
 
-        // 雨丝分三段描边：尾部最淡、头部最亮，表现运动模糊的拖尾；平头端点避免分段接缝处出现亮点
-        ctx.lineCap = 'butt';
+        ctx.lineCap = 'round';
         ctx.globalAlpha = 1;
 
         for (let layer = 0 as 0 | 1 | 2; layer < 3; layer = (layer + 1) as 0 | 1 | 2) {
-          let segmentCount = 0;
-          if (streakBuffer.length < drops.length * 4) streakBuffer = new Float32Array(drops.length * 8);
+          ctx.beginPath();
           ctx.strokeStyle = colors[layer];
           ctx.lineWidth = widths[layer];
           for (let i = 0; i < drops.length; i++) {
@@ -750,34 +744,11 @@ export const WorkspaceRain: React.FC<WorkspaceRainProps> = React.memo(({ intensi
                 continue;
               }
             }
+            ctx.moveTo(drop.x, drop.y);
             const drawnLength = Math.max(0, Math.min(drop.length, (drop.impactY ?? height) - drop.y));
-            if (drawnLength > 0.5) {
-              const o = segmentCount * 4;
-              streakBuffer[o] = drop.x;
-              streakBuffer[o + 1] = drop.y;
-              streakBuffer[o + 2] = drawnLength * slant;
-              streakBuffer[o + 3] = drawnLength;
-              segmentCount++;
-            }
+            ctx.lineTo(drop.x + drawnLength * slant, drop.y + drawnLength);
           }
-          // 三段描边：尾部最淡、头部最实，表现运动模糊拖尾；复用缓冲区，每帧不新建对象
-          for (let band = 0; band < STREAK_BANDS.length; band++) {
-            const from = STREAK_BANDS[band][0];
-            const to = STREAK_BANDS[band][1];
-            ctx.globalAlpha = STREAK_BANDS[band][2];
-            ctx.beginPath();
-            for (let k = 0; k < segmentCount; k++) {
-              const o = k * 4;
-              const x = streakBuffer[o];
-              const y = streakBuffer[o + 1];
-              const dx = streakBuffer[o + 2];
-              const dy = streakBuffer[o + 3];
-              ctx.moveTo(x + dx * from, y + dy * from);
-              ctx.lineTo(x + dx * to, y + dy * to);
-            }
-            ctx.stroke();
-          }
-          ctx.globalAlpha = 1;
+          ctx.stroke();
         }
 
         // 1. 玻璃上的静止附着微珠：原地安静停驻，缓慢淡入淡出

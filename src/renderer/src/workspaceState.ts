@@ -25,11 +25,46 @@ export function folderName(folder: string): string {
   return folder.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || folder;
 }
 
-/** 文件夹不在列表里时追加到末尾；expand 为 true 时同时展开 */
+/** 置顶的文件夹数量（置顶的总在最前，所以也是第一个未置顶文件夹的下标） */
+function pinnedCount(folders: FolderEntry[]): number {
+  return folders.filter((item) => item.pinned).length;
+}
+
+/** 置顶的文件夹排到最前，组内保持原有顺序；已经有序时返回原数组 */
+export function pinnedFirst(folders: FolderEntry[]): FolderEntry[] {
+  const count = pinnedCount(folders);
+  if (folders.slice(0, count).every((item) => item.pinned)) return folders;
+  return [...folders.filter((item) => item.pinned), ...folders.filter((item) => !item.pinned)];
+}
+
+/** 切换置顶：置顶时移到列表最前，取消时移到未置顶文件夹的最前 */
+export function togglePinFolder(folders: FolderEntry[], folder: string): FolderEntry[] {
+  const key = folderKey(folder);
+  const target = folders.find((item) => folderKey(item.path) === key);
+  if (!target) return folders;
+  const rest = folders.filter((item) => item !== target);
+  if (!target.pinned) return [{ ...target, pinned: true }, ...rest];
+  const { pinned: _pinned, ...unpinned } = target;
+  const at = pinnedCount(rest);
+  return [...rest.slice(0, at), unpinned, ...rest.slice(at)];
+}
+
+/** 拖动排序：只在置顶组或未置顶组内部移动，跨组时不变 */
+export function reorderFolders(folders: FolderEntry[], sourcePath: string, targetPath: string): FolderEntry[] {
+  const source = folders.find((item) => folderKey(item.path) === folderKey(sourcePath));
+  const target = folders.find((item) => folderKey(item.path) === folderKey(targetPath));
+  if (!source || !target || Boolean(source.pinned) !== Boolean(target.pinned)) return folders;
+  return moveBefore(folders, (item) => folderKey(item.path), folderKey(sourcePath), folderKey(targetPath));
+}
+
+/** 文件夹不在列表里时插到置顶文件夹之后（新添加的项目显示在未置顶区的顶部）；expand 为 true 时同时展开 */
 export function ensureFolder(folders: FolderEntry[], folder: string, expand = false): FolderEntry[] {
   const key = folderKey(folder);
   const index = folders.findIndex((item) => folderKey(item.path) === key);
-  if (index < 0) return [...folders, { path: folder, isExpanded: true }];
+  if (index < 0) {
+    const at = pinnedCount(folders);
+    return [...folders.slice(0, at), { path: folder, isExpanded: true }, ...folders.slice(at)];
+  }
   if (expand && !folders[index].isExpanded) return folders.map((item, i) => (i === index ? { ...item, isExpanded: true } : item));
   return folders;
 }
@@ -45,10 +80,15 @@ export function moveBefore<T>(list: T[], idOf: (item: T) => string, sourceId: st
   return next;
 }
 
+/** 任务在侧栏归属的文件夹：工作树任务归到创建它的文件夹，有显式 folder 覆盖的按覆盖值，其余按工作目录 */
+export function taskFolder(task: Pick<TaskSession, 'cwd' | 'worktree' | 'folder'>): string {
+  return task.worktree?.folder || task.folder || task.cwd;
+}
+
 /** 某个文件夹里的任务，保持全局数组中的相对顺序 */
 export function tasksInFolder(tasks: TaskSession[], folder: string): TaskSession[] {
   const key = folderKey(folder);
-  return tasks.filter((task) => folderKey(task.cwd) === key);
+  return tasks.filter((task) => folderKey(taskFolder(task)) === key);
 }
 
 /** 侧栏从上到下的任务顺序（也是 Ctrl+Tab / Ctrl+数字 的顺序）；isVisible 用来过滤本机未安装的 CLI */
@@ -75,11 +115,18 @@ function isRecord(value: unknown): value is Record<string, any> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+function isTaskWorktree(value: unknown): value is NonNullable<TaskSession['worktree']> {
+  return isRecord(value) && ['path', 'root', 'folder', 'branch', 'base'].every((key) => typeof value[key] === 'string' && value[key]);
+}
+
 function cleanTask(raw: any, fallbackCli: string, fallbackCwd: string): TaskSession | null {
   if (!isRecord(raw) || typeof raw.id !== 'string' || !raw.id) return null;
-  const { errorMessage: _dropped, ...rest } = raw;
+  const { errorMessage: _dropped, stage: _droppedStage, worktree, folder, busyMs, ...rest } = raw;
   return {
     ...rest,
+    ...(isTaskWorktree(worktree) ? { worktree } : {}),
+    ...(typeof folder === 'string' && folder.trim() ? { folder } : {}),
+    ...(typeof busyMs === 'number' && Number.isFinite(busyMs) && busyMs > 0 ? { busyMs } : {}),
     id: raw.id,
     groupId: typeof raw.groupId === 'string' && raw.groupId ? raw.groupId : fallbackCli,
     title: typeof raw.title === 'string' ? raw.title : raw.id,
@@ -91,7 +138,7 @@ function cleanTask(raw: any, fallbackCli: string, fallbackCwd: string): TaskSess
 
 /** 保证每个任务所在的文件夹都在列表里 */
 function withTaskFolders(folders: FolderEntry[], tasks: TaskSession[]): FolderEntry[] {
-  return tasks.reduce((acc, task) => ensureFolder(acc, task.cwd), folders);
+  return tasks.reduce((acc, task) => ensureFolder(acc, taskFolder(task)), folders);
 }
 
 /** 校验已保存的新格式状态；格式不符返回 null，由调用方回退到迁移 */
@@ -107,10 +154,10 @@ export function normalizeState(raw: unknown, defaultFolder: string = defaultWork
     }
   }
   const folders = withTaskFolders(
-    raw.folders
+    pinnedFirst(raw.folders
       .filter((item: any) => isRecord(item) && typeof item.path === 'string' && item.path)
-      .map((item: any): FolderEntry => ({ path: item.path, isExpanded: Boolean(item.isExpanded) }))
-      .filter((item: FolderEntry, index: number, all: FolderEntry[]) => all.findIndex((other) => folderKey(other.path) === folderKey(item.path)) === index),
+      .map((item: any): FolderEntry => ({ path: item.path, isExpanded: Boolean(item.isExpanded), ...(item.pinned === true ? { pinned: true } : {}) }))
+      .filter((item: FolderEntry, index: number, all: FolderEntry[]) => all.findIndex((other) => folderKey(other.path) === folderKey(item.path)) === index)),
     tasks,
   );
   const extraClis = Array.isArray(raw.extraClis)
@@ -176,7 +223,7 @@ export function migrateWorkspaces(input: {
   const activeTask = tasks.find((task) => task.id === activeTaskId);
   const lastFolder = input.activeWorkspace || activeTask?.cwd || defaultFolder;
   // 上次使用的文件夹和活动任务所在文件夹展开，其余折叠
-  const expandedKeys = new Set([folderKey(lastFolder), ...(activeTask ? [folderKey(activeTask.cwd)] : [])]);
+  const expandedKeys = new Set([folderKey(lastFolder), ...(activeTask ? [folderKey(taskFolder(activeTask))] : [])]);
   let folders = input.activeWorkspace ? ensureFolder([], input.activeWorkspace) : [];
   folders = withTaskFolders(folders, tasks).map((folder) => ({ ...folder, isExpanded: expandedKeys.has(folderKey(folder.path)) }));
   return { tasks, folders, activeTaskId, lastFolder, extraClis };

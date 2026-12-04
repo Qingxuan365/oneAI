@@ -1,7 +1,8 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Marked } from 'marked';
 import hljs from 'highlight.js/lib/common';
 import { t } from '../i18n';
+import { useMarkdownOutlineSpy } from '../hooks/useMarkdownOutlineSpy';
 
 const MAX_HIGHLIGHT_BLOCK_CHARS = 100_000;
 
@@ -35,6 +36,7 @@ function slugify(text: string, used: Map<string, number>): string {
 
 /**
  * 右侧大纲：取 h1--h4，至少两个标题才生成；每项是页内锚点，沙箱里不用脚本也能跳转。
+ * 当前章节的高亮由外层 useMarkdownOutlineSpy 读取滚动位置后设置 data-active。
  * 缩进按文档里出现的最高一级标题为第一级计算。
  */
 function buildOutline(doc: Document): string {
@@ -100,6 +102,7 @@ export function renderMarkdownDocument(source: string, baseUrl: string | undefin
     .md-outline a { display: block; padding: 3px 6px; border-radius: 5px; color: ${color('--color-fg-subtle')}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .md-outline a:hover { color: ${color('--color-fg')}; background: ${color('--color-muted')}; text-decoration: none; }
     .md-outline a[data-level="1"] { color: ${color('--color-fg')}; font-weight: 600; }
+    .md-outline a[data-active] { color: ${color('--color-fg')}; background: ${color('--color-selected')}; }
     @media (max-width: 760px) { .md-layout { display: block; } .md-outline { display: none; } }
     h1, h2, h3, h4, h5, h6 { line-height: 1.3; margin: 1.4em 0 .6em; font-weight: 650; }
     h1 { font-size: 1.9em; } h2 { font-size: 1.5em; } h3 { font-size: 1.25em; }
@@ -153,16 +156,20 @@ export function useThemeKey(): string {
 
 export const MarkdownPreview: React.FC<MarkdownPreviewProps> = ({ source, baseUrl, name }) => {
   const themeKey = useThemeKey();
+  const frameRef = useRef<HTMLIFrameElement>(null);
   const html = useMemo(() => {
     try { return renderMarkdownDocument(source, baseUrl, themeKey.endsWith('|light') ? 'light' : 'dark'); } catch { return null; }
   }, [source, baseUrl, themeKey]);
+  useMarkdownOutlineSpy(frameRef, html);
   if (html === null) return <p role="alert" className="p-4 text-ui text-fg-subtle">{t('这个文件无法预览：渲染时出错。')}</p>;
   return (
     <iframe
+      ref={frameRef}
       srcDoc={html}
       title={t('Markdown 预览：{name}', { name })}
-      // 不允许脚本；外链通过新窗口交给系统浏览器，弹出的窗口不继承沙箱
-      sandbox="allow-popups allow-popups-to-escape-sandbox"
+      // 不允许脚本，页面里的 <script> 与事件属性都不执行；同源只为让外层读取滚动位置、高亮大纲当前章节。
+      // 外链通过新窗口交给系统浏览器，弹出的窗口不继承沙箱
+      sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"
       referrerPolicy="no-referrer"
       className="markdown-preview-frame"
       data-markdown-preview

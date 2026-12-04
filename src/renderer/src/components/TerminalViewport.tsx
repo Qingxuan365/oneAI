@@ -11,6 +11,7 @@ import { t } from '../i18n';
 import { isTerminalProtocolReply } from '../taskStatus';
 import { extractPathMatches, PathMatchItem, quoteTerminalPath } from '../../../shared/paths';
 import { resizePty, writePty, type QueuedPromptBlockReason, type TerminalInstance } from '../terminalSession';
+import { animateScrollToBottom, animateScrollToTop, hasContentAbove, playBottomBounce, playTopBounce } from '../terminalScrollTop';
 import { disposeTerminalSafely, getLogicalLine, matchToLinkRange, readTerminalText, sanitizeTerminalData, type LogicalLine } from '../terminalBuffer';
 import { attachImeAnchor, findDrawnCursorAnchor, IME_ANCHOR_FINDERS } from '../terminalImeAnchor';
 import { resolveXtermTheme } from '../terminalThemes';
@@ -27,6 +28,8 @@ export interface TerminalViewportRef {
   restartActiveTerminal: (taskId?: string | null, options?: RestartSessionOptions) => Promise<{ success: boolean; error?: string } | undefined>;
   exportActiveTerminalLog: (mode: 'copy' | 'save') => Promise<{ success: boolean; filePath?: string; canceled?: boolean; error?: string }>;
   insertTextToActiveTerminal: (text: string) => boolean;
+  /** 把文字粘贴到指定任务的终端（不切换任务），返回是否写入 */
+  insertTextToTerminal: (taskId: string, text: string) => boolean;
   runCommandInActiveTerminal: (taskId: string, command: string) => Promise<boolean>;
   /** 新任务就绪后自动投递提示词；gate 未完成前只等待不发送（如交接时等原会话写好交接文件） */
   queuePromptOnReady: (taskId: string, prompt: string, options?: { gate?: Promise<unknown>; raw?: boolean }) => void;
@@ -133,7 +136,7 @@ export const TerminalViewport = React.memo(forwardRef<TerminalViewportRef, Termi
     if (noticeTimerRef.current) window.clearTimeout(noticeTimerRef.current);
     noticeTimerRef.current = window.setTimeout(() => setNotice(null), 1200);
   };
-  const [scrollState, setScrollState] = useState<{ up: boolean; fresh: boolean; canTop: boolean; altTop: boolean }>({ up: false, fresh: false, canTop: false, altTop: false });
+  const [scrollState, setScrollState] = useState<{ up: boolean; fresh: boolean; canTop: boolean; altTop: boolean; altBottom: boolean }>({ up: false, fresh: false, canTop: false, altTop: false, altBottom: false });
   // 只关心当前显示的终端；回到底部时重置新输出标记
   const syncScrollState = (id: string) => {
     if (id !== activeTaskIdRef.current) return;
@@ -142,28 +145,50 @@ export const TerminalViewport = React.memo(forwardRef<TerminalViewportRef, Termi
     const buf = instance.term.buffer.active;
     const up = buf.type === 'normal' && buf.viewportY < buf.baseY;
     if (!up) instance.bottomMark = buf.baseY;
-    // 内容超过一屏（有回滚区）且当前不在最顶部时可一键回到顶部
-    const canTop = buf.type === 'normal' && buf.baseY > 0 && buf.viewportY > 0;
-    // Claude Code 全屏模式画在备用屏里、自己管理滚动，xterm 没有回滚区；此时改为向它发送 Ctrl+Home
-    const altTop = buf.type === 'alternate' && tasksRef.current.find((task) => task.id === id)?.groupId === 'claude';
-    const next = { up, fresh: up && buf.baseY > instance.bottomMark, canTop, altTop };
-    setScrollState((prev) => (prev.up === next.up && prev.fresh === next.fresh && prev.canTop === next.canTop && prev.altTop === next.altTop ? prev : next));
+    if (buf.type !== 'alternate' && instance.altAtTop) instance.altAtTop = false;
+    // 视口上方确实有内容（不只是清屏留下的空行）时才可一键回到顶部；内容不足一屏不显示
+    const canTop = buf.type === 'normal' && buf.baseY > 0 && buf.viewportY > 0 && hasContentAbove(buf, buf.viewportY);
+    // Claude Code 全屏模式画在备用屏里、自己管理滚动，xterm 没有回滚区；改为发送 Ctrl+Home / Ctrl+End 往返顶底
+    const isClaudeAlt = buf.type === 'alternate' && tasksRef.current.find((task) => task.id === id)?.groupId === 'claude';
+    const altTop = isClaudeAlt && !instance.altAtTop;
+    const altBottom = isClaudeAlt && instance.altAtTop;
+    const next = { up, fresh: up && buf.baseY > instance.bottomMark, canTop, altTop, altBottom };
+    setScrollState((prev) => (prev.up === next.up && prev.fresh === next.fresh && prev.canTop === next.canTop && prev.altTop === next.altTop && prev.altBottom === next.altBottom ? prev : next));
   };
   const scrollToTopInCli = () => {
     if (!activeTaskId) return;
     void writePty(activeTaskId, '\x1b[1;5H');
-    instancesRef.current.get(activeTaskId)?.term.focus();
+    const instance = instancesRef.current.get(activeTaskId);
+    if (instance) {
+      instance.altAtTop = true;
+      syncScrollState(activeTaskId);
+      instance.term.focus();
+      // CLI 自己重绘到对话开头，稍等再回弹
+      window.setTimeout(() => playTopBounce(instance.container), 120);
+    }
+  };
+  const scrollToBottomInCli = () => {
+    if (!activeTaskId) return;
+    void writePty(activeTaskId, '\x1b[1;5F');
+    const instance = instancesRef.current.get(activeTaskId);
+    if (instance) {
+      instance.altAtTop = false;
+      syncScrollState(activeTaskId);
+      instance.term.focus();
+      // CLI 自己重绘到对话末尾，稍等再回弹
+      window.setTimeout(() => playBottomBounce(instance.container), 120);
+    }
   };
   const scrollToTop = () => {
     const instance = activeTaskId ? instancesRef.current.get(activeTaskId) : null;
     if (!instance) return;
-    instance.term.scrollToTop();
+    animateScrollToTop(instance.term, instance.container);
     instance.term.focus();
   };
   const scrollToBottom = () => {
     const instance = activeTaskId ? instancesRef.current.get(activeTaskId) : null;
     if (!instance) return;
-    instance.term.scrollToBottom();
+    animateScrollToBottom(instance.term, instance.container);
     instance.term.focus();
   };
   useEffect(() => () => { if (noticeTimerRef.current) window.clearTimeout(noticeTimerRef.current); }, []);
@@ -307,16 +332,19 @@ export const TerminalViewport = React.memo(forwardRef<TerminalViewportRef, Termi
     }
   };
 
-  const insertTextToActiveTerminal = (text: string): boolean => {
-    if (!activeTaskId || !text) return false;
-    const instance = instancesRef.current.get(activeTaskId);
+  const insertTextToTerminal = (taskId: string, text: string): boolean => {
+    if (!taskId || !text) return false;
+    const instance = instancesRef.current.get(taskId);
     if (instance) {
       instance.term.paste(text);
+      if (activeTaskIdRef.current === taskId && !hiddenRef.current) instance.term.focus();
     } else {
-      void writePty(activeTaskId, text);
+      void writePty(taskId, text);
     }
     return true;
   };
+
+  const insertTextToActiveTerminal = (text: string): boolean => Boolean(activeTaskId) && insertTextToTerminal(activeTaskId!, text);
 
   const runCommandInActiveTerminal = async (taskId: string, command: string): Promise<boolean> => {
     const instance = instancesRef.current.get(taskId);
@@ -342,6 +370,7 @@ export const TerminalViewport = React.memo(forwardRef<TerminalViewportRef, Termi
     restartActiveTerminal,
     exportActiveTerminalLog,
     insertTextToActiveTerminal,
+    insertTextToTerminal,
     runCommandInActiveTerminal,
     queuePromptOnReady,
     sendPromptToTask,
@@ -605,7 +634,18 @@ export const TerminalViewport = React.memo(forwardRef<TerminalViewportRef, Termi
             lastTextAt = now;
           }
           // 焦点报告与设备/颜色/光标查询应答由 xterm 自动发送，不应算作用户手动输入而中断交接、审核或模型切换。
-          if (!isTerminalProtocolReply(data)) instance.inputVersion++;
+          if (!isTerminalProtocolReply(data)) {
+            instance.inputVersion++;
+            if (term.buffer.active.type === 'alternate') {
+              if (data === '\x1b[1;5H' && !instance.altAtTop) {
+                instance.altAtTop = true;
+                syncScrollState(task.id);
+              } else if (instance.altAtTop && (data === '\x1b[1;5F' || !data.startsWith('\x1b'))) {
+                instance.altAtTop = false;
+                syncScrollState(task.id);
+              }
+            }
+          }
           void writePty(task.id, data)?.then((written) => {
             if (written !== false) { stoppedHintShown = false; return; }
             const status = tasksRef.current.find((item) => item.id === task.id)?.status;
@@ -832,6 +872,7 @@ export const TerminalViewport = React.memo(forwardRef<TerminalViewportRef, Termi
           flushTimer: null,
           lastFlushAt: 0,
           bottomMark: 0,
+          altAtTop: false,
           snapshotLoaded: false,
           lastSeq: 0,
           earlyChunks: [],
@@ -980,7 +1021,7 @@ export const TerminalViewport = React.memo(forwardRef<TerminalViewportRef, Termi
       }
     }
     if (activeTaskId) syncScrollState(activeTaskId);
-    else setScrollState({ up: false, fresh: false, canTop: false, altTop: false });
+    else setScrollState({ up: false, fresh: false, canTop: false, altTop: false, altBottom: false });
     instancesRef.current.forEach((instance, id) => {
       const isCurrent = id === activeTaskId;
       instance.container.style.display = isCurrent ? 'flex' : 'none';
@@ -1169,38 +1210,30 @@ export const TerminalViewport = React.memo(forwardRef<TerminalViewportRef, Termi
 
       {/* 留白加在外层容器上，不能加在 .xterm 上 */}
       <div ref={containerRef} className="term-host w-full h-full overflow-hidden px-6 py-2" style={{ display: tasks.length === 0 ? 'none' : 'block' }} />
-      {scrollState.canTop && (
+      {/* 回到顶部 / 回到底部：右下角的圆形图标，右边缘与状态栏的日期文字对齐；两者同时出现时回到顶部叠在上方 */}
+      {(scrollState.canTop || scrollState.altTop) && (
         <button
           type="button"
-          onClick={scrollToTop}
+          data-terminal-scroll-top
+          onClick={scrollState.canTop ? scrollToTop : scrollToTopInCli}
           title={t('回到顶部')}
           aria-label={t('回到顶部')}
-          className={`absolute right-8 z-20 flex h-7 w-7 items-center justify-center rounded-full border border-line-strong bg-elevated/95 text-fg-muted shadow-lg backdrop-blur transition-colors hover:border-accent hover:bg-control-hover hover:text-accent ${scrollState.up ? 'bottom-14' : 'bottom-4'}`}
+          className={`terminal-gutter-btn ${scrollState.up || scrollState.altBottom ? 'bottom-11' : 'bottom-2'}`}
         >
-          <ArrowUp size={14} />
+          <ArrowUp size={16} />
         </button>
       )}
-      {scrollState.altTop && (
+      {(scrollState.up || scrollState.altBottom) && (
         <button
           type="button"
-          onClick={scrollToTopInCli}
-          title={t('回到顶部')}
-          aria-label={t('回到顶部')}
-          className="absolute right-8 top-3 z-20 flex h-7 w-7 items-center justify-center rounded-full border border-line-strong bg-elevated/95 text-fg-muted shadow-lg backdrop-blur transition-colors hover:border-accent hover:bg-control-hover hover:text-accent"
-        >
-          <ArrowUp size={14} />
-        </button>
-      )}
-      {scrollState.up && (
-        <button
-          type="button"
-          onClick={scrollToBottom}
+          data-terminal-scroll-bottom
+          onClick={scrollState.up ? scrollToBottom : scrollToBottomInCli}
           title={scrollState.fresh ? t('有新输出，回到底部') : t('回到底部')}
           aria-label={scrollState.fresh ? t('有新输出，回到底部') : t('回到底部')}
-          className={`absolute bottom-4 right-8 z-20 flex items-center gap-1 rounded-full border border-line-strong bg-elevated/95 px-2.5 py-1 text-xs shadow-lg backdrop-blur hover:text-fg ${scrollState.fresh ? 'text-accent' : 'text-fg-muted'}`}
+          className={`terminal-gutter-btn bottom-2 ${scrollState.fresh ? 'border-accent/60 text-accent' : ''}`}
         >
-          <ArrowDown size={13} />
-          {scrollState.fresh ? t('有新输出，回到底部') : t('回到底部')}
+          <ArrowDown size={16} />
+          {scrollState.fresh && <span className="absolute -right-0.5 -top-0.5 h-1.5 w-1.5 rounded-full bg-accent" aria-hidden="true" />}
         </button>
       )}
       {activeTaskId && notice && (

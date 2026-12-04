@@ -111,16 +111,19 @@ try {
         import { isLocalOrLinkLocalHost, listTracks, parsePlaylist, readBodyTextCapped, resolveAllowedTrack, serveMusicTrack } from './src/main/music-library';
         import { readTaskSummaries, readSessionDirectory } from './src/main/task-summary';
         import { allowPreviewFilePaths, openPreviewExternally, parseDiffChangeHunks, readPreview, resolveInside, savePreview } from './src/main/file-preview';
-        import { classifyNumberFormat, columnIndex, decodeXmlText, formatExcelDate, previewWorkbook, readDeckImage } from './src/main/office-preview';
-        import { parseDocumentXml, parseNumbering, parseStyles } from './src/main/docx-preview';
-        import { docxListLabels } from './src/renderer/src/docxModel';
+        import { classifyNumberFormat, columnIndex, decodeXmlText, DOCX_IMAGE_PREFIXES, formatExcelDate, previewWorkbook, readDeckImage, WORKBOOK_IMAGE_PREFIXES } from './src/main/office-preview';
+        import { parseDocumentXml, parseNumbering, parseStylePageBreaks, parseStyles } from './src/main/docx-preview';
+        import { DOCX_CONTINUOUS_PX_PER_TWIP, docxImageRenderSize, docxListLabels, docxSheetMetrics, normalizeDocxPageSetup, paginateItemsByHeights, splitDocxHardPages } from './src/renderer/src/docxModel';
         import { parseXml } from './src/main/ooxml';
         import { parseCustomGeometry } from './src/main/pptx-geometry';
         import { cssGradient, slideUnit, svgGradient } from './src/renderer/src/slideLayout';
         import { externalAppKindOf } from './src/shared/external-apps';
         import { columnName, delimiterOf, parseDelimited } from './src/renderer/src/delimitedText';
+        import { activeOutlineIndex, outlineScrollTopFor } from './src/renderer/src/markdownOutline';
+        import { LongScreenshotStitcher } from './src/main/screenshot-stitch';
+        import { LongShotWheelGate, wheelDeltaPx } from './src/renderer/src/longScreenshot';
         import { resolveShortcut } from './src/renderer/src/shortcuts';
-        import { buildFlatRows, buildGitMarks } from './src/renderer/src/projectTreeModel';
+        import { buildFlatRows, buildGitMarks, clampTreePaneWidth, TREE_PANE_MAX_WIDTH, TREE_PANE_MIN_WIDTH } from './src/renderer/src/projectTreeModel';
         import { sanitizeTerminalData } from './src/renderer/src/terminalBuffer';
         import { resolveXtermTheme } from './src/renderer/src/terminalThemes';
         import { THEME_IDS } from './src/shared/types';
@@ -133,7 +136,8 @@ try {
         import { resolveHtmlRequest } from './src/main/html-preview';
         import { serveFileRange } from './src/main/music-library';
         import { createProjectDirectory, validateProjectName, validateWorkspaceDirectory } from './src/main/project-create';
-        import { suggestProjectParentDir } from './src/renderer/src/workspaceState';
+        import { MOTION_IDLE_MS, msUntilIdle, shouldPauseMotion } from './src/renderer/src/motionPause';
+        import { ensureFolder, normalizeState as normalizeFolderState, reorderFolders, suggestProjectParentDir, togglePinFolder } from './src/renderer/src/workspaceState';
         import { listLocalGitBranches, readGitBranch, switchLocalGitBranch } from './src/main/git-branch';
         import { commitGitChanges, parseGitDiffNumstat, parseGitStatusPorcelain, readGitChangeDiff, readGitStatus } from './src/main/git-commit';
         import { listGitConflicts, readGitConflictDiff } from './src/main/git-conflicts';
@@ -151,6 +155,7 @@ try {
         import { clampRainIntensity } from './src/renderer/src/components/WorkspaceRain';
         import { clampSnowIntensity } from './src/renderer/src/components/WorkspaceSnow';
         import { buildAccountEnv, inspectAccountDir, mergeProcessEnv, suggestUnusedAccountDir } from './src/main/account-env';
+        import { applyCredentialIsolation, ensureConfigSetting, hasTopLevelTomlKey, prependTomlLine } from './src/main/account-credentials';
         import { countEnvLines, nextAccountName, normalizeAccountDirPath, validateAccount } from './src/renderer/src/accounts';
         import { checkAccountLogin } from './src/main/account-login';
         import { setLanguage as setRendererLanguage } from './src/renderer/src/i18n';
@@ -158,7 +163,20 @@ try {
         import { summaryFormatOf } from './src/renderer/src/taskSummary';
         import { parseCreateTableColumns, readSqliteTable } from './src/main/sqlite-reader';
         import { execFile as execFileOffThread } from './src/main/exec-worker';
-        import { LongScreenshotStitcher } from './src/main/screenshot-stitch';
+        import { buildScreenshotTargets } from './src/renderer/src/screenshotTargets';
+        import { buildTaskModels, taskModelOf } from './src/renderer/src/taskModel';
+        import { findDefinition, identifierAt, supportsDefinitionJump } from './src/shared/definition';
+        import { buildEditMenuTemplate } from './src/main/edit-context-menu';
+        import { buildDefinitionRequest } from './src/shared/definitionRequest';
+        import { buildNebula, mixColor, parseRgbTriplet } from './src/renderer/src/homeNebula';
+        import { locateDefinition } from './src/main/definition-locate';
+        import { createWorktree, isManagedWorktree, mergeWorktree, readWorktreeStats, readWorktreeStatsMany, removeWorktree, worktreeSlug, worktreesDirOf } from './src/main/git-worktree';
+        import { parseListeningPorts, portsByRoot } from './src/main/task-ports';
+        import { costOfEntries, sessionCostUsd } from './src/main/task-cost';
+        import { addBusyTime, clampBusyDelta, formatBusy, formatCost, formatDiff, formatWaitDuration, localUrl, MAX_BUSY_SLICE_MS } from './src/renderer/src/taskMeta';
+        import { attentionTasks } from './src/renderer/src/sidebarModel';
+        import { normalizeState, taskFolder } from './src/renderer/src/workspaceState';
+        import { computeMarkdownStats, isMarkdownFile } from './src/shared/markdownStats';
         import { promisify } from 'node:util';
         import { deleteSessionHistory, listAgySessions, listOpencodeSessions, listPiSessions } from './src/main/session-history';
         import { playRestReminderVoice, resolveRestReminderAudioPath, stopRestReminderVoice } from './src/renderer/src/restReminderVoice';
@@ -856,6 +874,69 @@ try {
             assert.equal(emptySheet.active, 1);
             assert.deepEqual(emptySheet.data.rows, []);
 
+            // Excel 图片：浮动图（twoCellAnchor + absoluteAnchor）、WPS 嵌图（DISPIMG + cellimages.xml）与 Excel 365 Rich Data 嵌图
+            const imgBookSrc = path.join(cwd, 'img-book-src');
+            await writeParts(imgBookSrc, {
+              'xl/workbook.xml': '<workbook><sheets><sheet name="商品" sheetId="1" r:id="rId1"/></sheets></workbook>',
+              'xl/_rels/workbook.xml.rels': relsXml([
+                ['rId1', 'worksheet', 'worksheets/sheet1.xml'],
+                ['rId2', 'cellimages', 'cellimages.xml'],
+                ['rId3', 'sheetMetadata', 'metadata.xml'],
+                ['rId4', 'rdRichValue', 'richData/rdrichvalue.xml'],
+                ['rId5', 'rdRichValueStructure', 'richData/rdrichvaluestructure.xml'],
+                ['rId6', 'richValueRel', 'richData/richValueRel.xml'],
+              ]),
+              'xl/worksheets/sheet1.xml': [
+                '<worksheet><sheetData>',
+                '<row r="1"><c r="A1" t="inlineStr"><is><t>品名</t></is></c><c r="B1" t="inlineStr"><is><t>图片</t></is></c></row>',
+                '<row r="2"><c r="A2" t="inlineStr"><is><t>WPS图</t></is></c><c r="B2" t="str"><f>_xlfn.DISPIMG("ID_WPS_1",1)</f><v>=DISPIMG("ID_WPS_1",1)</v></c></row>',
+                '<row r="3"><c r="A3" t="inlineStr"><is><t>M365图</t></is></c><c r="B3" t="e" vm="1"><v>#VALUE!</v></c></row>',
+                '</sheetData></worksheet>',
+              ].join(''),
+              'xl/worksheets/_rels/sheet1.xml.rels': relsXml([['rId1', 'drawing', '../drawings/drawing1.xml']]),
+              'xl/drawings/drawing1.xml': [
+                '<xdr:wsDr>',
+                '<xdr:twoCellAnchor><xdr:from><xdr:col>1</xdr:col><xdr:row>3</xdr:row></xdr:from><xdr:pic><xdr:nvPicPr><xdr:cNvPr id="2" name="商品主图" descr="浮动主图"/></xdr:nvPicPr><xdr:blipFill><a:blip r:embed="rId1"/></xdr:blipFill></xdr:pic></xdr:twoCellAnchor>',
+                '<xdr:absoluteAnchor><xdr:pic><xdr:nvPicPr><xdr:cNvPr id="3" name="Logo"/></xdr:nvPicPr><xdr:blipFill><a:blip r:embed="rId2"/></xdr:blipFill></xdr:pic></xdr:absoluteAnchor>',
+                '</xdr:wsDr>',
+              ].join(''),
+              'xl/drawings/_rels/drawing1.xml.rels': relsXml([
+                ['rId1', 'image', '../media/float%201.png'],
+                ['rId2', 'image', '/media/logo.png'],
+              ]),
+              'xl/cellimages.xml': '<etc:cellImages><etc:cellImage><xdr:pic><xdr:nvPicPr><xdr:cNvPr id="1" name="ID_WPS_1" descr="WPS主图"/></xdr:nvPicPr><xdr:blipFill><a:blip r:embed="rId1"/></xdr:blipFill></xdr:pic></etc:cellImage></etc:cellImages>',
+              'xl/_rels/cellimages.xml.rels': relsXml([['rId1', 'image', 'media/wps.png']]),
+              'xl/metadata.xml': '<metadata><valueMetadata count="1"><bk><rc t="1" v="0"/></bk></valueMetadata></metadata>',
+              'xl/richData/rdrichvaluestructure.xml': '<rvStructures><s t="_localImage"><k n="_rvRel:LocalImageIdentifier" t="i"/><k n="AltText" t="s"/></s></rvStructures>',
+              'xl/richData/rdrichvalue.xml': '<rvData><rv s="0"><v>0</v><v>365内嵌图</v></rv></rvData>',
+              'xl/richData/richValueRel.xml': '<richValueRels><rel r:id="rId1"/></richValueRels>',
+              'xl/richData/_rels/richValueRel.xml.rels': relsXml([['rId1', 'image', '../media/m365.png']]),
+              'xl/media/wps.png': Buffer.from('89504e470d0a1a0a', 'hex'),
+              'xl/media/m365.png': Buffer.from('89504e470d0a1a0a', 'hex'),
+              'xl/media/float 1.png': Buffer.from('89504e470d0a1a0a', 'hex'),
+              'media/logo.png': Buffer.from('89504e470d0a1a0a', 'hex'),
+            });
+            execFileSync(tarExe, ['-a', '-cf', path.join(cwd, 'img-book.zip'), '-C', imgBookSrc, 'xl', 'media'], { windowsHide: true });
+            await fsp.rename(path.join(cwd, 'img-book.zip'), path.join(cwd, 'img-book.xlsx'));
+            const imgBook = await readPreview(cwd, 'img-book.xlsx');
+            assert.equal(imgBook.kind, 'sheet');
+            assert.equal(imgBook.workbook.error, undefined);
+            assert.deepEqual(imgBook.workbook.data.rows[1], ['WPS图', ''], 'DISPIMG placeholder text is cleared once resolved');
+            assert.deepEqual(imgBook.workbook.data.rows[2], ['M365图', ''], 'Excel 365 #VALUE! placeholder is cleared once resolved');
+            assert.equal(imgBook.workbook.data.rows.length, 4, 'floating image row extends rows so anchored image is visible');
+            assert.deepEqual(imgBook.workbook.data.images, [
+              { row: 1, col: 1, entry: 'xl/media/wps.png', kind: 'cell', name: 'WPS主图' },
+              { row: 2, col: 1, entry: 'xl/media/m365.png', kind: 'cell', name: '365内嵌图' },
+              { row: 3, col: 1, entry: 'xl/media/float 1.png', kind: 'floating', name: '浮动主图' },
+              { entry: 'media/logo.png', kind: 'floating', name: 'Logo' },
+            ]);
+            const imgBookStat = await fsp.stat(imgBook.path);
+            assert.ok((await readDeckImage(imgBook.path, imgBook.size, imgBookStat.mtimeMs, 'xl/media/wps.png', WORKBOOK_IMAGE_PREFIXES)).startsWith('data:image/png;base64,'));
+            assert.ok((await readDeckImage(imgBook.path, imgBook.size, imgBookStat.mtimeMs, 'xl/media/float 1.png', WORKBOOK_IMAGE_PREFIXES)).startsWith('data:image/png;base64,'), 'URL-decoded workbook image path is readable');
+            assert.ok((await readDeckImage(imgBook.path, imgBook.size, imgBookStat.mtimeMs, 'media/logo.png', WORKBOOK_IMAGE_PREFIXES)).startsWith('data:image/png;base64,'), 'root-level media/ image in xlsx is readable');
+            assert.equal(await readDeckImage(imgBook.path, imgBook.size, imgBookStat.mtimeMs, 'xl/workbook.xml', WORKBOOK_IMAGE_PREFIXES), null);
+            assert.equal(await readDeckImage(imgBook.path, imgBook.size, imgBookStat.mtimeMs, 'xl/media/../workbook.png', WORKBOOK_IMAGE_PREFIXES), null);
+
             const deckSrc = path.join(cwd, 'deck-src');
             const shape = (ph, texts) => '<p:sp>' + (ph ? '<p:nvSpPr><p:nvPr><p:ph type="' + ph + '"/></p:nvPr></p:nvSpPr>' : '') + '<p:txBody>' + texts.map((text) => '<a:p><a:r><a:t>' + text + '</a:t></a:r></a:p>').join('') + '</p:txBody></p:sp>';
             await writeParts(deckSrc, {
@@ -1041,8 +1122,14 @@ try {
                 '<w:num w:numId="5"><w:abstractNumId w:val="10"/></w:num>',
                 '</w:numbering>',
               ].join(''),
-              'word/_rels/document.xml.rels': relsXml([['rId1', 'image', 'media/image1.png']]),
+              'word/_rels/document.xml.rels': relsXml([
+                ['rId1', 'image', 'media/image1.png'],
+                ['rId2', 'image', '/media/image2.png'],
+                ['rId3', 'image', '/other/image3.png'],
+              ]),
               'word/media/image1.png': Buffer.from('89504e470d0a1a0a', 'hex'),
+              'media/image2.png': Buffer.from('89504e470d0a1a0a', 'hex'),
+              'other/image3.png': Buffer.from('89504e470d0a1a0a', 'hex'),
               'word/document.xml': [
                 '<w:document><w:body>',
                 '<w:p><w:pPr><w:pStyle w:val="TitleStyle"/><w:jc w:val="center"/></w:pPr><w:r><w:t>文档标题</w:t></w:r></w:p>',
@@ -1053,7 +1140,7 @@ try {
                 '<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="5"/></w:numPr></w:pPr><w:r><w:t>有序项</w:t></w:r></w:p>',
                 '<w:p><w:pPr><w:numPr><w:ilvl w:val="1"/><w:numId w:val="5"/></w:numPr></w:pPr><w:r><w:t>无序项</w:t></w:r></w:p>',
                 '<mc:AlternateContent><mc:Choice Requires="wps"><w:p><w:r><w:t>Choice内容</w:t></w:r></w:p></mc:Choice><mc:Fallback><w:p><w:r><w:t>Fallback重复内容</w:t></w:r></w:p></mc:Fallback></mc:AlternateContent>',
-                '<w:p><w:r><w:drawing><a:blip r:embed="rId1"/></w:drawing></w:r></w:p>',
+                '<w:p><w:r><w:drawing><a:blip r:embed="rId1"/></w:drawing></w:r><w:r><w:drawing><a:blip r:embed="rId2"/></w:drawing></w:r><w:r><w:drawing><a:blip r:embed="rId3"/></w:drawing></w:r></w:p>',
                 '<w:tbl>',
                 '<w:tr><w:tc><w:p><w:r><w:t>A1</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>第一行</w:t></w:r></w:p><w:p><w:r><w:t>第二行</w:t></w:r></w:p></w:tc></w:tr>',
                 '<w:tr><w:tc><w:p><w:r><w:t>B1</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>B2</w:t></w:r></w:p></w:tc></w:tr>',
@@ -1061,7 +1148,7 @@ try {
                 '</w:body></w:document>',
               ].join(''),
             });
-            execFileSync(tarExe, ['-a', '-cf', path.join(cwd, 'doc.zip'), '-C', docSrc, 'word'], { windowsHide: true });
+            execFileSync(tarExe, ['-a', '-cf', path.join(cwd, 'doc.zip'), '-C', docSrc, 'word', 'media', 'other'], { windowsHide: true });
             await fsp.rename(path.join(cwd, 'doc.zip'), path.join(cwd, 'doc.docx'));
             const doc = await readPreview(cwd, 'doc.docx');
             assert.equal(doc.kind, 'document');
@@ -1074,14 +1161,17 @@ try {
               { type: 'paragraph', list: { id: '5', level: 0, ordered: true }, runs: [{ text: '有序项' }] },
               { type: 'paragraph', list: { id: '5', level: 1, ordered: false }, runs: [{ text: '无序项' }] },
               { type: 'paragraph', runs: [{ text: 'Choice内容' }] },
-              { type: 'paragraph', runs: [{ image: 'word/media/image1.png' }] },
+              { type: 'paragraph', runs: [{ image: 'word/media/image1.png' }, { image: 'media/image2.png' }] },
               { type: 'table', rows: [['A1', '第一行\\n第二行'], ['B1', 'B2']] },
             ]);
             const docStat = await fsp.stat(doc.path);
-            assert.ok((await readDeckImage(doc.path, doc.size, docStat.mtimeMs, 'word/media/image1.png', 'word/media/')).startsWith('data:image/png;base64,'));
-            assert.equal(await readDeckImage(doc.path, doc.size, docStat.mtimeMs, 'word/document.xml', 'word/media/'), null);
-            assert.equal(await readDeckImage(doc.path, doc.size, docStat.mtimeMs, 'word/media/../x.png', 'word/media/'), null);
-            assert.equal(await readDeckImage(deck.path, deck.size, deckStat.mtimeMs, 'ppt/media/image1.png', 'word/media/'), null, 'word/media prefix rejects pptx media');
+            assert.ok((await readDeckImage(doc.path, doc.size, docStat.mtimeMs, 'word/media/image1.png', DOCX_IMAGE_PREFIXES)).startsWith('data:image/png;base64,'));
+            assert.ok((await readDeckImage(doc.path, doc.size, docStat.mtimeMs, 'media/image2.png', DOCX_IMAGE_PREFIXES)).startsWith('data:image/png;base64,'), 'root-level media/ image in docx is readable');
+            assert.equal(await readDeckImage(doc.path, doc.size, docStat.mtimeMs, 'other/image3.png', DOCX_IMAGE_PREFIXES), null, 'unrelated root directory is rejected');
+            assert.equal(await readDeckImage(doc.path, doc.size, docStat.mtimeMs, 'word/document.xml', DOCX_IMAGE_PREFIXES), null);
+            assert.equal(await readDeckImage(doc.path, doc.size, docStat.mtimeMs, 'word/media/../x.png', DOCX_IMAGE_PREFIXES), null);
+            assert.equal(await readDeckImage(doc.path, doc.size, docStat.mtimeMs, 'media/../x.png', DOCX_IMAGE_PREFIXES), null);
+            assert.equal(await readDeckImage(deck.path, deck.size, deckStat.mtimeMs, 'ppt/media/image1.png', DOCX_IMAGE_PREFIXES), null, 'docx prefixes reject pptx media');
 
             const emptyDocSrc = path.join(cwd, 'empty-doc-src');
             await writeParts(emptyDocSrc, { 'word/styles.xml': '<w:styles/>' });
@@ -1169,6 +1259,19 @@ try {
           assert.deepEqual(capped.rows[0], ['0', 'x']);
           assert.equal(columnName(0), 'A');
           assert.equal(columnName(27), 'AB');
+          // Markdown 大纲跟随滚动：最后一个滚过判定线的标题；未到第一个标题时高亮第一项；滚到底时优先仍在视口里的点击项
+          const spy = (tops, extra = {}) => activeOutlineIndex({ tops, viewportHeight: 600, atBottom: false, clicked: -1, ...extra });
+          assert.equal(spy([]), -1, 'no headings, nothing active');
+          assert.equal(spy([120, 900, 1600]), 0, 'before the first heading the first item is active');
+          assert.equal(spy([-500, 30, 700]), 1, 'heading inside the offset counts as entered');
+          assert.equal(spy([-900, -300, 200]), 1);
+          assert.equal(spy([-900, Infinity, -10]), 2, 'missing heading is skipped');
+          assert.equal(spy([-900, 200, 400], { atBottom: true }), 2, 'at the bottom the last item wins');
+          assert.equal(spy([-900, 200, 400], { atBottom: true, clicked: 1 }), 1, 'a clicked item still on screen is kept at the bottom');
+          assert.equal(spy([-900, -20, 400], { atBottom: true, clicked: 1 }), 2, 'a clicked item scrolled off screen is not kept');
+          assert.equal(outlineScrollTopFor(100, 20, 0, 300), 0, 'visible item keeps scroll');
+          assert.equal(outlineScrollTopFor(400, 20, 0, 300), 144, 'item below scrolls into view with margin');
+          assert.equal(outlineScrollTopFor(10, 20, 200, 300), 0, 'item above scrolls up, never below 0');
           // 全局快捷键判定：只认单独的 Ctrl 组合；弹窗打开时全部让出；目录树打开时只保留 Ctrl+Shift+E
           const keyOf = (key, extra = {}) => ({ ctrlKey: true, altKey: false, metaKey: false, shiftKey: false, key, code: /^[0-9]$/.test(key) ? 'Digit' + key : 'Key' + key.toUpperCase(), ...extra });
           const shortcutState = (extra = {}) => ({ blocked: false, fileTreeOpen: false, orderedTaskIds: () => ['a', 'b', 'c'], activeTaskId: 'c', ...extra });
@@ -1220,10 +1323,17 @@ try {
           assert.deepEqual(grouped.tasksByFolder.get('d:\\\\a')?.map((task) => task.id), ['a1', 'a2'], 'folder grouping ignores case and slashes');
           assert.deepEqual(Object.fromEntries(grouped.taskOrder), { b1: 1, a1: 2, a2: 3, x1: 4 }, 'task numbers follow sidebar folder order');
           assert.equal(clampSidebarWidth(100, 1600), SIDEBAR_MIN_WIDTH);
-          assert.equal(clampSidebarWidth(500, 1600), SIDEBAR_MAX_WIDTH);
+          assert.equal(SIDEBAR_MAX_WIDTH, 550);
+          assert.equal(clampSidebarWidth(800, 1600), SIDEBAR_MAX_WIDTH);
+          assert.equal(clampSidebarWidth(800, 1000), 450, 'below about 1223px the 45% viewport cap applies before the 550px maximum');
           assert.equal(clampSidebarWidth(330.4, 600), 270, 'narrow windows cap the sidebar at 45% of the viewport');
           assert.equal(clampSidebarWidth(330.4, 400), SIDEBAR_MIN_WIDTH, 'the cap never goes below the minimum width');
           assert.equal(clampSidebarWidth(330.4, 1600), 330);
+          assert.equal(clampTreePaneWidth(100, 1600), TREE_PANE_MIN_WIDTH, 'the maximized tree pane never goes below 240px');
+          assert.equal(clampTreePaneWidth(800, 1600), TREE_PANE_MAX_WIDTH, 'the maximized tree pane is capped at 500px');
+          assert.equal(clampTreePaneWidth(800, 600), 360, 'narrow file workspaces cap the tree pane at 60% of the container');
+          assert.equal(clampTreePaneWidth(330.4, 1600), 330);
+          assert.equal(clampTreePaneWidth(330, 300), TREE_PANE_MIN_WIDTH, 'the cap never goes below the minimum width');
           const updateOf = (extra) => ({ phase: 'available', currentVersion: '1.0.0', latestVersion: '2.0.0', releaseUrl: '', canAutoUpdate: true, ...extra });
           assert.equal(describeUpdateBadge(updateOf({}), '', true).show, true);
           assert.equal(describeUpdateBadge(updateOf({}), '', true).text, 'v2.0.0');
@@ -2035,7 +2145,7 @@ try {
             .sort((a, b) => a.installer!.featuredOrder - b.installer!.featuredOrder);
           assert.deepEqual(
             featured.map((cli) => cli.id),
-            ['claude', 'codex', 'agy', 'pi', 'kimi', 'opencode', 'grok', 'qwen', 'cursor-agent', 'copilot', 'kiro-cli', 'gemini'],
+            ['claude', 'codex', 'agy', 'pi', 'kimi', 'opencode', 'grok', 'qwen', 'kiro-cli'],
           );
           const validInstallerCmd = (cmd: string) =>
             /^irm ['"]?https:\\/\\/[^'"]+['"]? \\| iex$/.test(cmd)
@@ -2047,11 +2157,8 @@ try {
           }
           assert.equal(featured.find((cli) => cli.id === 'claude')?.installer?.requiresGit, true);
           assert.equal(featured.find((cli) => cli.id === 'kimi')?.installer?.requiresGit, true);
-          assert.equal(featured.find((cli) => cli.id === 'cursor-agent')?.installer?.requiresGit, true);
           assert.equal(featured.find((cli) => cli.id === 'pi')?.installer?.requiresNode, true);
           assert.equal(featured.find((cli) => cli.id === 'pi')?.installer?.minNodeVersion, '22.19.0');
-          assert.equal(featured.find((cli) => cli.id === 'gemini')?.installer?.requiresNode, true);
-          assert.equal(featured.find((cli) => cli.id === 'gemini')?.installer?.minNodeVersion, '20.0.0');
           assert.equal(featured.find((cli) => cli.id === 'opencode')?.installer?.requiresNode, true);
 
           // Node.js version parsing and minimum version comparison
@@ -2094,18 +2201,18 @@ try {
         test('CLI prerequisites plan winget installs for missing Git, missing or outdated Node.js, only on Windows', () => {
           const kimi = { name: 'Kimi Code', installer: { requiresGit: true } };
           const pi = { name: 'Pi', installer: { requiresNode: true, minNodeVersion: '22.19.0' } };
-          const gemini = { name: 'Gemini CLI', installer: { requiresNode: true, minNodeVersion: '20.0.0' } };
+          const node20 = { name: 'Node 20 CLI', installer: { requiresNode: true, minNodeVersion: '20.0.0' } };
           const plain = { name: 'Plain', installer: {} };
           const bare = { hasGit: false, hasNode: false, platform: 'win32' };
-          assert.deepEqual(planCliPrerequisites([kimi, pi, gemini], bare), [
+          assert.deepEqual(planCliPrerequisites([kimi, pi, node20], bare), [
             { id: 'git', neededBy: ['Kimi Code'], outdated: false },
-            { id: 'node', neededBy: ['Pi', 'Gemini CLI'], outdated: false, minVersion: '22.19.0' },
+            { id: 'node', neededBy: ['Pi', 'Node 20 CLI'], outdated: false, minVersion: '22.19.0' },
           ]);
           // 已满足、或所选 CLI 不需要依赖时不安装
           assert.deepEqual(planCliPrerequisites([kimi, pi], { hasGit: true, hasNode: true, nodeVersion: '22.20.0', platform: 'win32' }), []);
           assert.deepEqual(planCliPrerequisites([plain], bare), []);
           // 版本过低时只点名版本不够的 CLI
-          assert.deepEqual(planCliPrerequisites([pi, gemini], { hasGit: true, hasNode: true, nodeVersion: 'v20.18.0', platform: 'win32' }), [
+          assert.deepEqual(planCliPrerequisites([pi, node20], { hasGit: true, hasNode: true, nodeVersion: 'v20.18.0', platform: 'win32' }), [
             { id: 'node', neededBy: ['Pi'], outdated: true, minVersion: '22.19.0' },
           ]);
           // 非 Windows、或环境未知时不自动安装
@@ -2258,8 +2365,11 @@ try {
           const known = listKnownClis();
           const ids = known.map((cli) => cli.id);
           assert.equal(new Set(ids).size, ids.length, 'known-clis IDs are unique');
-          for (const expectedId of ['gemini', 'vibe', 'kilo', 'continue', 'openhands', 'junie', 'codebuddy', 'cursor-agent']) {
+          for (const expectedId of ['vibe', 'kilo', 'continue', 'openhands', 'junie', 'codebuddy']) {
             assert.equal(ids.includes(expectedId), true, 'manifest includes ' + expectedId);
+          }
+          for (const removedId of ['gemini', 'cursor-agent', 'copilot']) {
+            assert.equal(ids.includes(removedId), false, 'manifest no longer lists ' + removedId);
           }
 
           const origPath = process.env.PATH;
@@ -2275,12 +2385,10 @@ try {
           };
           try {
             const primary = await runWithBin('path-primary', ['agent', 'gemini', 'kilocode']);
-            assert.equal(primary.find((c) => c.id === 'cursor-agent')?.command, 'agent');
-            assert.equal(primary.find((c) => c.id === 'gemini')?.command, 'gemini');
+            assert.equal(primary.some((c) => c.id === 'cursor-agent' || c.id === 'gemini'), false, 'removed CLIs are not detected');
             assert.equal(primary.find((c) => c.id === 'kilo')?.command, 'kilocode');
 
-            const legacy = await runWithBin('path-legacy', ['cursor-agent', 'kilo', 'cn']);
-            assert.equal(legacy.find((c) => c.id === 'cursor-agent')?.command, 'cursor-agent');
+            const legacy = await runWithBin('path-legacy', ['kilo', 'cn']);
             assert.equal(legacy.find((c) => c.id === 'kilo')?.command, 'kilo');
             assert.equal(legacy.find((c) => c.id === 'continue')?.command, 'cn');
           } finally {
@@ -2590,6 +2698,75 @@ try {
           assert.equal(await checkAccountLogin({ cliId: 'grok', configDir: grokDir }).then((r) => 'loggedIn' in r && r.loggedIn), false);
         });
 
+        test('account credential isolation keeps every CLI login inside the account directory without logging existing accounts out', () => {
+          const setting = { file: 'config.toml', key: 'cli_auth_credentials_store', line: 'cli_auth_credentials_store = "file"', credentialFile: 'auth.json' };
+          const read = (dir) => fs.readFileSync(path.join(dir, 'config.toml'), 'utf8');
+          // TOML 顶层判断：表头之后的同名项不算
+          assert.equal(hasTopLevelTomlKey('model = "x"' + String.fromCharCode(10) + 'cli_auth_credentials_store = "keyring"', 'cli_auth_credentials_store'), true);
+          assert.equal(hasTopLevelTomlKey('[profiles.a]' + String.fromCharCode(10) + 'cli_auth_credentials_store = "file"', 'cli_auth_credentials_store'), false);
+          const crlf = String.fromCharCode(13, 10);
+          assert.equal(prependTomlLine(String.fromCharCode(0xfeff) + 'a = 1' + crlf, 'b = 2'), String.fromCharCode(0xfeff) + 'b = 2' + crlf + 'a = 1' + crlf, 'keeps BOM and CRLF');
+
+          // Codex 新账号：创建 config.toml 并写入文件存储
+          const freshCodex = path.join(fixtureRoot, 'cred-codex-fresh');
+          const built = buildAccountEnv({ cliId: 'codex', configDir: freshCodex });
+          assert.equal('env' in built, true);
+          assert.equal(read(freshCodex).trim(), 'cli_auth_credentials_store = "file"');
+          assert.equal(fs.readdirSync(freshCodex).some((name) => name.includes('oneai-')), false, 'no temp file left behind');
+          buildAccountEnv({ cliId: 'codex', configDir: freshCodex });
+          assert.equal(read(freshCodex).match(/cli_auth_credentials_store/g).length, 1, 'idempotent');
+
+          // 已有 auth.json 的账号：插到顶层，原有表与 CRLF 保留
+          const fileLogin = path.join(fixtureRoot, 'cred-codex-file-login');
+          fs.mkdirSync(fileLogin, { recursive: true });
+          fs.writeFileSync(path.join(fileLogin, 'auth.json'), '{}');
+          fs.writeFileSync(path.join(fileLogin, 'config.toml'), 'model = "gpt"' + crlf + '[mcp_servers.x]' + crlf + 'command = "y"' + crlf);
+          assert.equal(ensureConfigSetting(fileLogin, setting, false), 'added');
+          assert.equal(read(fileLogin), 'cli_auth_credentials_store = "file"' + crlf + 'model = "gpt"' + crlf + '[mcp_servers.x]' + crlf + 'command = "y"' + crlf);
+
+          // 用户已设置（哪怕是 keyring）：不改
+          const userChoice = path.join(fixtureRoot, 'cred-codex-user');
+          fs.mkdirSync(userChoice, { recursive: true });
+          fs.writeFileSync(path.join(userChoice, 'config.toml'), 'cli_auth_credentials_store = "keyring"' + String.fromCharCode(10));
+          assert.equal(ensureConfigSetting(userChoice, setting, false), 'present');
+          assert.equal(read(userChoice), 'cli_auth_credentials_store = "keyring"' + String.fromCharCode(10));
+
+          // 已在用、却没有 auth.json：登录可能在系统凭据库里，改了会被登出，所以不写
+          const keyringLogin = path.join(fixtureRoot, 'cred-codex-keyring');
+          fs.mkdirSync(path.join(keyringLogin, 'sessions'), { recursive: true });
+          buildAccountEnv({ cliId: 'codex', configDir: keyringLogin });
+          assert.equal(fs.existsSync(path.join(keyringLogin, 'config.toml')), false);
+          assert.equal(ensureConfigSetting(keyringLogin, setting, false), 'skipped-existing-login');
+
+          // 指向默认目录的账号等同默认账号：不写配置、不加变量
+          const defaultDir = path.join(fixtureRoot, 'cred-default');
+          assert.deepEqual(applyCredentialIsolation('codex', defaultDir, { freshDir: true, isDefaultDir: true, provided: new Set() }), {});
+          assert.equal(fs.existsSync(path.join(defaultDir, 'config.toml')), false);
+          assert.deepEqual(applyCredentialIsolation('claude', defaultDir, { freshDir: true, isDefaultDir: true, provided: new Set() }), {});
+
+          // Claude：Console 免 Key 登录的 Anthropic profile 指向账号目录；账号自己设置的不覆盖；全局 ANTHROPIC_PROFILE 不继承
+          const claudeDir = path.join(fixtureRoot, 'cred-claude');
+          const claude = buildAccountEnv({ cliId: 'claude', configDir: claudeDir });
+          if ('env' in claude) {
+            assert.equal(claude.env.ANTHROPIC_CONFIG_DIR, path.join(path.resolve(claudeDir), 'anthropic'));
+            assert.equal(claude.env.CLAUDE_CONFIG_DIR, path.resolve(claudeDir));
+            assert.ok(claude.unset.includes('ANTHROPIC_PROFILE'));
+            assert.equal(claude.unset.includes('ANTHROPIC_CONFIG_DIR'), false);
+          } else assert.fail(claude.error);
+          const claudeOwn = buildAccountEnv({ cliId: 'claude', configDir: claudeDir, env: { anthropic_config_dir: 'D:/shared/anthropic' } });
+          if ('env' in claudeOwn) {
+            assert.equal(claudeOwn.env.anthropic_config_dir, 'D:/shared/anthropic');
+            assert.equal('ANTHROPIC_CONFIG_DIR' in claudeOwn.env, false);
+          } else assert.fail(claudeOwn.error);
+
+          // Kimi / Grok：凭据本来就在目录里，不写配置、不加变量
+          for (const cliId of ['kimi', 'grok']) {
+            const dir = path.join(fixtureRoot, 'cred-' + cliId);
+            assert.deepEqual(applyCredentialIsolation(cliId, dir, { freshDir: true, isDefaultDir: false, provided: new Set() }), {});
+            assert.equal(fs.existsSync(path.join(dir, 'config.toml')), false);
+          }
+        });
+
         test('account directory inspection and path validation reject traversal, roots and incomplete UNC paths', () => {
           const missingDir = path.join(fixtureRoot, 'acc-inspect-missing');
           const emptyDir = path.join(fixtureRoot, 'acc-inspect-empty');
@@ -2742,6 +2919,36 @@ try {
           assert.equal(filesThenGit.gitInitialized, true);
           assert.deepEqual(order, ['readme-before-git']);
 
+          // 新添加的项目放在侧栏最顶部；已有项目保持原位，只按需展开
+          const existingFolders = [{ path: 'D:/a', isExpanded: true }, { path: 'D:/b', isExpanded: false }];
+          assert.deepEqual(ensureFolder(existingFolders, 'D:/new').map((item) => item.path), ['D:/new', 'D:/a', 'D:/b'], 'a newly added project goes to the top');
+          assert.equal(ensureFolder(existingFolders, 'd:/A'), existingFolders, 'an existing folder (any case) keeps its place');
+          assert.deepEqual(ensureFolder(existingFolders, 'D:/b', true).map((item) => [item.path, item.isExpanded]), [['D:/a', true], ['D:/b', true]], 'expand opens an existing folder in place');
+          // 置顶：置顶的项目始终在最前，可以取消；新项目排在置顶项目之后；拖动只在同组内生效
+          const paths = (list) => list.map((item) => item.path + (item.pinned ? '*' : ''));
+          const abc = [{ path: 'D:/a', isExpanded: true }, { path: 'D:/b', isExpanded: true }, { path: 'D:/c', isExpanded: true }];
+          const pinnedC = togglePinFolder(abc, 'd:/C');
+          assert.deepEqual(paths(pinnedC), ['D:/c*', 'D:/a', 'D:/b'], 'pinning moves the folder to the top and marks it');
+          const pinnedCB = togglePinFolder(pinnedC, 'D:/b');
+          assert.deepEqual(paths(pinnedCB), ['D:/b*', 'D:/c*', 'D:/a'], 'a newly pinned folder goes above earlier pinned ones');
+          assert.deepEqual(paths(togglePinFolder(pinnedCB, 'D:/b')), ['D:/c*', 'D:/b', 'D:/a'], 'unpinning moves the folder to the top of the unpinned group');
+          assert.ok(!('pinned' in togglePinFolder(pinnedC, 'D:/c')[0]), 'unpinning removes the flag instead of storing false');
+          assert.equal(togglePinFolder(abc, 'D:/missing'), abc, 'unknown folder leaves the list unchanged');
+          assert.deepEqual(paths(ensureFolder(pinnedC, 'D:/new')), ['D:/c*', 'D:/new', 'D:/a', 'D:/b'], 'a new project goes right after the pinned ones');
+          assert.equal(reorderFolders(pinnedC, 'D:/a', 'D:/c'), pinnedC, 'an unpinned folder cannot be dragged above a pinned one');
+          assert.equal(reorderFolders(pinnedC, 'D:/c', 'D:/b'), pinnedC, 'a pinned folder cannot be dragged into the unpinned group');
+          assert.deepEqual(paths(reorderFolders(pinnedC, 'D:/b', 'D:/a')), ['D:/c*', 'D:/b', 'D:/a'], 'reordering inside a group still works');
+          const restored = normalizeFolderState({ tasks: [], folders: [{ path: 'D:/a', isExpanded: true }, { path: 'D:/b', isExpanded: false, pinned: true }, { path: 'D:/c', isExpanded: true, pinned: 'yes' }] }, 'D:/a');
+          assert.deepEqual(paths(restored.folders), ['D:/b*', 'D:/a', 'D:/c'], 'saved pins are restored on top and only a literal true counts');
+          // 无人观看时暂停装饰动画：隐藏、失焦或超过空闲时长；边界正好等于空闲时长时算空闲
+          const watching = { hidden: false, focused: true, lastInputAt: 1_000, now: 1_000 + MOTION_IDLE_MS - 1 };
+          assert.equal(shouldPauseMotion(watching), false, 'a focused, recently used window keeps animating');
+          assert.equal(shouldPauseMotion({ ...watching, now: 1_000 + MOTION_IDLE_MS }), true, 'reaching the idle threshold pauses');
+          assert.equal(shouldPauseMotion({ ...watching, focused: false }), true, 'losing focus pauses');
+          assert.equal(shouldPauseMotion({ ...watching, hidden: true }), true, 'a hidden window pauses');
+          assert.equal(shouldPauseMotion({ ...watching, now: 1_500 }, 500), true, 'a custom idle threshold is honored');
+          assert.equal(msUntilIdle(1_000, 1_000), MOTION_IDLE_MS, 'just after input the full idle time remains');
+          assert.equal(msUntilIdle(1_000, 1_000 + MOTION_IDLE_MS + 5), 0, 'an already idle window never yields a negative delay');
           // 默认父目录推导：已有项目取父目录，非侧栏目录保留原样，已记忆目录优先
           assert.equal(
             suggestProjectParentDir('D:\\\\GitHub\\\\OneAI', [{ path: 'D:\\\\GitHub\\\\OneAI' }]),
@@ -3011,6 +3218,123 @@ try {
           }
         });
 
+        test('docx pagination parses page breaks, rendered breaks, style pageBreakBefore, sections and paginates by height', () => {
+          const styleXml = [
+            '<w:styles>',
+            '<w:style w:type="paragraph" w:styleId="Chapter"><w:name w:val="Heading 1"/><w:pPr><w:pageBreakBefore/></w:pPr></w:style>',
+            '<w:style w:type="paragraph" w:styleId="SubChapter"><w:basedOn w:val="Chapter"/></w:style>',
+            '</w:styles>',
+          ].join('');
+          const breakStyles = parseStylePageBreaks(styleXml);
+          assert.ok(breakStyles.has('Chapter') && breakStyles.has('SubChapter'));
+
+          const xml = [
+            '<w:document><w:body>',
+            '<w:p><w:pPr><w:pStyle w:val="Chapter"/></w:pPr><w:r><w:t>第一章</w:t></w:r></w:p>',
+            '<w:p><w:r><w:t>前半</w:t><w:br w:type="page"/><w:t>后半</w:t></w:r></w:p>',
+            '<w:p><w:r><w:lastRenderedPageBreak/><w:t>紧跟手动分页不重复空页</w:t></w:r></w:p>',
+            '<w:p><w:r><w:br w:type="page"/></w:r></w:p>',
+            '<w:p><w:r><w:lastRenderedPageBreak/><w:t>被冗余软分页合并后的新页</w:t></w:r></w:p>',
+            '<w:p><w:pPr><w:pStyle w:val="SubChapter"/><w:pageBreakBefore w:val="0"/></w:pPr><w:r><w:t>关闭继承分页</w:t></w:r></w:p>',
+            '<w:p><w:pPr><w:pStyle w:val="SubChapter"/></w:pPr><w:r><w:t>第二章</w:t></w:r></w:p>',
+            '<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr><w:r><w:t>列表前半</w:t><w:lastRenderedPageBreak/><w:t>列表续段</w:t></w:r></w:p>',
+            '<w:tbl>',
+            '<w:tr><w:tc><w:p><w:r><w:t>R1</w:t></w:r></w:p></w:tc></w:tr>',
+            '<w:tr><w:tc><w:p><w:r><w:lastRenderedPageBreak/><w:t>R2</w:t></w:r></w:p></w:tc></w:tr>',
+            '</w:tbl>',
+            '<w:p><w:pPr><w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1800" w:bottom="1440" w:left="1800"/></w:sectPr></w:pPr><w:r><w:t>第一节末</w:t></w:r></w:p>',
+            '<w:p><w:pPr><w:sectPr><w:type w:val="continuous"/><w:pgSz w:w="11906" w:h="16838" w:orient="landscape"/></w:sectPr></w:pPr><w:r><w:t>横向节内连续分节</w:t></w:r></w:p>',
+            '<w:p><w:r><w:t>尾段</w:t></w:r></w:p>',
+            '<w:p><w:r><w:br w:type="page"/></w:r></w:p>',
+            '<w:sectPr><w:pgSz w:w="16838" w:h="11906" w:orient="landscape"/><w:pgMar w:top="1000" w:right="1000" w:bottom="1000" w:left="1000"/></w:sectPr>',
+            '</w:body></w:document>',
+          ].join('');
+          const parsed = parseDocumentXml(xml, {
+            styles: parseStyles(styleXml),
+            numbering: new Map([['1', [true]]]),
+            images: new Map(),
+            pageBreakStyles: breakStyles,
+          });
+          assert.deepEqual(parsed.page, { width: 11906, height: 16838, margins: [1440, 1800, 1440, 1800] }, 'first section page setup is extracted');
+          assert.notEqual(parsed.blocks[0].type, 'page-break', 'leading pageBreakBefore does not create an empty first page');
+          assert.notEqual(parsed.blocks[parsed.blocks.length - 1].type, 'page-break', 'trailing isolated page break is stripped');
+          const hard = splitDocxHardPages(parsed.blocks, parsed.page);
+          assert.equal(hard.hasRenderedBreaks, true);
+          assert.equal(hard.pages.length, 8, 'manual, style, rendered (para & table) and non-continuous section breaks split pages without empty pages');
+          assert.equal(hard.pages[5].items[0].block.type === 'paragraph' && hard.pages[5].items[0].block.list, undefined, 'continued paragraph after rendered break does not repeat list marker');
+          assert.equal(hard.pages[6].items[0].block.type === 'table' && hard.pages[6].items[0].block.rows[0][0], 'R2', 'table splits onto next page on rendered break');
+          assert.ok(hard.pages[7].page.width > hard.pages[7].page.height, 'landscape orientation swaps dimensions when needed');
+
+          // 纯函数高度自动分页与孤标题保护
+          const blocks = [
+            { type: 'paragraph', runs: [{ text: 'P0' }] },
+            { type: 'paragraph', style: 'h2', runs: [{ text: '孤标题' }] },
+            { type: 'paragraph', runs: [{ text: '正文' }] },
+            { type: 'table', rows: [['超大表格']] },
+            { type: 'paragraph', runs: [{ text: '末段' }] },
+          ];
+          const items = blocks.map((block, blockIndex) => ({ block, blockIndex }));
+          const heights = new Map([[0, 140], [1, 40], [2, 60], [3, 500], [4, 50]]);
+          const autoPages = paginateItemsByHeights(items, heights, 200);
+          assert.deepEqual(
+            autoPages.map((pg) => pg.map((it) => it.blockIndex)),
+            [[0], [1, 2], [3], [4]],
+            'widow heading moves to the next page and oversized blocks get their own page without truncation',
+          );
+          const safe = normalizeDocxPageSetup({ width: 0, height: 999999, margins: [99999, -10, 99999, 99999] });
+          assert.ok(safe.width >= 2880 && safe.height <= 40000);
+          const metrics = docxSheetMetrics(safe, 600);
+          assert.ok(metrics.contentHeightPx >= 160 && metrics.minHeightPx > 0 && metrics.pxPerTwip > 0);
+        });
+
+        test('docx image parsing reads DrawingML wp:extent / a:ext and VML style dimensions into twips and scales for rendering', () => {
+          const images = new Map([
+            ['rId1', 'word/media/img1.png'],
+            ['rId2', 'word/media/img2.png'],
+            ['rId3', 'word/media/img3.png'],
+            ['rId4', 'word/media/img4.png'],
+            ['rId5', 'word/media/img5.png'],
+          ]);
+          const xml = [
+            '<w:document><w:body>',
+            // DrawingML wp:extent（4in × 2in = 3657600 × 1828800 EMU = 5760 × 2880 twips），优先级高于后面的 a:ext
+            '<w:p><w:r><w:drawing><wp:inline><wp:extent cx="3657600" cy="1828800"/>',
+            '<a:graphic><a:graphicData><pic:pic><pic:blipFill><a:blip r:embed="rId1"/></pic:blipFill>',
+            '<pic:spPr><a:xfrm><a:ext cx="914400" cy="914400"/></a:xfrm></pic:spPr></pic:pic></a:graphicData></a:graphic>',
+            '</wp:inline></w:drawing></w:r></w:p>',
+            // DrawingML 无 wp:extent 时回退到 a:xfrm > a:ext（1in × 0.5in = 1440 × 720 twips），并忽略 a:extLst 中的 a:ext
+            '<w:p><w:r><w:drawing><wp:inline><a:graphic><a:graphicData><pic:pic>',
+            '<pic:blipFill><a:blip r:embed="rId2"><a:extLst><a:ext uri="{000}"/></a:extLst></a:blip></pic:blipFill>',
+            '<pic:spPr><a:xfrm><a:ext cx="914400" cy="457200"/></a:xfrm></pic:spPr>',
+            '</pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>',
+            // VML v:shape style（pt / cm 单位，并忽略 min-width / border-width）
+            '<w:p><w:r><w:pict><v:shape style="position:absolute;min-width:999pt;border-width:2pt;width:205.5pt;height:102.75pt"><v:imagedata r:id="rId3"/></v:shape></w:pict></w:r></w:p>',
+            '<w:p><w:r><w:pict><v:shape style="width:5.08cm;height:25.4mm"><v:imagedata r:id="rId4"/></v:shape></w:pict></w:r></w:p>',
+            // 异常尺寸（0 或超上限）应被安全忽略，不写入 width / height
+            '<w:p><w:r><w:drawing><wp:inline><wp:extent cx="0" cy="999999999"/><a:blip r:embed="rId5"/></wp:inline></w:drawing></w:r></w:p>',
+            '</w:body></w:document>',
+          ].join('');
+          const parsed = parseDocumentXml(xml, { styles: new Map(), numbering: new Map(), images });
+          assert.deepEqual(parsed.blocks, [
+            { type: 'paragraph', runs: [{ image: 'word/media/img1.png', width: 5760, height: 2880 }] },
+            { type: 'paragraph', runs: [{ image: 'word/media/img2.png', width: 1440, height: 720 }] },
+            { type: 'paragraph', runs: [{ image: 'word/media/img3.png', width: 4110, height: 2055 }] },
+            { type: 'paragraph', runs: [{ image: 'word/media/img4.png', width: 2880, height: 1440 }] },
+            { type: 'paragraph', runs: [{ image: 'word/media/img5.png' }] },
+          ]);
+          const sheet = docxSheetMetrics({ width: 11906, height: 16838, margins: [1440, 1800, 1440, 1800] }, 600);
+          const pagedSize = docxImageRenderSize({ width: 4110, height: 2055 }, sheet.pxPerTwip);
+          assert.deepEqual(pagedSize, { widthPx: 207, heightPx: 104 }, 'paged view scales image twips by paper render scale');
+          assert.deepEqual(
+            docxImageRenderSize({ width: 4110, height: 2055 }, DOCX_CONTINUOUS_PX_PER_TWIP),
+            { widthPx: 274, heightPx: 137 },
+            'continuous view maps 15 twips per CSS pixel (96 DPI)',
+          );
+          assert.deepEqual(docxImageRenderSize({}, sheet.pxPerTwip), {});
+          assert.deepEqual(docxImageRenderSize({ width: 0, height: -5 }, sheet.pxPerTwip), {});
+          assert.deepEqual(docxImageRenderSize({ width: 1440 }, 0), {});
+        });
+
         test('docx list labels number per list id, continue across paragraphs and reset deeper levels', () => {
           const p = (id, level, ordered) => ({ type: 'paragraph', list: { id, level, ordered }, runs: [{ text: 'x' }] });
           const plain = { type: 'paragraph', runs: [{ text: 'body' }] };
@@ -3090,46 +3414,263 @@ try {
           }
         });
 
-        test('long screenshot stitcher joins scrolled frames once and keeps fixed header and footer', () => {
-          const width = 80;
-          const header = 10;
-          const footer = 8;
-          const frameHeight = 120;
-          const body = frameHeight - header - footer;
-          const pixel = (seed: number, x: number) => ((Math.imul(seed + 1, 2654435761) ^ Math.imul(x + 7, 40503)) >>> 0) | 0xff000000;
-          const pageRow = (y: number) => { const b = Buffer.alloc(width * 4); for (let x = 0; x < width; x++) b.writeUInt32LE(pixel(y, x) >>> 0, x * 4); return b; };
-          const fixedRow = (y: number, tag: number) => { const b = Buffer.alloc(width * 4); for (let x = 0; x < width; x++) b.writeUInt32LE(pixel(100000 * tag + y, x) >>> 0, x * 4); return b; };
-          const frameAt = (offset: number) => {
-            const rows: Buffer[] = [];
-            for (let y = 0; y < header; y++) rows.push(fixedRow(y, 1));
-            for (let y = 0; y < body; y++) rows.push(pageRow(offset + y));
-            for (let y = 0; y < footer; y++) rows.push(fixedRow(y, 2));
-            return { data: Buffer.concat(rows), width, height: frameHeight };
+        test('screenshot send targets list other live tasks grouped by sidebar folder order', () => {
+          const folders = [{ path: 'D:/b', isExpanded: true }, { path: 'D:/a', isExpanded: false }];
+          const task = (id, cwd, status, groupId = 'claude') => ({ id, groupId, title: 'T ' + id, cwd, status, createdAt: 0 });
+          const tasks = [
+            task('a1', 'd:/A', 'running', 'codex'),
+            task('b1', 'D:/b', 'waiting'),
+            task('b2', 'D:/b', 'stopped'),
+            task('a2', 'D:/a', 'error'),
+            task('b3', 'D:/b', 'idle'),
+            task('x1', 'D:/x', 'starting', 'terminal'),
+          ];
+          const groups = buildScreenshotTargets(folders, tasks, 'b3', (item) => item.groupId);
+          assert.deepEqual(groups.map((group) => [group.name, group.tasks.map((item) => item.id)]), [['b', ['b1']], ['a', ['a1']], ['x', ['x1']]],
+            'stopped / failed tasks and the current task are left out; folders follow the sidebar, unknown folders come last');
+          assert.equal(groups[1].folder, 'D:/a', 'the group keeps the sidebar folder path even when the task cwd differs in case');
+          assert.deepEqual(groups[1].tasks[0], { id: 'a1', title: 'T a1', icon: 'codex', status: 'running' });
+          assert.deepEqual(buildScreenshotTargets(folders, [task('b1', 'D:/b', 'running')], 'b1', () => ''), [], 'only the current task: nothing to offer');
+        });
+
+        test('task rows show the model from the same source as the status bar', () => {
+          const task = (id, groupId, status = 'running', accountId) => ({ id, groupId, title: id, cwd: 'D:/a', status, createdAt: 0, accountId });
+          const quota = (model) => ({ model });
+          const quotas = { claude: quota('Sonnet 5.5'), codex: quota('gpt-6'), acc1: quota('Opus 5.5'), kimi: quota('  ') };
+          const cli = (id, extra = {}) => ({ id, ...extra });
+          assert.equal(taskModelOf(task('c1', 'claude'), cli('claude'), quotas), 'Sonnet 5.5');
+          assert.equal(taskModelOf(task('c2', 'claude', 'idle', 'acc1'), cli('claude'), quotas), 'Opus 5.5', 'accounts read their own quota');
+          assert.equal(taskModelOf(task('x1', 'codex'), cli('codex'), quotas, { usage: { model: 'gpt-6-mini' } }), 'gpt-6-mini', 'codex prefers the task session model');
+          assert.equal(taskModelOf(task('x2', 'codex'), cli('codex'), quotas, { usage: {} }), 'gpt-6', 'falls back to the configured model');
+          assert.equal(taskModelOf(task('w1', 'wrap'), cli('wrap', { custom: true, sessionFormat: 'claude' }), quotas), 'Sonnet 5.5', 'custom CLI with a session format borrows that quota');
+          assert.equal(taskModelOf(task('s1', 'claude', 'stopped'), cli('claude'), quotas), undefined, 'stopped tasks show no model');
+          assert.equal(taskModelOf(task('k1', 'kimi'), cli('kimi'), quotas), undefined, 'blank model is hidden');
+          assert.equal(taskModelOf(task('u1', 'claude'), undefined, quotas), undefined, 'unknown CLI');
+          assert.equal(taskModelOf(task('d1', 'claude', 'running', 'gone'), cli('claude'), quotas), undefined, 'deleted account does not fall back to the default account');
+          const tasks = [task('c1', 'claude'), task('s1', 'claude', 'error'), task('x1', 'codex')];
+          assert.deepEqual(buildTaskModels(tasks, (item) => cli(item.groupId), quotas, { x1: { usage: { model: 'gpt-6-mini' } } }), { c1: 'Sonnet 5.5', x1: 'gpt-6-mini' });
+        });
+
+        test('preview definition lookup finds declarations, parameters and imports within the file', () => {
+          const NL = String.fromCharCode(10);
+          const isIdChar = (ch) => Boolean(ch) && /[A-Za-z0-9_$]/.test(ch);
+          // at(src, file, line, word, nth)：点击第 line 行（从 1 开始）第 nth 个完整的 word，返回 [定义行, 定义名]
+          const at = (src, file, line, word, nth = 0) => {
+            const lines = src.split(NL);
+            const text = lines[line - 1];
+            const hits = [];
+            for (let i = text.indexOf(word); i >= 0; i = text.indexOf(word, i + 1)) {
+              if (!isIdChar(text[i - 1]) && !isIdChar(text[i + word.length])) hits.push(i);
+            }
+            const d = findDefinition(lines, line - 1, hits[nth] + 1, file);
+            return d && [d.line + 1, lines[d.line].slice(d.start, d.end)];
           };
+          const BT = String.fromCharCode(96);
+          const ts = [
+            "import React, { useState, type FC } from 'react';",
+            'import {',
+            '  alpha,',
+            '  beta as gamma,',
+            "} from './x';",
+            'export const Comp: FC = ({ title, onClose }) => {',
+            '  const [open, setOpen] = useState(false);',
+            '  const match = title.match(/a/);',
+            '  const msg = ' + BT + 'line one',
+            'continues at column zero' + BT + ';',
+            '  useEffect(() => { setOpen(true); gamma(); alpha(); }, []);',
+            '  return onClose(match);',
+            '};',
+            'function other(rootDir: string) { const match = 1; return match + rootDir; }',
+            'class K {',
+            '  async load(id: string): Promise<void> {',
+            '    this.save(id);',
+            '  }',
+            '  save(id) {',
+            '    return helper(id);',
+            '  }',
+            '}',
+            'function helper(value) { return value; }',
+          ].join(NL);
+          assert.deepEqual(at(ts, 'a.tsx', 7, 'useState'), [1, 'useState'], 'named import');
+          assert.deepEqual(at(ts, 'a.tsx', 6, 'FC'), [1, 'FC'], 'type-only import specifier');
+          assert.deepEqual(at(ts, 'a.tsx', 11, 'gamma'), [4, 'gamma'], 'renamed binding in a multi-line import');
+          assert.deepEqual(at(ts, 'a.tsx', 11, 'alpha'), [3, 'alpha']);
+          assert.deepEqual(at(ts, 'a.tsx', 11, 'setOpen'), [7, 'setOpen'], 'array destructuring');
+          assert.deepEqual(at(ts, 'a.tsx', 8, 'title'), [6, 'title'], 'destructured arrow parameter');
+          assert.deepEqual(at(ts, 'a.tsx', 12, 'match'), [8, 'match'], 'a multi-line string at column zero does not end the scope');
+          assert.deepEqual(at(ts, 'a.tsx', 14, 'match', 1), [14, 'match'], 'the same name in another function resolves locally');
+          assert.deepEqual(at(ts, 'a.tsx', 14, 'rootDir', 1), [14, 'rootDir'], 'typed parameter');
+          assert.deepEqual(at(ts, 'a.tsx', 17, 'save'), [19, 'save'], 'this.method jumps to the method below');
+          assert.deepEqual(at(ts, 'a.tsx', 17, 'id'), [16, 'id'], 'parameter of the enclosing method, not the sibling');
+          assert.deepEqual(at(ts, 'a.tsx', 20, 'id'), [19, 'id']);
+          assert.deepEqual(at(ts, 'a.tsx', 20, 'helper'), [23, 'helper'], 'functions declared later are found');
+          assert.equal(at(ts, 'a.tsx', 8, 'match', 1), null, 'member access (title.match) does not jump');
+          assert.equal(at(ts, 'a.tsx', 23, 'helper'), null, 'clicking the definition itself does nothing');
+          assert.equal(at(ts, 'a.tsx', 16, 'Promise'), null, 'names without a definition in the file');
+          const py = ['import os', 'from typing import List as L', '', 'class Foo:', '    def bar(self, items, limit=3):', '        total = 0', '        for item in items:', '            total += item', '        return self.baz(total)', '', '    def baz(self, n):', '        return n', '', 'def run(path):', '    with open(path) as fh:', '        data = fh.read()', '    return Foo().bar(data), os.sep, L, n'].join(NL);
+          assert.deepEqual(at(py, 'a.py', 7, 'items'), [5, 'items']);
+          assert.deepEqual(at(py, 'a.py', 9, 'total'), [6, 'total']);
+          assert.deepEqual(at(py, 'a.py', 9, 'baz'), [11, 'baz']);
+          assert.deepEqual(at(py, 'a.py', 15, 'path'), [14, 'path'], 'with ... as is not mistaken for a function signature');
+          assert.deepEqual(at(py, 'a.py', 16, 'fh'), [15, 'fh']);
+          assert.deepEqual(at(py, 'a.py', 17, 'Foo'), [4, 'Foo']);
+          assert.deepEqual(at(py, 'a.py', 17, 'os'), [1, 'os']);
+          assert.deepEqual(at(py, 'a.py', 17, 'L'), [2, 'L']);
+          assert.equal(at(py, 'a.py', 17, 'n'), null, 'a parameter of another function is out of scope after dedent');
+          const java = ['public class App {', '    private int count;', '    public static void main(String[] args) {', '        int n = args.length;', '        helper(n + count);', '    }', '    private static int helper(int value) {', '        return value * 2;', '    }', '}'].join(NL);
+          assert.deepEqual(at(java, 'A.java', 5, 'helper'), [7, 'helper']);
+          assert.deepEqual(at(java, 'A.java', 4, 'args'), [3, 'args']);
+          assert.deepEqual(at(java, 'A.java', 5, 'n'), [4, 'n'], 'typed local variable');
+          assert.deepEqual(at(java, 'A.java', 5, 'count'), [2, 'count'], 'field');
+          assert.deepEqual(at(java, 'A.java', 8, 'value'), [7, 'value']);
+          const go = ['package main', 'func add(a int, b int) int {', '  sum := a + b', '  return sum', '}', 'func main() {', '  x := add(1, 2)', '  _ = x', '}'].join(NL);
+          assert.deepEqual(at(go, 'm.go', 3, 'b'), [2, 'b']);
+          assert.deepEqual(at(go, 'm.go', 4, 'sum'), [3, 'sum']);
+          assert.deepEqual(at(go, 'm.go', 7, 'add'), [2, 'add']);
+          assert.deepEqual(at(go, 'm.go', 8, 'x'), [7, 'x']);
+          assert.deepEqual(identifierAt('foo.barBaz(1)', 10), { name: 'barBaz', start: 4, end: 10 }, 'the caret right after a name still picks it');
+          assert.equal(identifierAt('return x', 2), null, 'keywords are not jump targets');
+          assert.equal(identifierAt('a + b', 2), null);
+          assert.equal(supportsDefinitionJump('D:/p/src/a.tsx'), true);
+          assert.equal(supportsDefinitionJump('notes.md'), false);
+          assert.equal(supportsDefinitionJump('data.json'), false);
+        });
 
-          const stitcher = new LongScreenshotStitcher(frameAt(0));
-          assert.equal(stitcher.push(frameAt(0)).status, 'same');
-          assert.deepEqual(stitcher.push(frameAt(37)), { status: 'appended', added: 37, height: frameHeight + 37 });
-          assert.equal(stitcher.push(frameAt(90)).status, 'appended');
-          // 滚动距离超过重叠范围：接不上，结果保持不变，往回滚到能重叠的位置后可以继续
-          assert.deepEqual(stitcher.push(frameAt(90 + body - 4)), { status: 'lost', added: 0, height: frameHeight + 90 });
-          assert.equal(stitcher.push(frameAt(140)).status, 'appended');
+        test('cross-file definition requests follow imports in TS, Python, Go and Java', () => {
+          const at = (src, needle, file, nth = 0) => {
+            const lines = src.split(String.fromCharCode(10));
+            let seen = 0;
+            for (let i = 0; i < lines.length; i++) {
+              let from = 0;
+              while (true) {
+                const col = lines[i].indexOf(needle, from);
+                if (col < 0) break;
+                if (seen++ === nth) return buildDefinitionRequest(lines, i, col + 1, file);
+                from = col + 1;
+              }
+            }
+            throw new Error('needle ' + needle);
+          };
+          const NL = String.fromCharCode(10);
+          const ts = ["import Foo, { bar as baz, type Qux } from './lib';", "import * as ns from '@/util';", "const r = require('./req');", 'baz(); ns.helper(); Foo; r.fetch(); local();'].join(NL);
+          assert.deepEqual(at(ts, 'baz', 'a.ts', 1), { language: 'ts', scope: 'module', specifier: './lib', name: 'bar' });
+          assert.deepEqual(at(ts, 'helper', 'a.ts'), { language: 'ts', scope: 'module', specifier: '@/util', name: 'helper' });
+          assert.deepEqual(at(ts, 'Foo', 'a.ts', 1), { language: 'ts', scope: 'module', specifier: './lib', name: 'default' });
+          assert.deepEqual(at(ts, 'Qux', 'a.ts'), { language: 'ts', scope: 'module', specifier: './lib', name: 'Qux' });
+          assert.deepEqual(at(ts, 'fetch(', 'a.ts'), { language: 'ts', scope: 'module', specifier: './req', name: 'fetch' });
+          assert.equal(at(ts, 'local', 'a.ts'), null, 'names that are not imported stay local');
+          const py = ['from .models import (', '    User,', '    Group as G,', ')', 'import pkg.sub as s', 'import os.path', 'User(); G(); s.run(); os.path.join(); self.x()'].join(NL);
+          assert.deepEqual(at(py, 'User', 'a.py', 1), { language: 'py', scope: 'module', specifier: '.models', name: 'User' });
+          assert.deepEqual(at(py, 'G()', 'a.py'), { language: 'py', scope: 'module', specifier: '.models', name: 'Group' });
+          assert.deepEqual(at(py, 'run', 'a.py'), { language: 'py', scope: 'module', specifier: 'pkg.sub', name: 'run' });
+          assert.deepEqual(at(py, 'join', 'a.py'), { language: 'py', scope: 'module', specifier: 'os.path', name: 'join' });
+          assert.equal(at(py, 'x()', 'a.py'), null, 'self members are not looked up across files');
+          const go = ['package main', 'import (', '  "fmt"', '  st "example.com/app/store"', '  "example.com/app/api/v2"', ')', 'func main() { fmt.Println(); st.Open(); api.Serve(); helper(); len(x) }'].join(NL);
+          assert.equal(at(go, 'Println', 'main.go'), null, 'standard library is skipped');
+          assert.deepEqual(at(go, 'Open', 'main.go'), { language: 'go', scope: 'module', specifier: 'example.com/app/store', name: 'Open' });
+          assert.deepEqual(at(go, 'Serve', 'main.go'), { language: 'go', scope: 'module', specifier: 'example.com/app/api/v2', name: 'Serve' });
+          assert.deepEqual(at(go, 'helper', 'main.go'), { language: 'go', scope: 'package', name: 'helper' });
+          assert.equal(at(go, 'len', 'main.go'), null, 'builtins are skipped');
+          const java = ['package com.acme.app;', 'import com.acme.util.Strings;', 'import static com.acme.util.Math2.clamp;', 'import java.util.List;', 'class A { void f() { Strings.trim(); clamp(1); List x; Helper.start(); String s; } }'].join(NL);
+          assert.deepEqual(at(java, 'trim', 'A.java'), { language: 'java', scope: 'module', specifier: 'com.acme.util.Strings', name: 'Strings', member: 'trim' });
+          assert.deepEqual(at(java, 'clamp(1', 'A.java'), { language: 'java', scope: 'module', specifier: 'com.acme.util.Math2', name: 'Math2', member: 'clamp' });
+          assert.equal(at(java, 'List x', 'A.java'), null, 'platform classes are skipped');
+          assert.deepEqual(at(java, 'start()', 'A.java'), { language: 'java', scope: 'package', name: 'Helper', member: 'start' });
+          assert.equal(at(java, 'String s', 'A.java'), null, 'java.lang classes are skipped');
+          assert.equal(buildDefinitionRequest(['x'], 0, 0, 'notes.md'), null);
+        });
 
-          const expectedRows: Buffer[] = [];
-          for (let y = 0; y < header; y++) expectedRows.push(fixedRow(y, 1));
-          for (let y = 0; y < 140 + body; y++) expectedRows.push(pageRow(y));
-          for (let y = 0; y < footer; y++) expectedRows.push(fixedRow(y, 2));
-          const result = stitcher.toBitmap();
-          assert.equal(result.height, header + 140 + body + footer);
-          assert.ok(result.data.equals(Buffer.concat(expectedRows)), 'stitched pixels match the scrolled page exactly once');
+        test('cross-file definition locator resolves files inside the task folder only', async () => {
+          const os = await import('node:os');
+          const root = await fsp.mkdtemp(path.join(os.tmpdir(), 'oneai-def-'));
+          const NL = String.fromCharCode(10);
+          const write = async (rel, lines) => { const p = path.join(root, rel); await fsp.mkdir(path.dirname(p), { recursive: true }); await fsp.writeFile(p, lines.join(NL)); return p; };
+          try {
+            await write('tsconfig.json', ['{', '  // comment', '  "compilerOptions": { "baseUrl": ".", "paths": { "@/*": ["src/*"], }, },', '}']);
+            const appTs = await write('src/app.ts', ["import { helper } from '@/util';", "import { deep } from './barrel';", "import Thing from './thing.js';"]);
+            await write('src/util/index.ts', ['// util', 'export function helper() {}']);
+            await write('src/barrel.ts', ["export * from './inner';"]);
+            await write('src/inner.ts', ['', 'export const deep = 1;']);
+            await write('src/thing.ts', ['export default class Thing {}']);
+            const tsHit = await locateDefinition(root, appTs, { language: 'ts', scope: 'module', specifier: '@/util', name: 'helper' });
+            assert.equal(path.basename(tsHit.path), 'index.ts');
+            assert.deepEqual([tsHit.line, tsHit.start, tsHit.end, tsHit.sameFile], [1, 16, 22, false]);
+            const reexport = await locateDefinition(root, appTs, { language: 'ts', scope: 'module', specifier: './barrel', name: 'deep' });
+            assert.equal(path.basename(reexport.path), 'inner.ts', 'export * from is followed');
+            assert.equal(reexport.line, 1);
+            const def = await locateDefinition(root, appTs, { language: 'ts', scope: 'module', specifier: './thing.js', name: 'default' });
+            assert.equal(path.basename(def.path), 'thing.ts', '.js specifiers map to .ts sources');
+            assert.equal(def.line, 0);
 
-          // 尺寸不同的帧视为接不上；超过像素上限后停止增长
-          assert.equal(stitcher.push({ data: Buffer.alloc(width * 4 * 10), width, height: 10 }).status, 'lost');
-          const capped = new LongScreenshotStitcher(frameAt(0), width * (frameHeight + 20));
-          const capResult = capped.push(frameAt(50));
-          assert.equal(capResult.status, 'full');
-          assert.equal(capped.height, frameHeight + 20);
-          assert.equal(capped.push(frameAt(60)).status, 'full');
+            const mainPy = await write('pkg/main.py', ['from .models import User', 'from pkg import helpers']);
+            await write('pkg/__init__.py', ['']);
+            await write('pkg/models/__init__.py', ['from .user import User']);
+            await write('pkg/models/user.py', ['import os', '', 'class User:', '    pass']);
+            await write('pkg/helpers.py', ['def run():', '    pass']);
+            const user = await locateDefinition(root, mainPy, { language: 'py', scope: 'module', specifier: '.models', name: 'User' });
+            assert.equal(path.basename(user.path), 'user.py', 'names re-imported by __init__.py are followed');
+            assert.equal(user.line, 2);
+            const sub = await locateDefinition(root, mainPy, { language: 'py', scope: 'module', specifier: 'pkg', name: 'helpers' });
+            assert.equal(path.basename(sub.path), 'helpers.py', 'a submodule name opens the module');
+            const run = await locateDefinition(root, mainPy, { language: 'py', scope: 'module', specifier: 'pkg.helpers', name: 'run' });
+            assert.deepEqual([path.basename(run.path), run.line], ['helpers.py', 0]);
+
+            await write('go.mod', ['module example.com/app', '', 'go 1.22']);
+            const mainGo = await write('cmd/main.go', ['package main', 'func main() { helper() }']);
+            await write('cmd/util.go', ['package main', '', 'func helper() {}']);
+            await write('store/store.go', ['package store', '', 'type DB struct{}', 'func Open() *DB { return nil }']);
+            const open = await locateDefinition(root, mainGo, { language: 'go', scope: 'module', specifier: 'example.com/app/store', name: 'Open' });
+            assert.deepEqual([path.basename(open.path), open.line], ['store.go', 3]);
+            const same = await locateDefinition(root, mainGo, { language: 'go', scope: 'package', name: 'helper' });
+            assert.deepEqual([path.basename(same.path), same.line], ['util.go', 2]);
+            assert.equal(await locateDefinition(root, mainGo, { language: 'go', scope: 'module', specifier: 'github.com/other/lib', name: 'X' }), null, 'packages outside the module are skipped');
+
+            const aJava = await write('src/main/java/com/acme/app/A.java', ['package com.acme.app;', 'import com.acme.util.Strings;', 'class A {}']);
+            await write('src/main/java/com/acme/util/Strings.java', ['package com.acme.util;', 'public class Strings {', '  public static String trim(String s) { return s; }', '}']);
+            await write('src/main/java/com/acme/app/Helper.java', ['package com.acme.app;', 'public class Helper {}']);
+            const trim = await locateDefinition(root, aJava, { language: 'java', scope: 'module', specifier: 'com.acme.util.Strings', name: 'Strings', member: 'trim' });
+            assert.deepEqual([path.basename(trim.path), trim.line], ['Strings.java', 2]);
+            const helper = await locateDefinition(root, aJava, { language: 'java', scope: 'package', name: 'Helper' });
+            assert.deepEqual([path.basename(helper.path), helper.line], ['Helper.java', 1]);
+
+            const outside = await fsp.mkdtemp(path.join(os.tmpdir(), 'oneai-def-out-'));
+            await fsp.writeFile(path.join(outside, 'secret.ts'), 'export const secret = 1;');
+            const escape = path.relative(path.join(root, 'src'), path.join(outside, 'secret')).split(path.sep).join('/');
+            assert.equal(await locateDefinition(root, appTs, { language: 'ts', scope: 'module', specifier: escape, name: 'secret' }), null, 'files outside the task folder are refused');
+            await fsp.rm(outside, { recursive: true, force: true });
+            assert.equal(await locateDefinition(root, appTs, { language: 'ts', scope: 'module', name: 'x' }), null, 'TS module requests need a specifier');
+            assert.equal(await locateDefinition(root, appTs, { language: 'rust', scope: 'module', specifier: 'a', name: 'x' }), null, 'unknown languages are rejected');
+            assert.equal(await locateDefinition(root, path.join(outside, 'secret.ts'), { language: 'ts', scope: 'module', specifier: './a', name: 'x' }), null, 'the source file must be inside the task folder');
+          } finally {
+            await fsp.rm(root, { recursive: true, force: true });
+          }
+        });
+
+        test('home nebula model is deterministic and theme colors parse safely', () => {
+          const a = buildNebula();
+          const b = buildNebula();
+          assert.deepEqual(a, b, 'the same seed draws the same galaxy');
+          assert.equal(a.stars.length, 1800);
+          assert.equal(a.clouds.length, 120);
+          assert.equal(a.field.length, 110);
+          assert.ok(a.stars.every((star) => star.alpha > 0 && star.alpha <= 1 && star.size > 0 && star.hue >= 0 && star.hue <= 1));
+          assert.ok(a.field.every((star) => star.progress >= 0 && star.progress < 1));
+          assert.notDeepEqual(buildNebula(10, 4, 4, 1).stars, buildNebula(10, 4, 4, 2).stars, 'different seeds differ');
+          assert.deepEqual(parseRgbTriplet(' 64 156 255 ', [0, 0, 0]), [64, 156, 255]);
+          assert.deepEqual(parseRgbTriplet('', [1, 2, 3]), [1, 2, 3]);
+          assert.deepEqual(parseRgbTriplet('300 0 0', [1, 2, 3]), [1, 2, 3], 'out-of-range channels fall back');
+          assert.deepEqual(mixColor([0, 0, 0], [200, 100, 50], 0.5), [100, 50, 25]);
+          assert.deepEqual(mixColor([0, 0, 0], [0, 0, 0], 0, 1), [255, 255, 255], 'white 1 is pure white');
+        });
+
+        test('text context menu offers copy for selections and edit actions in inputs', () => {
+          const flags = (over = {}) => ({ canCut: true, canCopy: true, canPaste: true, canSelectAll: true, canUndo: false, canRedo: false, canDelete: true, canEditRichly: false, ...over });
+          assert.deepEqual(buildEditMenuTemplate({ isEditable: false, selectionText: 'const x', editFlags: flags() }).map((item) => item.role), ['copy']);
+          assert.deepEqual(buildEditMenuTemplate({ isEditable: false, selectionText: '  ', editFlags: flags() }), [], 'no menu without a selection');
+          const input = buildEditMenuTemplate({ isEditable: true, selectionText: '', editFlags: flags({ canCut: false, canCopy: false }) });
+          assert.deepEqual(input.map((item) => item.role ?? item.type), ['cut', 'copy', 'paste', 'separator', 'selectAll']);
+          assert.deepEqual(input.map((item) => item.enabled), [false, false, true, undefined, true], 'cut / copy need a selection');
+          assert.equal(input[0].label, '剪切');
         });
 
         test('stall profiler summarizes only the stalled window and captures a real blocking function', async () => {
@@ -3182,6 +3723,300 @@ try {
           } finally {
             await fsp.rm(dir, { recursive: true, force: true });
           }
+        });
+
+        test('git worktree tasks are created beside the repo, report diff stats, merge back and are removed', async () => {
+          const repo = path.join(fixtureRoot, 'wt-repo');
+          const sub = path.join(repo, 'sub');
+          await fsp.mkdir(sub, { recursive: true });
+          const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-C', cwd, ...args], { stdio: 'pipe', encoding: 'utf8', windowsHide: true });
+          git(repo, 'init', '-q', '-b', 'main');
+          git(repo, 'config', 'user.name', 'OneAI Check');
+          git(repo, 'config', 'user.email', 'check@example.invalid');
+          git(repo, 'config', 'commit.gpgSign', 'false');
+
+          const empty = await createWorktree(repo, 'empty');
+          assert.equal(empty.ok, false, 'a repo without commits cannot host a worktree');
+          const outside = await fsp.mkdtemp(path.join(os.tmpdir(), 'oneai-nogit-'));
+          try {
+            assert.equal((await createWorktree(outside, 'x')).ok, false);
+          } finally {
+            await fsp.rm(outside, { recursive: true, force: true });
+          }
+          assert.equal((await createWorktree('relative/dir', 'x')).ok, false);
+
+          await fsp.writeFile(path.join(sub, 'a.txt'), 'one\\n');
+          git(repo, 'add', '.');
+          git(repo, 'commit', '-qm', 'base');
+
+          const created = await createWorktree(sub, 'Auth Refactor!');
+          assert.ok(created.ok);
+          if (!created.ok) return;
+          const wt = created.worktree;
+          assert.ok(wt.branch.startsWith('oneai/auth-refactor-') && /^[0-9a-f]{4}$/.test(wt.branch.slice(-4)));
+          assert.equal(wt.base, 'main');
+          assert.equal(wt.folder, sub);
+          assert.equal(path.dirname(wt.path), worktreesDirOf(path.resolve(repo)));
+          assert.equal(path.resolve(created.cwd), path.join(wt.path, 'sub'), 'cwd maps to the same subfolder inside the worktree');
+          assert.equal(worktreeSlug('  !!  '), 'task');
+          assert.equal(isManagedWorktree(wt), true);
+          assert.equal(isManagedWorktree({ ...wt, branch: 'main' }), false, 'user branches are never touched');
+          assert.equal(isManagedWorktree({ ...wt, base: '--evil' }), false, 'flag-like base names are rejected');
+          assert.equal(isManagedWorktree({ ...wt, path: path.join(fixtureRoot, 'elsewhere') }), false);
+          assert.equal(isManagedWorktree({ ...wt, root: '' }), false);
+
+          // Creating a worktree from inside an existing worktree still anchors beside the main repo
+          const siblingFromWt = await createWorktree(wt.path, 'sibling');
+          assert.ok(siblingFromWt.ok);
+          if (siblingFromWt.ok) {
+            assert.equal(path.resolve(siblingFromWt.worktree.root), path.resolve(repo));
+            assert.equal(path.dirname(siblingFromWt.worktree.path), worktreesDirOf(path.resolve(repo)));
+            assert.deepEqual(await removeWorktree(siblingFromWt.worktree), { ok: true });
+          }
+
+          assert.deepEqual(await readWorktreeStats(wt), { added: 0, deleted: 0, files: 0, uncommitted: 0, commits: 0 });
+          await fsp.writeFile(path.join(wt.path, 'sub', 'a.txt'), 'one\\ntwo\\nthree\\n');
+          await fsp.writeFile(path.join(wt.path, 'new.txt'), 'fresh\\n');
+          const dirty = await readWorktreeStats(wt);
+          assert.deepEqual(dirty, { added: 2, deleted: 0, files: 2, uncommitted: 2, commits: 0 });
+          const many = await readWorktreeStatsMany([wt, { ...wt, branch: 'main' }, 'junk']);
+          assert.deepEqual(Object.keys(many), [wt.path]);
+
+          const blocked = await mergeWorktree(wt);
+          assert.equal(blocked.ok, false, 'uncommitted worktree changes block the merge');
+          git(wt.path, 'add', '.');
+          git(wt.path, 'commit', '-qm', 'work');
+          assert.equal((await readWorktreeStats(wt))?.commits, 1);
+
+          await fsp.writeFile(path.join(sub, 'a.txt'), 'local edit\\n');
+          assert.equal((await mergeWorktree(wt)).ok, false, 'a dirty main working tree blocks the merge');
+          git(repo, 'checkout', '--', 'sub/a.txt');
+
+          assert.deepEqual(await mergeWorktree(wt), { ok: true });
+          assert.equal((await fsp.readFile(path.join(repo, 'new.txt'), 'utf8')).trim(), 'fresh');
+          assert.deepEqual(await removeWorktree(wt), { ok: true });
+          assert.equal(fs.existsSync(wt.path), false);
+          assert.equal(git(repo, 'branch', '--list', wt.branch).trim(), '');
+          assert.equal(fs.existsSync(worktreesDirOf(path.resolve(repo))), false, 'the empty .worktrees folder is removed');
+
+          // Conflicting change: the merge is aborted and the main tree stays clean
+          const second = await createWorktree(repo, 'conflict');
+          assert.ok(second.ok);
+          if (!second.ok) return;
+          await fsp.writeFile(path.join(second.worktree.path, 'sub', 'a.txt'), 'theirs\\n');
+          git(second.worktree.path, 'commit', '-qam', 'theirs');
+          await fsp.writeFile(path.join(sub, 'a.txt'), 'ours\\n');
+          git(repo, 'commit', '-qam', 'ours');
+          const conflict = await mergeWorktree(second.worktree);
+          assert.equal(conflict.ok, false);
+          assert.equal(git(repo, 'status', '--porcelain').trim(), '', 'aborted merge leaves no conflict markers behind');
+          assert.equal(fs.existsSync(path.join(repo, '.git', 'MERGE_HEAD')), false);
+          assert.deepEqual(await removeWorktree(second.worktree), { ok: true });
+          assert.equal((await removeWorktree({ ...second.worktree, branch: 'main' })).ok, false);
+        });
+
+        test('listening ports are parsed locale-independently and attributed to the owning task tree', () => {
+          const netstat = [
+            'Active Connections',
+            '  Proto  Local Address          Foreign Address        State           PID',
+            '  TCP    0.0.0.0:5173           0.0.0.0:0              LISTENING       102',
+            '  TCP    127.0.0.1:3000         0.0.0.0:0              侦听            100',
+            '  TCP    [::]:8080              [::]:0                 LISTENING       300',
+            '  TCP    [::1]:5173             [::]:0                 LISTENING       102',
+            '  TCP    127.0.0.1:52000        0.0.0.0:0              LISTENING       102',
+            '  TCP    127.0.0.1:5173         127.0.0.1:61000        ESTABLISHED     102',
+            '  TCP    0.0.0.0:135            0.0.0.0:0              LISTENING       0',
+            '  UDP    0.0.0.0:5353           *:*                                    102',
+          ].join('\\r\\n');
+          const listeners = parseListeningPorts(netstat);
+          assert.deepEqual([...listeners.keys()].sort(), [100, 102, 300]);
+          assert.deepEqual([...listeners.get(102)!], [5173], 'dynamic ports and established connections are ignored');
+          const snapshot = [
+            '100,1,10,shell', '101,100,11,cli', '102,101,12,other',
+            '103,101,13,service', '104,103,14,other',
+            '200,1,10,shell', '300,999,5,other', '400,200,3,other',
+          ].join(';');
+          listeners.set(103, new Set([6100]));
+          listeners.set(104, new Set([6101]));
+          listeners.set(400, new Set([4000]));
+          const byRoot = portsByRoot(snapshot, [100, 200], listeners);
+          assert.deepEqual(byRoot.get(100), [3000, 5173], 'MCP service branches are ignored');
+          assert.equal(byRoot.has(200), false, 'a process older than its parent belongs to a recycled PID');
+          const many = new Map([[101, new Set([9, 8, 7, 6, 5, 4, 3])]]);
+          assert.deepEqual(portsByRoot(snapshot, [100], many).get(100), [3, 4, 5, 6, 7, 8]);
+        });
+
+        test('task cost sums priced entries per model, supports fallback models and bypasses throttle on final settlement', async () => {
+          const entry = { model: 'gpt-5', input: 1000, output: 500, cacheRead: 200, cacheWrite: 0 };
+          const single = estimateModelCostUsd('gpt-5', entry)!;
+          assert.ok(single > 0);
+          assert.equal(costOfEntries([entry]), single);
+          assert.equal(costOfEntries([{ ...entry, model: '' }], 'gpt-5'), single, 'missing model uses fallbackModel');
+          assert.equal(costOfEntries([entry, { ...entry, model: 'mystery-model' }]), single);
+          assert.equal(costOfEntries([{ ...entry, model: 'mystery-model' }]), null);
+          assert.equal(costOfEntries([]), null);
+
+          const logFile = path.join(fixtureRoot, 'cost-final.jsonl');
+          const line1 = JSON.stringify({ type: 'event_msg', timestamp: '2026-12-04T00:00:01.000Z', payload: { type: 'token_count', info: { total_token_usage: { total_tokens: 1500 }, last_token_usage: { input_tokens: 1000, cached_input_tokens: 0, output_tokens: 500 } } } });
+          const line2 = JSON.stringify({ type: 'event_msg', timestamp: '2026-12-04T00:00:05.000Z', payload: { type: 'token_count', info: { total_token_usage: { total_tokens: 3000 }, last_token_usage: { input_tokens: 1000, cached_input_tokens: 0, output_tokens: 500 } } } });
+          await fsp.writeFile(logFile, line1 + '\\n');
+          const s1 = await fsp.stat(logFile);
+          const c1 = await sessionCostUsd('codex', logFile, s1, { now: 10_000, fallbackModel: 'gpt-5' });
+          await fsp.writeFile(logFile, line1 + '\\n' + line2 + '\\n');
+          const s2 = await fsp.stat(logFile);
+          const throttled = await sessionCostUsd('codex', logFile, s2, { now: 20_000, fallbackModel: 'gpt-5' });
+          assert.equal(throttled, c1, 'live session reparsing is throttled within 60s');
+          const forced = await sessionCostUsd('codex', logFile, s2, { now: 20_000, force: true, fallbackModel: 'gpt-5' });
+          assert.ok(forced && c1 && forced > c1, 'final settlement bypasses 60s throttle when file grew');
+        });
+
+        test('attention list excludes running tasks, sorts by wait time and falls back to unread-first order', () => {
+          const mk = (id: string, status: any) => ({ id, groupId: 'codex', title: id, status, cwd: 'D:/p', createdAt: 0 }) as any;
+          const ordered = [mk('a', 'waiting'), mk('b', 'running'), mk('c', 'idle'), mk('d', 'waiting')];
+          assert.deepEqual(attentionTasks(ordered, new Set(['c', 'b', 'gone']), 'd').map((task) => task.id), ['c', 'a'], 'running tasks are excluded even if previously unread');
+          assert.deepEqual(attentionTasks(ordered, undefined, null).map((task) => task.id), ['a', 'd']);
+          assert.deepEqual(attentionTasks(ordered, new Set(['a']), null).map((task) => task.id), ['a', 'd']);
+          assert.deepEqual(
+            attentionTasks(ordered, new Set(['c']), null, { d: 100, c: 200, a: 300 }).map((task) => task.id),
+            ['d', 'c', 'a'],
+            'tasks are ordered by longest wait time first when waitingSince is provided',
+          );
+        });
+
+        test('task meta formats run time, wait time, cost and diff, clamps sleep jumps and persists folder override', () => {
+          assert.equal(formatBusy(undefined), '');
+          assert.equal(formatBusy(59_000), '');
+          assert.equal(formatBusy(12 * 60_000 + 5_000), '12m');
+          assert.equal(formatBusy(120 * 60_000), '2h');
+          assert.equal(formatBusy(125 * 60_000), '2h 5m');
+          assert.equal(formatBusy(Number.NaN), '');
+          assert.equal(formatWaitDuration(10_000), '<1m');
+          assert.equal(formatWaitDuration(5 * 60_000), '5m');
+          assert.equal(formatWaitDuration(-1), '');
+          assert.equal(clampBusyDelta(30_000), 30_000);
+          assert.equal(clampBusyDelta(3 * 3600_000), MAX_BUSY_SLICE_MS, 'system sleep jumps are capped');
+          assert.equal(clampBusyDelta(-500), 0);
+          assert.equal(formatCost(undefined), '');
+          assert.equal(formatCost(-1), '');
+          assert.equal(formatCost(0), '$0');
+          assert.equal(formatCost(0.004), '<$0.01');
+          assert.equal(formatCost(0.426), '$0.43');
+          assert.equal(formatCost(123.6), '$124');
+          assert.equal(formatDiff(null), null);
+          assert.equal(formatDiff({ added: 0, deleted: 0, files: 0, uncommitted: 0, commits: 0 }), null);
+          assert.deepEqual(formatDiff({ added: 120, deleted: 34, files: 5, uncommitted: 1, commits: 2 }), { lines: '+120 −34', files: 5 });
+          assert.equal(localUrl(5173), 'http://localhost:5173');
+
+          const tasks = [{ id: 'a', busyMs: 1000 }, { id: 'b' }] as any[];
+          assert.equal(addBusyTime(tasks, new Map([['a', 500]])), tasks, 'sub-second deltas do not rewrite state');
+          const next = addBusyTime(tasks, new Map([['a', 60_000], ['b', 2_000], ['zz', 9_000]]));
+          assert.deepEqual(next.map((task: any) => task.busyMs), [61_000, 2_000]);
+
+          const raw = { folders: [{ path: 'D:/p', isExpanded: true }], tasks: [
+            { id: 'ok', groupId: 'codex', title: 'ok', cwd: 'D:/p.worktrees/wt', folder: 'D:/p', createdAt: 1, busyMs: 5000 },
+            { id: 'bad', groupId: 'codex', title: 'bad', cwd: 'D:/p', createdAt: 1, busyMs: 'lots' },
+            { id: 'neg', groupId: 'codex', title: 'neg', cwd: 'D:/p', createdAt: 1, busyMs: -3 },
+          ], activeTaskId: null };
+          const state = normalizeState(raw, 'D:/p')!;
+          assert.deepEqual(state.tasks.map((task) => task.busyMs), [5000, undefined, undefined]);
+          assert.equal(taskFolder(state.tasks[0]), 'D:/p', 'folder override keeps review/handoff tasks under the original project');
+        });
+
+        test('long screenshot stitcher joins scrolled frames once and keeps fixed header and footer', () => {
+          const width = 80;
+          const header = 10;
+          const footer = 8;
+          const frameHeight = 120;
+          const body = frameHeight - header - footer;
+          const pixel = (seed: number, x: number) => ((Math.imul(seed + 1, 2654435761) ^ Math.imul(x + 7, 40503)) >>> 0) | 0xff000000;
+          const pageRow = (y: number) => { const b = Buffer.alloc(width * 4); for (let x = 0; x < width; x++) b.writeUInt32LE(pixel(y, x) >>> 0, x * 4); return b; };
+          const fixedRow = (y: number, tag: number) => { const b = Buffer.alloc(width * 4); for (let x = 0; x < width; x++) b.writeUInt32LE(pixel(100000 * tag + y, x) >>> 0, x * 4); return b; };
+          const frameAt = (offset: number) => {
+            const rows: Buffer[] = [];
+            for (let y = 0; y < header; y++) rows.push(fixedRow(y, 1));
+            for (let y = 0; y < body; y++) rows.push(pageRow(offset + y));
+            for (let y = 0; y < footer; y++) rows.push(fixedRow(y, 2));
+            return { data: Buffer.concat(rows), width, height: frameHeight };
+          };
+
+          const stitcher = new LongScreenshotStitcher(frameAt(0));
+          assert.equal(stitcher.push(frameAt(0)).status, 'same');
+          assert.deepEqual(stitcher.push(frameAt(37)), { status: 'appended', added: 37, height: frameHeight + 37 });
+          assert.equal(stitcher.push(frameAt(90)).status, 'appended');
+          // 滚动距离超过重叠范围：接不上，结果保持不变，往回滚到能重叠的位置后可以继续
+          assert.deepEqual(stitcher.push(frameAt(90 + body - 4)), { status: 'lost', added: 0, height: frameHeight + 90 });
+          assert.equal(stitcher.push(frameAt(140)).status, 'appended');
+
+          const expectedRows: Buffer[] = [];
+          for (let y = 0; y < header; y++) expectedRows.push(fixedRow(y, 1));
+          for (let y = 0; y < 140 + body; y++) expectedRows.push(pageRow(y));
+          for (let y = 0; y < footer; y++) expectedRows.push(fixedRow(y, 2));
+          const result = stitcher.toBitmap();
+          assert.equal(result.height, header + 140 + body + footer);
+          assert.ok(result.data.equals(Buffer.concat(expectedRows)), 'stitched pixels match the scrolled page exactly once');
+
+          // 尺寸不同的帧视为接不上；超过像素上限后停止增长
+          assert.equal(stitcher.push({ data: Buffer.alloc(width * 4 * 10), width, height: 10 }).status, 'lost');
+          const capped = new LongScreenshotStitcher(frameAt(0), width * (frameHeight + 20));
+          const capResult = capped.push(frameAt(50));
+          assert.equal(capResult.status, 'full');
+          assert.equal(capped.height, frameHeight + 20);
+          assert.equal(capped.push(frameAt(60)).status, 'full');
+        });
+        test('long screenshot wheel gate keeps consecutive frames overlapping', () => {
+          assert.equal(wheelDeltaPx(3, 1, 800), 48, 'line mode is converted to pixels');
+          assert.equal(wheelDeltaPx(1, 2, 800), 800, 'page mode uses the page height');
+          assert.equal(wheelDeltaPx(-120, 0, 800), -120);
+          const gate = new LongShotWheelGate(200);
+          assert.equal(gate.pending, false);
+          assert.equal(gate.allow(60), true);
+          assert.equal(gate.allow(40), true, 'scrolling up to half the selection is let through');
+          assert.equal(gate.allow(1), false, 'beyond half the selection is held back');
+          assert.equal(gate.allow(-500), true, 'scrolling up is never held back');
+          assert.equal(gate.pending, true);
+          gate.reset();
+          assert.equal(gate.allow(500), true, 'the first scroll after a frame always goes through even if larger than the budget');
+          assert.equal(gate.allow(1), false);
+          const tiny = new LongShotWheelGate(10);
+          assert.equal(tiny.allow(24), true);
+          tiny.reset();
+          assert.equal(tiny.allow(20), true);
+          assert.equal(tiny.allow(4), true, 'tiny selections still get a minimum budget');
+          assert.equal(tiny.allow(1), false);
+        });
+        test('markdownStats computes Chinese/English word counts and reading time and listProjectDirectory attaches them', async () => {
+          assert.equal(isMarkdownFile('draft.md'), true);
+          assert.equal(isMarkdownFile('README.MARKDOWN'), true);
+          assert.equal(isMarkdownFile('main.ts'), false);
+          assert.deepEqual(computeMarkdownStats(''), { words: 0, minutes: 0 });
+          const sample = [
+            '---',
+            'title: ignored frontmatter words',
+            '---',
+            '# 标题测试',
+            '',
+            '正文包含十个汉字字符，以及 English words 与 [链接文字](https://example.com/a/b/c) 和 ![图片](a.png)。',
+          ].join('\\n');
+          const stats = computeMarkdownStats(sample);
+          // CJK: 标题测试(4) + 正文包含十个汉字字符(10) + 以及(2) + 与(1) + 链接文字(4) + 和(1) = 22; Latin: English, words = 2 -> 24
+          assert.equal(stats.words, 24);
+          assert.equal(stats.minutes, 1);
+
+          const longText = '中'.repeat(850);
+          assert.deepEqual(computeMarkdownStats(longText), { words: 850, minutes: 3 });
+
+          const dir = fs.mkdtempSync(path.join(fixtureRoot, 'md-tree-'));
+          await fsp.writeFile(path.join(dir, 'article.md'), '# 标题\\n' + '字'.repeat(420), 'utf-8');
+          await fsp.writeFile(path.join(dir, '.hidden.md'), 'hidden', 'utf-8');
+          await fsp.writeFile(path.join(dir, 'notes.txt'), 'plain text', 'utf-8');
+          const listed = await listProjectDirectory(dir);
+          assert.equal(listed.ok, true);
+          const mdEntry = listed.entries.find((e) => e.name === 'article.md');
+          const hiddenEntry = listed.entries.find((e) => e.name === '.hidden.md');
+          const txtEntry = listed.entries.find((e) => e.name === 'notes.txt');
+          assert.deepEqual(mdEntry?.markdownStats, { words: 422, minutes: 2 });
+          assert.equal(hiddenEntry?.markdownStats, undefined);
+          assert.equal(txtEntry?.markdownStats, undefined);
         });
       `,
     },

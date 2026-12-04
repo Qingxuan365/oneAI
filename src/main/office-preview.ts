@@ -3,8 +3,16 @@ import { setBoundedMap } from './fs-utils';
 import { t } from './i18n';
 import { attr, decodeXmlText } from './ooxml';
 import { parseSlideLayout, type DeckPackageReader } from './pptx-layout';
+import {
+  extractDispImgId,
+  isDispImgPlaceholder,
+  parseDrawingImages,
+  parseRichValueImages,
+  parseWpsCellImages,
+  type CellImageTarget,
+} from './xlsx-images';
 import { readZipDirectory, readZipEntry, streamZipEntryText, type ZipEntry } from './zip-reader';
-import type { SheetData, SlideDeckPreview, SlidePreview, WorkbookPreview } from '../shared/types';
+import type { SheetData, SheetImage, SlideDeckPreview, SlidePreview, WorkbookPreview } from '../shared/types';
 
 export { attr, decodeXmlText };
 
@@ -20,6 +28,7 @@ export const MAX_WORKBOOK_FILE_BYTES = 100 * 1024 * 1024;
 export const MAX_DECK_FILE_BYTES = 300 * 1024 * 1024;
 export const MAX_SHEET_ROWS = 1000;
 export const MAX_SHEET_COLS = 100;
+export const MAX_SHEET_IMAGES = 100;
 const MAX_ZIP_ENTRIES = 20000;
 const MAX_XML_PART_BYTES = 8 * 1024 * 1024;
 const MAX_SHARED_STRINGS_BYTES = 40 * 1024 * 1024;
@@ -33,6 +42,14 @@ export const SLIDE_IMAGE_MIME: Record<string, string> = {
   '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif',
   '.bmp': 'image/bmp', '.webp': 'image/webp', '.svg': 'image/svg+xml',
 };
+export const DECK_IMAGE_PREFIXES = ['ppt/', 'media/'] as const;
+export const DOCX_IMAGE_PREFIXES = ['word/', 'media/'] as const;
+export const WORKBOOK_IMAGE_PREFIXES = ['xl/', 'media/'] as const;
+
+export function matchesAllowedPrefix(name: string, allowedPrefix: string | readonly string[]): boolean {
+  const prefixes = typeof allowedPrefix === 'string' ? [allowedPrefix] : allowedPrefix;
+  return prefixes.some((prefix) => Boolean(prefix) && name.startsWith(prefix));
+}
 
 export function officeKindOf(filePath: string): 'workbook' | 'deck' | 'document' | 'legacy-workbook' | 'legacy-deck' | 'legacy-document' | null {
   const ext = path.extname(filePath).toLowerCase();
@@ -60,6 +77,11 @@ export function relsPathOf(partPath: string): string {
   return path.posix.join(path.posix.dirname(partPath), '_rels', `${path.posix.basename(partPath)}.rels`);
 }
 
+function safeDecodeUri(value: string): string {
+  if (!value.includes('%')) return value;
+  try { return decodeURIComponent(value); } catch { return value; }
+}
+
 export function parseRels(xml: string, basePart: string): Map<string, { target: string; type: string }> {
   const rels = new Map<string, { target: string; type: string }>();
   const baseDir = path.posix.dirname(basePart);
@@ -67,7 +89,8 @@ export function parseRels(xml: string, basePart: string): Map<string, { target: 
     const id = attr(match[0], 'Id');
     const target = attr(match[0], 'Target');
     if (!id || !target || attr(match[0], 'TargetMode') === 'External') continue;
-    const resolved = target.startsWith('/') ? target.slice(1) : path.posix.normalize(path.posix.join(baseDir, target));
+    const normalized = safeDecodeUri(target.replace(/\\/g, '/'));
+    const resolved = normalized.startsWith('/') ? normalized.slice(1) : path.posix.normalize(path.posix.join(baseDir, normalized));
     rels.set(id, { target: resolved, type: attr(match[0], 'Type') ?? '' });
   }
   return rels;
@@ -111,6 +134,10 @@ export interface WorkbookMeta {
   dateStyles: Set<number>;
   timeOnlyStyles: Set<number>;
   date1904: boolean;
+  /** WPS 单元格内嵌图片（DISPIMG ID → 包内媒体路径） */
+  wpsCellImages?: Map<string, CellImageTarget>;
+  /** Excel 365 单元格内嵌图片（1-based vm → 包内媒体路径） */
+  richValueImages?: Map<number, CellImageTarget>;
 }
 
 const BUILTIN_DATE_FORMATS = new Set([14, 15, 16, 17, 22, 27, 28, 29, 30, 31, 34, 35, 36, 50, 51, 52, 53, 54, 57, 58]);
@@ -191,18 +218,58 @@ function loadWorkbook(file: string, size: number, mtimeMs: number): Promise<Work
     if (sheets.length === 0) throw new Error(t('这个 Excel 文件里没有可预览的工作表'));
     const sharedEntry = [...rels.values()].find((rel) => rel.type.endsWith('/sharedStrings'))?.target ?? 'xl/sharedStrings.xml';
     const stylesEntry = [...rels.values()].find((rel) => rel.type.endsWith('/styles'))?.target ?? 'xl/styles.xml';
+    const cellImagesEntry = [...rels.values()].find((rel) => rel.type.toLowerCase().includes('cellimages'))?.target ?? 'xl/cellimages.xml';
+    const metadataEntry = [...rels.values()].find((rel) => rel.type.endsWith('/sheetMetadata'))?.target ?? 'xl/metadata.xml';
+    const richValuesEntry = [...rels.values()].find((rel) => rel.type.endsWith('/rdRichValue'))?.target ?? 'xl/richData/rdrichvalue.xml';
+    const richStructEntry = [...rels.values()].find((rel) => rel.type.endsWith('/rdRichValueStructure'))?.target ?? 'xl/richData/rdrichvaluestructure.xml';
+    const richRelEntry = [...rels.values()].find((rel) => rel.type.endsWith('/richValueRel'))?.target ?? 'xl/richData/richValueRel.xml';
     const sharedSize = pkg.entries.get(sharedEntry)?.size ?? 0;
     if (sharedSize > MAX_SHARED_STRINGS_BYTES) throw new Error(t('表格里的文本内容过多，无法预览'));
-    const [sharedXml, stylesXml] = await Promise.all([
+    const hasCellImages = pkg.entries.has(cellImagesEntry);
+    const hasRichImages = pkg.entries.has(metadataEntry) && pkg.entries.has(richValuesEntry) && pkg.entries.has(richRelEntry);
+    const [
+      sharedXml,
+      stylesXml,
+      cellImagesXml,
+      cellImagesRelsXml,
+      metadataXml,
+      richValuesXml,
+      richStructXml,
+      richRelXml,
+      richRelRelsXml,
+    ] = await Promise.all([
       readPart(pkg, sharedEntry, MAX_SHARED_STRINGS_BYTES),
       readPart(pkg, stylesEntry),
+      hasCellImages ? readPart(pkg, cellImagesEntry) : Promise.resolve(null),
+      hasCellImages ? readPart(pkg, relsPathOf(cellImagesEntry)) : Promise.resolve(null),
+      hasRichImages ? readPart(pkg, metadataEntry) : Promise.resolve(null),
+      hasRichImages ? readPart(pkg, richValuesEntry) : Promise.resolve(null),
+      hasRichImages ? readPart(pkg, richStructEntry) : Promise.resolve(null),
+      hasRichImages ? readPart(pkg, richRelEntry) : Promise.resolve(null),
+      hasRichImages ? readPart(pkg, relsPathOf(richRelEntry)) : Promise.resolve(null),
     ]);
+    const wpsCellImages = hasCellImages
+      ? parseWpsCellImages(cellImagesXml, parseRels(cellImagesRelsXml ?? '', cellImagesEntry), WORKBOOK_IMAGE_PREFIXES, SLIDE_IMAGE_MIME)
+      : new Map<string, CellImageTarget>();
+    const richValueImages = hasRichImages
+      ? parseRichValueImages(
+        metadataXml,
+        richValuesXml,
+        richStructXml,
+        richRelXml,
+        parseRels(richRelRelsXml ?? '', richRelEntry),
+        WORKBOOK_IMAGE_PREFIXES,
+        SLIDE_IMAGE_MIME,
+      )
+      : new Map<number, CellImageTarget>();
     return {
       pkg,
       sheets,
       sharedStrings: parseSharedStrings(sharedXml),
       ...parseStyles(stylesXml),
       date1904: /<workbookPr\b[^>]*\sdate1904="(1|true)"/.test(workbookXml),
+      wpsCellImages,
+      richValueImages,
     };
   })();
   task.catch(() => workbookCache.delete(key));
@@ -246,24 +313,64 @@ function cellText(cell: string, meta: WorkbookMeta): string {
   return text.length > MAX_CELL_CHARS ? `${text.slice(0, MAX_CELL_CHARS)}…` : text;
 }
 
+function pushSheetImage(data: SheetData, image: SheetImage): void {
+  const list = data.images ?? (data.images = []);
+  if (list.length >= MAX_SHEET_IMAGES) {
+    data.truncatedImages = true;
+    return;
+  }
+  list.push(image);
+}
+
 /** 解析工作表 XML 片段里的完整 <row>，返回是否需要继续读 */
 export function parseSheetRows(xml: string, meta: WorkbookMeta, data: SheetData): boolean {
+  const wpsImages = meta.wpsCellImages;
+  const richImages = meta.richValueImages;
   for (const match of xml.matchAll(/<row\b([^>]*?)(?:\/>|>([\s\S]*?)<\/row>)/g)) {
     const rowNumber = Number(attr(match[0].slice(0, match[0].indexOf('>') + 1), 'r') ?? data.rows.length + 1);
     // 中间跳过的空行补成空数组，保持行号一致
     while (data.rows.length < rowNumber - 1 && data.rows.length < MAX_SHEET_ROWS) data.rows.push([]);
     if (data.rows.length >= MAX_SHEET_ROWS) { data.truncatedRows = true; return false; }
+    const rowIndex = data.rows.length;
     const row: string[] = [];
     const body = match[2] ?? '';
     let next = 0;
     for (const cellMatch of body.matchAll(/<c\b[^>]*?(?:\/>|>[\s\S]*?<\/c>)/g)) {
       const cell = cellMatch[0];
-      const ref = attr(cell.slice(0, cell.indexOf('>') + 1), 'r');
+      const openTag = cell.slice(0, cell.indexOf('>') + 1);
+      const ref = attr(openTag, 'r');
       const col = ref ? columnIndex(ref) : next;
       next = col + 1;
       if (col >= MAX_SHEET_COLS) { data.truncatedCols = true; continue; }
       if (col < 0) continue;
-      const text = cellText(cell, meta);
+
+      let text = cellText(cell, meta);
+      let cellImage: CellImageTarget | undefined;
+      if (richImages && richImages.size > 0) {
+        const vm = Number(attr(openTag, 'vm'));
+        if (Number.isInteger(vm) && vm > 0) cellImage = richImages.get(vm);
+      }
+      if (!cellImage && wpsImages && wpsImages.size > 0) {
+        const formula = /<f(?:\s[^>]*)?>([\s\S]*?)<\/f>/.exec(cell)?.[1];
+        const dispId = (formula ? extractDispImgId(decodeXmlText(formula)) : null) ?? extractDispImgId(text);
+        if (dispId) {
+          cellImage = wpsImages.get(dispId);
+          if (cellImage && isDispImgPlaceholder(text)) text = '';
+        }
+      }
+      if (cellImage) {
+        if (attr(openTag, 't') === 'e' && text === '#VALUE!') text = '';
+        pushSheetImage(data, {
+          row: rowIndex,
+          col,
+          entry: cellImage.entry,
+          kind: 'cell',
+          ...(cellImage.name ? { name: cellImage.name } : {}),
+        });
+        while (row.length <= col) row.push('');
+        if (text !== '') row[col] = text;
+        continue;
+      }
       if (text === '') continue;
       while (row.length < col) row.push('');
       row[col] = text;
@@ -271,6 +378,40 @@ export function parseSheetRows(xml: string, meta: WorkbookMeta, data: SheetData)
     data.rows.push(row);
   }
   return data.rows.length < MAX_SHEET_ROWS;
+}
+
+async function readSheetDrawings(meta: WorkbookMeta, sheetPart: string, data: SheetData): Promise<void> {
+  const relsXml = await readPart(meta.pkg, relsPathOf(sheetPart));
+  if (!relsXml) return;
+  const rels = parseRels(relsXml, sheetPart);
+  const drawingParts = [...rels.values()]
+    .filter((rel) => rel.type.endsWith('/drawing') && meta.pkg.entries.has(rel.target))
+    .map((rel) => rel.target);
+  for (const drawingPart of drawingParts) {
+    const [drawingXml, drawingRelsXml] = await Promise.all([
+      readPart(meta.pkg, drawingPart),
+      readPart(meta.pkg, relsPathOf(drawingPart)),
+    ]);
+    if (!drawingXml) continue;
+    const drawingRels = parseRels(drawingRelsXml ?? '', drawingPart);
+    const parsed = parseDrawingImages(drawingXml, drawingRels, WORKBOOK_IMAGE_PREFIXES, SLIDE_IMAGE_MIME);
+    for (const img of parsed) {
+      if (img.row !== undefined && img.col !== undefined) {
+        if (img.row >= MAX_SHEET_ROWS || img.col >= MAX_SHEET_COLS) {
+          data.truncatedImages = true;
+          continue;
+        }
+        pushSheetImage(data, img);
+        if (data.images && data.images[data.images.length - 1] === img) {
+          while (data.rows.length <= img.row) data.rows.push([]);
+          const targetRow = data.rows[img.row];
+          while (targetRow.length <= img.col) targetRow.push('');
+        }
+      } else {
+        pushSheetImage(data, img);
+      }
+    }
+  }
 }
 
 async function readSheet(meta: WorkbookMeta, index: number): Promise<SheetData> {
@@ -302,8 +443,14 @@ async function readSheet(meta: WorkbookMeta, index: number): Promise<SheetData> 
     return true;
   });
   if (pending && !pending.includes('</sheetData>') && data.rows.length < MAX_SHEET_ROWS) parseSheetRows(pending, meta, data);
-  // 去掉末尾的空行
-  while (data.rows.length > 0 && data.rows[data.rows.length - 1].length === 0) data.rows.pop();
+  // 流式读取可能提前结束，直接经工作表 rels 解析关联的 drawing 浮动图片
+  await readSheetDrawings(meta, sheet.part, data);
+  // 去掉末尾既无文字也无图片的空行
+  let lastImageRow = -1;
+  for (const img of data.images ?? []) {
+    if (img.row !== undefined && img.row > lastImageRow) lastImageRow = img.row;
+  }
+  while (data.rows.length > lastImageRow + 1 && data.rows[data.rows.length - 1].length === 0) data.rows.pop();
   if (data.totalRows !== undefined && data.totalRows > data.rows.length) data.truncatedRows = data.truncatedRows || data.totalRows > MAX_SHEET_ROWS;
   return data;
 }
@@ -394,11 +541,11 @@ export async function readDeckImage(
   size: number,
   mtimeMs: number,
   entryName: string,
-  allowedPrefix = 'ppt/',
+  allowedPrefix: string | readonly string[] = 'ppt/',
 ): Promise<string | null> {
   const name = String(entryName || '');
   const mime = SLIDE_IMAGE_MIME[path.posix.extname(name).toLowerCase()];
-  if (!mime || !allowedPrefix || !name.startsWith(allowedPrefix) || name.includes('..')) return null;
+  if (!mime || !matchesAllowedPrefix(name, allowedPrefix) || name.includes('..')) return null;
   try {
     const pkg = await openPackage(file, size, mtimeMs);
     const entry = pkg.entries.get(name);

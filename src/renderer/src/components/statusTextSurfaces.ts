@@ -145,6 +145,8 @@ const ensureSharedCanvas = () => {
   if (!sharedCanvas) {
     const canvas = document.createElement('canvas');
     canvas.setAttribute('aria-hidden', 'true');
+    // 长截图期间按此标记隐藏（index.css）：雨雪每帧都在变，会让相邻两帧对不上
+    canvas.setAttribute('data-ambient-layer', '');
     canvas.className = 'pointer-events-none fixed inset-0 z-40 h-full w-full';
     document.body.appendChild(canvas);
     sharedCanvas = canvas;

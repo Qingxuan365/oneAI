@@ -20,6 +20,8 @@ import { EntryNameDialog } from './projectTree/EntryNameDialog';
 import { ConfirmDialog } from './ConfirmDialog';
 import { useConfirmDialog } from '../hooks/useConfirmDialog';
 import { isSameOrInside, useTreeEntryOps } from '../hooks/useTreeEntryOps';
+import { useTreePaneResize } from '../hooks/useTreePaneResize';
+import { TREE_PANE_MAX_WIDTH, TREE_PANE_MIN_WIDTH } from '../projectTreeModel';
 
 interface ProjectTreeDrawerProps {
   onDirtyChange?: (dirty: boolean) => void;
@@ -64,6 +66,7 @@ export const ProjectTreeDrawer: React.FC<ProjectTreeDrawerProps> = React.memo(({
   const [maximized, setMaximized] = useState(maximizeRequest > 0);
   useEffect(() => { if (maximizeRequest > 0) setMaximized(true); }, [maximizeRequest]);
   const [editorPath, setEditorPath] = useState<string | null>(null);
+  const [editorLine, setEditorLine] = useState<number | undefined>(undefined);
   const editorCwdRef = useRef(rootPath);
   const [editorDirty, setEditorDirty] = useState(false);
   useEffect(() => { onDirtyChange?.(editorDirty); }, [editorDirty, onDirtyChange]);
@@ -71,7 +74,7 @@ export const ProjectTreeDrawer: React.FC<ProjectTreeDrawerProps> = React.memo(({
   const previewFile = (cwd: string, target: string) => {
     // 音视频素材常要连续切换对比，PDF、表格、幻灯片需要较大版面：直接展开为左侧目录树、右侧预览的分栏，不收起目录树
     if (maximized || opensInSplitView(target)) {
-      if (!editorDirty) { editorCwdRef.current = cwd; setEditorPath(target); setMaximized(true); }
+      if (!editorDirty) { editorCwdRef.current = cwd; setEditorPath(target); setEditorLine(undefined); setMaximized(true); }
     }
     else { onPreviewFile(cwd, target); onClose(); }
   };
@@ -89,6 +92,7 @@ export const ProjectTreeDrawer: React.FC<ProjectTreeDrawerProps> = React.memo(({
   const git = useProjectGit({ isOpen, rootPath, gitBranch, onGitBranchChanged, refreshTree });
   const { gitBranches, gitSwitchError, switchingGitBranch, gitChangeCount, gitMarks, refreshGitChangeCount, handleSwitchGitBranch } = git;
   const { feedback, copyText, copyFile, handleInsert, statusText, statusOk, statusErr } = useTreeFeedback(rootPath, onInsertPath);
+  const treePane = useTreePaneResize();
   const { confirmOptions, askConfirm, resolveConfirm, notify } = useConfirmDialog();
   // 右键新建 / 重命名 / 删除：完成后刷新目录树，新建的文件直接打开；被改名或删除的文件若正在编辑，同步编辑面板
   const entryOps = useTreeEntryOps({
@@ -217,7 +221,30 @@ export const ProjectTreeDrawer: React.FC<ProjectTreeDrawerProps> = React.memo(({
   const body = (
     <>
       <div className="flex min-h-0 flex-1">
-      <div className={`flex min-h-0 flex-col ${maximized ? 'w-80 max-w-[45%] shrink-0 border-r border-line/70' : 'w-full'}`}>
+      <div
+        ref={maximized ? treePane.paneRef : undefined}
+        data-tree-pane
+        style={maximized ? { width: treePane.width, maxWidth: '60%' } : undefined}
+        className={`flex min-h-0 flex-col ${maximized ? 'relative shrink-0 border-r border-line/70' : 'w-full'}`}
+      >
+      {/* 最大化时右边缘可拖动调宽（240–500 px），双击或 Enter 恢复默认 */}
+      {maximized && (
+        <div
+          role="separator"
+          tabIndex={0}
+          aria-orientation="vertical"
+          aria-label={t('调整目录树宽度')}
+          aria-valuemin={TREE_PANE_MIN_WIDTH}
+          aria-valuemax={TREE_PANE_MAX_WIDTH}
+          aria-valuenow={treePane.width}
+          data-tree-pane-resizer
+          title={t('拖动或按左右方向键调整目录树宽度，双击或按 Enter 恢复默认')}
+          onMouseDown={treePane.startResize}
+          onDoubleClick={treePane.resetWidth}
+          onKeyDown={treePane.onResizeKeyDown}
+          className="absolute -right-1 top-0 z-20 h-full w-2 cursor-col-resize transition-colors hover:bg-accent/35 focus-visible:bg-accent/50 active:bg-accent/50"
+        />
+      )}
       {editorDirty && <p className="px-3 py-2 text-xs text-warning">{t('请先保存或放弃当前修改')}</p>}
       {/* 顶部工具栏：项目路径、Git 分支、快捷操作与筛选框 */}
       <div className="history-head shrink-0 space-y-2.5 border-b border-line/70 px-4 py-3">
@@ -456,7 +483,7 @@ export const ProjectTreeDrawer: React.FC<ProjectTreeDrawerProps> = React.memo(({
       )}
 
       </div>
-      {maximized && (editorPath ? <FilePreviewPanel embedded minimap={minimap} language={language} cwd={editorCwdRef.current} filePath={editorPath} width={600} onResize={() => {}} onClose={() => { setEditorDirty(false); setEditorPath(null); }} onDirtyChange={setEditorDirty} /> : <div className="flex min-w-0 flex-1 items-center justify-center text-ui text-fg-faint">{t('选择文件以预览或编辑')}</div>)}
+      {maximized && (editorPath ? <FilePreviewPanel embedded minimap={minimap} language={language} cwd={editorCwdRef.current} filePath={editorPath} line={editorLine} onNavigate={(path, line) => { if (!editorDirty) { setEditorPath(path); setEditorLine(line); } }} onFileSaved={() => { void refreshTree(rootPath); }} width={600} onResize={() => {}} onClose={() => { setEditorDirty(false); setEditorPath(null); }} onDirtyChange={setEditorDirty} /> : <div className="flex min-w-0 flex-1 items-center justify-center text-ui text-fg-faint">{t('选择文件以预览或编辑')}</div>)}
       </div>
       {/* 右键菜单 */}
       {contextMenu && (

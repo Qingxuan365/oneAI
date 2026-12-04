@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { FolderOpen, ChevronRight, LayoutDashboard, Search, Eraser, RotateCcw, Download, Copy, FileText, Check, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
+import { FolderOpen, ChevronRight, GitBranch, LayoutDashboard, Search, Eraser, RotateCcw, Download, Copy, FileText, Check, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import { TaskSession, CliDef } from '../types';
 import { BrandIcon } from './BrandIcon';
 import { t } from '../i18n';
@@ -115,6 +115,16 @@ export const Topbar: React.FC<TopbarProps> = React.memo(({
                 <span data-topbar-truncatable className="min-w-0 max-w-[18rem] truncate text-fg-muted" title={activeTask.title}>
                   {activeTask.title}
                 </span>
+                {activeTask.worktree && (
+                  <span
+                    data-topbar-worktree-branch
+                    className="flex max-w-[11rem] shrink-0 items-center gap-1 truncate rounded-full bg-violet/10 px-2 py-px font-mono text-2xs text-violet"
+                    title={t('独立工作树：分支 {branch}，基于 {base}', { branch: activeTask.worktree.branch, base: activeTask.worktree.base })}
+                  >
+                    <GitBranch size={11} className="shrink-0" aria-hidden="true" />
+                    <span className="truncate">{activeTask.worktree.branch}</span>
+                  </span>
+                )}
                 {accountName && (
                   <span className="topbar-account max-w-[7rem] shrink-0 truncate rounded-full border border-line-strong/80 bg-muted/70 px-2 py-px text-2xs text-fg-subtle" title={t('账号：{name}', { name: accountName })}>
                     {accountName}

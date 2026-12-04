@@ -15,6 +15,16 @@ export const ACCOUNT_CLIS: Array<{
   { id: 'grok', name: 'Grok Build', envVar: 'GROK_HOME', loginCommand: 'grok login' },
 ];
 
+/** 账号页说明：该 CLI 的登录凭据存在账号目录的哪里，以及 OneAI 为隔离做了什么（与主进程 account-credentials.ts 的策略对应） */
+export function credentialStorageNote(cliId: Account['cliId']): string {
+  switch (cliId) {
+    case 'codex': return t('登录凭据保存在该目录的 auth.json 中：新账号会自动写入 cli_auth_credentials_store = "file"，不进系统凭据库；已在使用且凭据可能在系统凭据库里的账号不会被改动。');
+    case 'claude': return t('登录凭据保存在该目录的 .credentials.json 中；Console 免 API Key 登录也放在该目录的 anthropic 子文件夹里，不与其他账号共用。');
+    case 'kimi': return t('登录凭据保存在该目录的 credentials 文件夹中。');
+    case 'grok': return t('登录凭据保存在该目录的 auth.json 中。');
+  }
+}
+
 /** 本机用户主目录（由主进程提供），读取失败时退回 ~ */
 export function homeDir(): string {
   try { return window.electronAPI?.getHomeDir?.() || '~'; } catch { return '~'; }

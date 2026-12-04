@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { t } from './i18n';
+import { applyCredentialIsolation } from './account-credentials';
 import type { AccountCliId, SessionAccount } from '../shared/types';
 
 export type { AccountCliId, SessionAccount };
@@ -20,7 +21,8 @@ export const ACCOUNT_ENV_VARS: Record<AccountCliId, string> = {
  */
 export const ACCOUNT_CREDENTIAL_ENV_VARS: Record<AccountCliId, readonly string[]> = {
   codex: ['OPENAI_API_KEY', 'CODEX_API_KEY'],
-  claude: ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN'],
+  // ANTHROPIC_PROFILE 会在账号自己的 Anthropic 配置目录里找同名 profile，找不到就报错，所以也不继承
+  claude: ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_PROFILE'],
   kimi: ['KIMI_API_KEY', 'MOONSHOT_API_KEY'],
   grok: ['XAI_API_KEY'],
 };
@@ -147,13 +149,16 @@ export function mergeProcessEnv(
 
 /**
  * 生成账号对应的终端环境变量，并确保配置目录存在（Codex 在目录不存在时直接报错退出）。
- * 配置目录变量最后写入，附加环境变量无法以任何大小写形式覆盖它。只创建目录，不读取、不复制任何凭据。
+ * 配置目录变量最后写入，附加环境变量无法以任何大小写形式覆盖它。
+ * 同时按 CLI 做凭据隔离（account-credentials.ts）：让登录凭据存成账号目录里的文件。只写配置与环境变量，不读取、不复制任何凭据。
  */
 export function buildAccountEnv(account: unknown): { env: Record<string, string>; unset: string[] } | { error: string } {
   const value = account as Partial<SessionAccount> | null;
   if (!value || !isAccountCli(value.cliId)) return { error: t('账号配置无效：不支持的 CLI。') };
   const dir = resolveConfigDir(value.configDir);
   if (!dir) return { error: t('账号的配置目录为空或不是绝对路径，或该账号配置已被删除。请在「设置 → 账号」中检查。') };
+  const before = inspectAccountDir(dir);
+  const freshDir = !before.exists || (before.isDirectory && !before.hasEntries);
   try {
     fs.mkdirSync(dir, { recursive: true });
     if (!fs.statSync(dir).isDirectory()) return { error: t('账号配置目录不是文件夹：{dir}', { dir }) };
@@ -180,6 +185,9 @@ export function buildAccountEnv(account: unknown): { env: Record<string, string>
       env[key] = val;
     }
   }
+  const providedUpper = new Set(Object.keys(env).map((key) => key.toUpperCase()));
+  const isDefaultDir = normalizedPathKey(dir) === normalizedPathKey(getDefaultAccountDirs()[value.cliId]);
+  Object.assign(env, applyCredentialIsolation(value.cliId, dir, { freshDir, isDefaultDir, provided: providedUpper }));
   env[targetVar] = dir;
   // 账号没有显式设置的全局凭据变量，交给调用方从继承环境中去掉
   const providedKeys = new Set(Object.keys(env).map((key) => key.toUpperCase()));

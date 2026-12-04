@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { CliDef, FolderEntry, TaskSession } from '../types';
-import { folderKey, loadAppState, moveBefore, scheduleSaveAppState } from '../workspaceState';
+import { folderKey, loadAppState, moveBefore, reorderFolders, scheduleSaveAppState, taskFolder, togglePinFolder } from '../workspaceState';
 
 // 启动时读取已保存的状态（旧的各工作区数据在首次启动时迁移）
 const INITIAL_STATE = loadAppState();
@@ -24,14 +24,17 @@ export function useWorkspace() {
   extraClisRef.current = extraClis;
 
   const reorderFolder = useCallback((sourcePath: string, targetPath: string) => {
-    setFolders((current) => moveBefore(current, (folder) => folderKey(folder.path), folderKey(sourcePath), folderKey(targetPath)));
+    setFolders((current) => reorderFolders(current, sourcePath, targetPath));
+  }, []);
+  const toggleFolderPin = useCallback((folderPath: string) => {
+    setFolders((current) => togglePinFolder(current, folderPath));
   }, []);
   // 任务只能在所属文件夹内调整顺序
   const reorderTask = useCallback((sourceId: string, targetId: string) => {
     setTasks((current) => {
       const source = current.find((task) => task.id === sourceId);
       const target = current.find((task) => task.id === targetId);
-      if (!source || !target || folderKey(source.cwd) !== folderKey(target.cwd)) return current;
+      if (!source || !target || folderKey(taskFolder(source)) !== folderKey(taskFolder(target))) return current;
       return moveBefore(current, (task) => task.id, sourceId, targetId);
     });
   }, []);
@@ -40,11 +43,12 @@ export function useWorkspace() {
     scheduleSaveAppState({ tasks, folders, activeTaskId, lastFolder, extraClis });
   }, [tasks, folders, activeTaskId, lastFolder, extraClis]);
 
-  // 当前任务所在文件夹即「上次文件夹」，没有活动任务时新建任务默认用它
-  const activeCwd = tasks.find((task) => task.id === activeTaskId)?.cwd;
+  // 当前任务归属的项目文件夹即「上次文件夹」，工作树任务归到原项目目录，避免删掉工作树后指向不存在的目录
+  const activeTask = tasks.find((task) => task.id === activeTaskId);
+  const activeFolder = activeTask ? taskFolder(activeTask) : undefined;
   useEffect(() => {
-    if (activeCwd) setLastFolder(activeCwd);
-  }, [activeCwd]);
+    if (activeFolder) setLastFolder(activeFolder);
+  }, [activeFolder]);
 
   return {
     tasks, setTasks, tasksRef,
@@ -52,6 +56,6 @@ export function useWorkspace() {
     lastFolder, setLastFolder,
     extraClis, setExtraClis, extraClisRef,
     activeTaskId, setActiveTaskId, activeTaskIdRef,
-    reorderFolder, reorderTask,
+    reorderFolder, reorderTask, toggleFolderPin,
   };
 }

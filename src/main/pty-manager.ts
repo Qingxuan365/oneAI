@@ -9,6 +9,7 @@ import { setBoundedMap } from './fs-utils';
 import { SessionCreateResult, SessionSnapshot } from '../shared/types';
 import { t } from './i18n';
 import { findActiveShellRoots, terminalShellReader } from './terminal-shell-activity';
+import { portsByRoot, readListeningPorts } from './task-ports';
 
 export interface CreateSessionOptions {
   id: string;
@@ -167,6 +168,30 @@ export class PtyManager {
 
   private starting = new Map<string, Promise<SessionCreateResult>>();
   private generations = new Map<string, object>();
+  private processSnapshotInFlight: Promise<string | null> | null = null;
+  private processSnapshotCache: { at: number; value: string } | null = null;
+
+  /** 与 Shell 活动和端口检测共用短时进程快照（在途复用 + 1.5s 缓存），避免两者并发撞车或重复枚举 Win32_Process */
+  private readProcessSnapshot(): Promise<string | null> {
+    if (this.processSnapshotCache && Date.now() - this.processSnapshotCache.at < 1500) {
+      return Promise.resolve(this.processSnapshotCache.value);
+    }
+    if (this.processSnapshotInFlight) return this.processSnapshotInFlight;
+    const pending = terminalShellReader.read().then((value) => {
+      if (value !== null) this.processSnapshotCache = { at: Date.now(), value };
+      return value;
+    }).finally(() => {
+      if (this.processSnapshotInFlight === pending) this.processSnapshotInFlight = null;
+    });
+    this.processSnapshotInFlight = pending;
+    return pending;
+  }
+
+  private disposeShellReaderIfIdle(): void {
+    if (this.sessions.size > 0) return;
+    this.processSnapshotCache = null;
+    terminalShellReader.dispose();
+  }
 
   constructor(private spawn = spawnPty) {}
 
@@ -394,6 +419,7 @@ export class PtyManager {
         this.output.forget(id);
         console.log(`[PTY] Session ${id} exited with code ${exitCode}`);
         this.sessions.delete(id);
+        this.disposeShellReaderIfIdle();
         setBoundedMap(this.exitedCodes, id, exitCode, MAX_EXITED_RECORDS);
         if (this.mainWindow && !this.mainWindow.isDestroyed()) {
           this.mainWindow.webContents.send('terminal:exit', { id, exitCode });
@@ -419,13 +445,34 @@ export class PtyManager {
     const requested = new Set(ids);
     const sessions = [...this.sessions].filter(([id]) => requested.has(id));
     if (sessions.length === 0) {
-      terminalShellReader.dispose();
+      this.disposeShellReaderIfIdle();
       return [];
     }
-    const snapshot = await terminalShellReader.read();
+    const snapshot = await this.readProcessSnapshot();
     if (snapshot === null) return null;
     const active = findActiveShellRoots(snapshot, sessions.map(([, session]) => session.pid));
     return sessions.filter(([id, session]) => this.sessions.get(id) === session && active.has(session.pid)).map(([id]) => id);
+  }
+
+  /** 各任务终端（含子进程）正在监听的本机端口；没有监听的任务不出现在结果里 */
+  public async getSessionPorts(ids: string[]): Promise<Record<string, number[]> | null> {
+    const requested = new Set(ids);
+    const sessions = [...this.sessions].filter(([id]) => requested.has(id));
+    if (sessions.length === 0) {
+      this.disposeShellReaderIfIdle();
+      return {};
+    }
+    const listeners = await readListeningPorts();
+    if (listeners.size === 0) return {};
+    const snapshot = await this.readProcessSnapshot();
+    if (snapshot === null) return null;
+    const byRoot = portsByRoot(snapshot, sessions.map(([, session]) => session.pid), listeners);
+    const result: Record<string, number[]> = {};
+    for (const [id, session] of sessions) {
+      const ports = byRoot.get(session.pid);
+      if (ports?.length && this.sessions.get(id) === session) result[id] = ports;
+    }
+    return result;
   }
 
   public resizeSession(id: string, cols: number, rows: number) {
@@ -450,6 +497,7 @@ export class PtyManager {
     this.output.discard(id);
     const session = this.sessions.get(id);
     this.sessions.delete(id);
+    this.disposeShellReaderIfIdle();
     if (session) {
       killProcessTree(session, false);
     }
@@ -468,6 +516,7 @@ export class PtyManager {
     const remembered = this.sessionOptions.get(id);
     const session = this.sessions.get(id);
     this.sessions.delete(id);
+    this.disposeShellReaderIfIdle();
     if (session) {
       killProcessTree(session, false);
     }
@@ -496,6 +545,7 @@ export class PtyManager {
 
   /** 结束全部会话；返回的 Promise 在共享 PTY worker 收尾后完成，退出流程据此延后真正退出 */
   public destroyAll(): Promise<void> {
+    this.processSnapshotCache = null;
     terminalShellReader.dispose();
     this.generations.clear();
     this.starting.clear();

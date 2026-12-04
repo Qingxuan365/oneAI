@@ -3,6 +3,7 @@ import { ArrowRight, FolderOpen, GitBranch, Plus } from 'lucide-react';
 import { AppLogo } from './AppLogo';
 import { BrandIcon } from './BrandIcon';
 import { HomeCliUpdates } from './HomeCliUpdates';
+import { HomeNebula } from './HomeNebula';
 import type { CliUpdateInfo } from '../types';
 import type { CliUpdateStatus } from '../hooks/useCliUpdates';
 import { t, T } from '../i18n';
@@ -56,14 +57,14 @@ const SectionHead: React.FC<{ label: string; children?: React.ReactNode }> = ({ 
 );
 
 /**
- * 没有活动任务时的启动页：点阵柔光背景与徽标轨道环，卡片只用浅底色悬停，
+ * 没有活动任务时的启动页：漩涡星云背景与徽标轨道环，卡片只用浅底色悬停，
  * 只用语义色变量，随 25 套主题自动适配；动效只改 opacity / transform，并尊重「减少动态效果」。
  */
 export const HomeStart: React.FC<HomeStartProps> = ({ folderName, branch, recent, clis, onNewProject, onInstallCli, cliUpdates }) => {
   const wide = clis.length > 4;
   return (
     <div className={`home-start w-full text-center ${wide ? 'max-w-[36rem]' : 'max-w-[30rem]'}`}>
-      <div className="home-backdrop" aria-hidden="true" />
+      <HomeNebula />
 
       <header className="home-reveal" style={{ '--home-delay': 0 } as React.CSSProperties}>
         <div className="home-emblem mx-auto">

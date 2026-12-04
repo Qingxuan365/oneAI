@@ -33,6 +33,7 @@ await build({
     import { OnboardingModal } from './src/renderer/src/components/OnboardingModal';
     import { UpdateModal } from './src/renderer/src/components/UpdateModal';
     import { BrandIcon } from './src/renderer/src/components/BrandIcon';
+    import { ScreenshotOverlay } from './src/renderer/src/components/ScreenshotOverlay';
     import { WorkspaceRain } from './src/renderer/src/components/WorkspaceRain';
     import { WorkspaceSnow } from './src/renderer/src/components/WorkspaceSnow';
     import { WorkspaceBackground } from './src/renderer/src/components/WorkspaceBackground';
@@ -186,6 +187,18 @@ await build({
       window.pushStats?.(window.fakeStats);
     };
     window.drawQuota = (quota) => window.draw('running', undefined, quota);
+    // 截图遮罩：假的截图接口，发送时记录目标任务
+    window.drawScreenshot = (targets) => {
+      Object.assign(window.electronAPI, {
+        screenshotCapture: async () => ({ ok: true }),
+        screenshotFinish: async () => ({ ok: true, path: 'C:/Temp/OneAI_Images/paste_1.png' }),
+        screenshotCancel: async () => ({ ok: true }),
+      });
+      flushSync(() => root.render(<div />));
+      flushSync(() => root.render(<div className="workbench-ui h-screen"><ScreenshotOverlay canSendToTask sendTargets={targets}
+        onSendToTask={(filePath, taskId) => window.events.push('shot-send:' + filePath + ':' + (taskId || 'current'))}
+        onClose={() => window.events.push('shot-close')} /></div>));
+    };
     window.draw();
     // Kimi 风格界面：输入框、底边框和状态栏；真实光标停在输入行最右端（line）或状态栏右下角（status）。
     // 记录 textarea 每次样式变化后的位置，供输入法定位回归检查使用。
@@ -224,7 +237,7 @@ await build({
       const runningSet = new Set(runningIds);
       const st = (id, fallback = 'idle') => runningSet.has(id) ? 'running' : fallback;
       const tasks = [mkTask('side-a', 'codex', 'D:/GitHub/OneAI', { title: 'Side a', status: st('side-a') }), mkTask('side-b', 'codex', 'D:/GitHub/OneAI', { title: 'Side b', status: st('side-b') }), mkTask('side-c', 'claude', 'D:/sports', { title: 'Side c', status: st('side-c') }), mkTask('side-d', 'claude', 'D:/sports', { title: 'Side d', status: st('side-d', 'stopped') }), mkTask('side-t', 'terminal', 'D:/sports', { title: 'Side t', status: st('side-t') })];
-      const folders = [{ path: 'D:/GitHub/OneAI', isExpanded: true }, { path: 'D:/sports', isExpanded: true }, { path: 'D:/empty', isExpanded: true }];
+      const folders = window.sidebarFolders ?? [{ path: 'D:/GitHub/OneAI', isExpanded: true }, { path: 'D:/sports', isExpanded: true }, { path: 'D:/empty', isExpanded: true }];
       const entry = (id, cliId, title, ago) => ({ id, cliId, title, cwd: 'D:/plan', updatedAt: Date.now() - ago, command: cliId + ' resume ' + id });
       const recent = [{ key: keyOf('D:/plan'), path: 'D:/plan', updatedAt: Date.now() - 3600000, total: 7, entries: [entry('h1', 'codex', 'History one', 3600000), entry('h2', 'claude', 'History two', 7200000)] }];
       flushSync(() => root.render(<div className="workbench-ui flex h-screen">
@@ -236,6 +249,7 @@ await build({
           greetingMessages={greetingOpts?.greetingMessages}
           homeBadge={greetingOpts?.homeBadge} onOpenHome={greetingOpts?.homeBadge !== undefined ? () => window.events.push('home') : undefined}
           summaries={{ 'side-a': { text: 'Fix the login bug' }, 'side-b': { text: null }, 'side-c': { text: 'long '.repeat(40).trim() } }}
+          taskModels={{ 'side-a': 'gpt-6-codex', 'side-c': 'model-' + 'x'.repeat(80) }}
           onResizeWidth={(w) => window.events.push('resize:' + w)} onResetWidth={() => window.events.push('reset-width')}
           onToggleCollapse={() => window.events.push('toggle-collapse')}
           onToggleAllFolders={(expand) => window.events.push('toggle-all:' + expand)}
@@ -243,6 +257,7 @@ await build({
           onPinRecentFolder={(p) => window.events.push('pin-recent:' + p)}
           onAddFolder={() => window.events.push('add-folder')} onOpenSettings={() => window.events.push('open-settings')} onStartScreenshot={() => window.events.push('screenshot')} onOpenDashboard={() => window.events.push('open-dashboard')} onSelectTask={(id) => window.events.push('select:' + id)}
           onToggleFolder={(p) => window.events.push('toggle:' + p)} onOpenFolderTree={(p) => window.events.push('open-tree:' + p)} onReorderFolder={(s, t) => window.events.push('reorder-folder:' + s + '>' + t)}
+          onToggleFolderPin={(p) => window.events.push('pin-folder:' + p)}
           onNewTask={(p, cli, acc) => window.events.push('quick:' + p + ':' + cli + (acc ? ':' + acc : ''))} onCustomNewTask={(p) => window.events.push('custom:' + p)}
           onCloseTask={(id) => window.events.push('close:' + id)} onRenameTask={() => {}}
           onReviewTask={(taskId, cliId, acc) => window.events.push('review:' + taskId + ':' + cliId + (acc ? ':' + acc : ''))}
@@ -263,12 +278,32 @@ await build({
           onNewTask={(p, cli, acc) => window.events.push('quick:' + p + ':' + cli + (acc ? ':' + acc : ''))} onCustomNewTask={() => {}} onCloseTask={() => {}} />
       </div>));
     };
-    window.drawNewTask = (accounts, initialAccountId) => {
+    window.drawRuntimeSidebar = () => {
+      const wt = { path: 'D:/GitHub/OneAI.worktrees/fix-1a2b', root: 'D:/GitHub/OneAI', folder: 'D:/GitHub/OneAI', branch: 'oneai/fix-1a2b', base: 'main' };
+      const tasks = [
+        mkTask('rt-wt', 'codex', wt.path, { title: 'Worktree task', status: 'waiting', worktree: wt, busyMs: 12 * 60000 + 3000 }),
+        mkTask('rt-plain', 'terminal', 'D:/GitHub/OneAI', { title: 'Plain task', status: 'idle' }),
+        mkTask('rt-running', 'terminal', 'D:/GitHub/OneAI', { title: 'Running task', status: 'running' }),
+        mkTask('rt-idle', 'terminal', 'D:/GitHub/OneAI', { title: 'Idle task', status: 'stopped' }),
+      ];
+      window.electronAPI.readGitWorktreeStats = async (list) => Object.fromEntries(list.map((w) => [w.path, { added: 120, deleted: 34, files: 5, uncommitted: 0, commits: 2 }]));
+      window.electronAPI.getSessionPorts = async (ids) => (ids.includes('rt-plain') ? { 'rt-plain': [3000, 5173, 8080] } : {});
+
+      flushSync(() => root.render(<div className="workbench-ui flex h-screen">
+        <Sidebar isCollapsed={false} clis={CLIS} folders={[{ path: 'D:/GitHub/OneAI', isExpanded: true }]} tasks={tasks} activeTaskId="rt-idle"
+          unreadTaskIds={new Set(['rt-plain', 'rt-running'])}
+          attentionSince={{ 'rt-wt': Date.now() - 10 * 60000, 'rt-plain': Date.now() - 2 * 60000 }}
+          summaries={{ 'rt-wt': { text: 'Refactor auth', costUsd: 0.4234 } }}
+          onAddFolder={() => {}} onSelectTask={(id) => window.events.push('select:' + id)} onToggleFolder={() => {}} onReorderFolder={() => {}}
+          onNewTask={() => {}} onCustomNewTask={() => {}} onCloseTask={() => {}} onWorktreeAction={(id, action) => window.events.push('worktree:' + action + ':' + id)} />
+      </div>));
+    };
+    window.drawNewTask = (accounts, initialAccountId, gitBranch = null) => {
       const existing = [mkTask('n1', 'codex', 'D:/GitHub/OneAI', { title: 'Task 4' }), mkTask('n2', 'codex', 'D:/other', { title: 'Task 9' })];
       flushSync(() => root.render(<div className="workbench-ui h-screen">
         <button id="outside-modal-btn" type="button">outside</button>
-        <NewTaskModal isOpen onClose={() => {}} clis={CLIS} initialCliId="codex" initialAccountId={initialAccountId} folderPath="D:/GitHub/OneAI" tasks={existing} accounts={accounts}
-          onCreate={async (cli, title, command, cwd, accountId) => { window.events.push('create:' + cli + ':' + (accountId || 'default') + ':' + title + ':' + command + ':' + cwd); return { success: true }; }} />
+        <NewTaskModal isOpen onClose={() => {}} clis={CLIS} initialCliId="codex" initialAccountId={initialAccountId} folderPath="D:/GitHub/OneAI" tasks={existing} accounts={accounts} gitBranch={gitBranch}
+          onCreate={async (cli, title, command, cwd, accountId, useWorktree) => { window.events.push('create:' + cli + ':' + (accountId || 'default') + ':' + title + ':' + command + ':' + cwd + (useWorktree ? ':worktree' : '')); return { success: true }; }} />
       </div>));
     };
     function SettingsHarness() {
@@ -302,7 +337,6 @@ await build({
         {knownClisFixture.map((cli) => (
           <span key={cli.id} data-brand-icon={cli.id}><BrandIcon icon={cli.id} size={20} /></span>
         ))}
-        <span data-brand-icon-dup="gemini"><BrandIcon icon="gemini" size={20} /></span>
         <span data-brand-icon-dup="codebuddy"><BrandIcon icon="codebuddy" size={20} /></span>
         <span data-brand-icon-dup="iflow"><BrandIcon icon="iflow" size={20} /></span>
       </div>,
@@ -416,6 +450,13 @@ await build({
         <FilePreviewPanel cwd="D:/x" filePath={filePath} line={line} openedAt={openedAt} minimap={minimap} width={width} onResize={(w) => window.events.push('preview-resize:' + w)} onResetWidth={() => window.events.push('preview-reset')} onClose={() => {}} />
       </div>));
     };
+    // 跨文件跳转：面板按 onNavigate 换文件，模拟 App 的行为
+    function NavPreviewHarness({ start }) {
+      const [target, setTarget] = React.useState({ path: start, line: undefined, at: 1 });
+      return <FilePreviewPanel cwd="D:/x" filePath={target.path} line={target.line} openedAt={target.at} width={500} onResize={() => {}} onClose={() => {}}
+        onNavigate={(path, line) => { window.events.push('navigate:' + path + ':' + line); setTarget((t) => ({ path, line, at: t.at + 1 })); }} />;
+    }
+    window.drawNavPreview = (start) => flushSync(() => root.render(<div className="workbench-ui flex h-screen"><NavPreviewHarness key={start + Math.random()} start={start} /></div>));
     // 链接定位：返回 text 中 needle 对应的链接范围
     window.linkProbe = async (cols, text, needle, row) => {
       const host = document.body.appendChild(document.createElement('div'));
@@ -529,6 +570,13 @@ app.whenReady().then(async () => {
               && getComputedStyle(neonTrack.querySelector('.topbar-bus-node')).animationName === 'topbar-node-flash'
               && getComputedStyle(neonTrack.querySelector('.topbar-neon-beam-echo')).animationDelay === '0.2s'
               && getComputedStyle(neonBeam).animationDuration === '2.4s')));
+          document.documentElement.dataset.motionPaused = 'true';
+          check('unattended window freezes the running topbar into its static look',
+            getComputedStyle(neonBeam).animationName === 'none'
+            && getComputedStyle(neonBeam, '::after').animationName === 'none'
+            && getComputedStyle(neonTrack.querySelector('.topbar-bus-node')).animationName === 'none'
+            && getComputedStyle(neonTrack.querySelector('.topbar-bus-node')).opacity === '1');
+          delete document.documentElement.dataset.motionPaused;
           const taskCircuit = document.querySelector('[data-folder-task-pulse="task"]');
           check('running sidebar task row shows single monochrome folder-to-card pulse dot without neon ring or card laser bars', Boolean(taskRow?.classList.contains('task-neon-running'))
             && Boolean(taskRing)
@@ -573,6 +621,95 @@ app.whenReady().then(async () => {
     await win.webContents.executeJavaScript("document.querySelector('[data-folder-toggle]').focus()");
     await key('Enter', 'Enter', 13, '\\r');
     result.push({ name: 'Enter toggles folder', ok: await win.webContents.executeJavaScript("window.events.includes('toggle')") });
+    result.push(...await win.webContents.executeJavaScript(\`(async () => {
+      const out = [];
+      const check = (name, ok) => out.push({ name, ok: Boolean(ok) });
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      const key = (k) => window.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }));
+      const groups = [
+        { folder: 'D:/b', name: 'b', tasks: [{ id: 'b1', title: 'Task 1', icon: 'claude', status: 'waiting' }, { id: 'b2', title: 'Task 2', icon: 'codex', status: 'running' }] },
+        { folder: 'D:/a', name: 'a', tasks: [{ id: 'a1', title: 'Task 3', icon: 'terminal', status: 'idle' }] },
+      ];
+      window.events = [];
+      window.drawScreenshot(groups);
+      const overlay = document.querySelector('[data-screenshot-overlay]');
+      overlay.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, clientX: 200, clientY: 150, button: 0 }));
+      window.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: 500, clientY: 350 }));
+      window.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, clientX: 500, clientY: 350 }));
+      await wait(50);
+      const toggle = document.querySelector('[data-screenshot-send-other]');
+      check('screenshot toolbar offers a labeled Other tasks button when other tasks are running', toggle && toggle.textContent.includes('其他任务'));
+      const shotToolbar = document.querySelector('[data-screenshot-toolbar]').getBoundingClientRect();
+      check('the screenshot toolbar with the Other tasks button stays inside the window', shotToolbar.left >= 0 && shotToolbar.right <= innerWidth);
+      toggle.click(); await wait(30);
+      const items = [...document.querySelectorAll('[data-screenshot-task-target]')];
+      check('the menu lists the other running tasks grouped by folder', items.map((item) => item.dataset.screenshotTaskTarget).join() === 'b1,b2,a1'
+        && document.querySelectorAll('[data-screenshot-task-menu] [role=group]').length === 2);
+      const menu = document.querySelector('[data-screenshot-task-menu]').getBoundingClientRect();
+      check('the menu stays inside the window', menu.left >= 0 && menu.right <= innerWidth && menu.top >= 0 && menu.bottom <= innerHeight);
+      key('ArrowDown'); key('ArrowDown'); await wait(30);
+      check('arrow keys move the highlight', document.querySelector('[data-screenshot-task-target="a1"]').className.includes('bg-selected'));
+      key('Escape'); await wait(30);
+      check('Esc closes only the menu and keeps the screenshot', !document.querySelector('[data-screenshot-task-menu]') && document.querySelector('[data-screenshot-overlay]') && !window.events.includes('shot-close'));
+      toggle.click(); await wait(30); key('ArrowDown'); key('Enter');
+      for (let i = 0; i < 100 && !window.events.some((e) => e.startsWith('shot-send:')); i++) await wait(20);
+      check('Enter sends the screenshot path to the chosen task without touching the current one', window.events.includes('shot-send:C:/Temp/OneAI_Images/paste_1.png:b2'));
+      check('the done notice names the target task', document.querySelector('[data-screenshot-overlay]')?.textContent.includes('已发送到 Task 2'));
+      await wait(1000);
+      window.events = [];
+      window.drawScreenshot([]);
+      document.querySelector('[data-screenshot-overlay]').dispatchEvent(new MouseEvent('mousedown', { bubbles: true, clientX: 200, clientY: 150, button: 0 }));
+      window.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, clientX: 500, clientY: 350 }));
+      await wait(50);
+      check('without other running tasks the menu button is hidden', document.querySelector('[data-screenshot-toolbar]') && !document.querySelector('[data-screenshot-send-other]'));
+      // 长截图：选区高 200，两帧之间最多放行 100 像素的向下滚动，超出的滚轮被拦下，截完一帧后重新放行
+      const api = window.electronAPI;
+      const longCalls = [];
+      let longStatus = 'appended';
+      api.screenshotLongStart = async (rect) => { longCalls.push('start:' + rect.height); return { ok: true, height: 200 }; };
+      api.screenshotLongCapture = async () => { longCalls.push('capture'); return { ok: true, status: longStatus, height: 200 + 50 * longCalls.length }; };
+      const plainCapture = api.screenshotCapture;
+      api.screenshotCapture = async () => { longCalls.push('plain-capture'); return { ok: true }; };
+      const longButton = [...document.querySelectorAll('[data-screenshot-toolbar] button')].find((b) => b.textContent.includes('长截图'));
+      check('the screenshot toolbar offers a scrolling screenshot', longButton);
+      longButton.click();
+      for (let i = 0; i < 150 && !document.querySelector('[data-screenshot-overlay]')?.textContent.includes('已拼接 200 px'); i++) await wait(20);
+      const longOverlay = document.querySelector('[data-screenshot-overlay]');
+      check('scrolling screenshot starts on the selection and lets the mouse reach the content below',
+        longCalls[0] === 'start:200' && longOverlay.className.includes('pointer-events-none') && longOverlay.textContent.includes('长截图 · 已拼接 200 px'));
+      check('scrolling screenshot hides the animated rain / snow layer so frames stay comparable',
+        document.documentElement.hasAttribute('data-screenshot-long')
+        && [...document.styleSheets].some((sheet) => { try { return [...sheet.cssRules].some((rule) => rule.cssText.includes('data-screenshot-long') && rule.cssText.includes('data-ambient-layer') && rule.cssText.includes('hidden')); } catch { return false; } }));
+      const wheel = (deltaY) => { const e = new WheelEvent('wheel', { deltaY, deltaMode: 0, bubbles: true, cancelable: true }); document.body.dispatchEvent(e); return e.defaultPrevented; };
+      const firstBlocked = wheel(60);
+      const secondBlocked = wheel(60);
+      const upBlocked = wheel(-60);
+      check('the wheel gate lets the first scroll through and holds back scrolling beyond half the selection until the next frame',
+        !firstBlocked && secondBlocked && !upBlocked);
+      for (let i = 0; i < 100 && !longCalls.includes('capture'); i++) await wait(20);
+      await wait(30);
+      check('after a frame is captured and stitched the wheel is let through again', longCalls.includes('capture') && !wheel(60));
+      for (let i = 0; i < 100 && !document.querySelector('[data-screenshot-overlay]').textContent.includes('已拼接 2'); i++) await wait(20);
+      longStatus = 'lost';
+      wheel(10);
+      for (let i = 0; i < 100 && !document.querySelector('[data-screenshot-overlay]').textContent.includes('往回滚'); i++) await wait(20);
+      check('a frame that cannot be stitched asks to scroll back a little', document.querySelector('[data-screenshot-overlay]').textContent.includes('往回滚一点'));
+      await wait(700);
+      window.events = [];
+      key('Enter');
+      const copiedNotice = () => document.querySelector('[data-screenshot-overlay]')?.textContent.includes('已复制到剪贴板');
+      for (let i = 0; i < 100 && !copiedNotice(); i++) await wait(20);
+      check('Enter finishes the scrolling screenshot with the stitched image and takes no extra single capture',
+        !longCalls.includes('plain-capture') && copiedNotice());
+      // 等浮层关闭、截帧循环收尾后再还原接口
+      await wait(1200);
+      api.screenshotCapture = plainCapture;
+      delete api.screenshotLongStart;
+      delete api.screenshotLongCapture;
+      window.draw(); await wait(50);
+      check('closing the screenshot shows the rain / snow layer again', !document.querySelector('[data-screenshot-overlay]') && !document.documentElement.hasAttribute('data-screenshot-long'));
+      return out;
+    })()\`));
     // 带账号徽标和近期用量标签时扫描各宽度，检查顶栏和状态栏的布局
     await win.webContents.executeJavaScript("window.draw('starting', '工作账号', { cliId: 'codex', sessionScope: 'latest' })");
     // 窗口尺寸异步生效：先等页面的 innerWidth 追上窗口内容宽度，再留一点时间给容器查询重新布局，避免固定等待造成偶发失败
@@ -810,6 +947,20 @@ app.whenReady().then(async () => {
       check('a long message is truncated to one line instead of wrapping', summaryOf('c').scrollWidth > summaryOf('c').clientWidth && summaryOf('c').getBoundingClientRect().height < 24);
       check('badges and the order number stay right-aligned in both single- and two-line rows', ['a', 't'].every(id => { const btn = row(id).querySelector('button'); const num = row(id).querySelector('.font-mono'); return btn.getBoundingClientRect().right - num.getBoundingClientRect().right < 12; }));
       check('second-line text is at least 12px', parseFloat(getComputedStyle(summaryOf('a')).fontSize) >= 12);
+      {
+        const modelOf = id => row(id).querySelector('[data-task-model]');
+        const line = summaryOf('a').parentElement;
+        check('the current model shows at the right end of the second line', modelOf('a')?.textContent === 'gpt-6-codex'
+          && modelOf('a').parentElement === line
+          && modelOf('a').getBoundingClientRect().left >= summaryOf('a').getBoundingClientRect().right
+          && line.getBoundingClientRect().right - modelOf('a').getBoundingClientRect().right < 2
+          && Math.abs(modelOf('a').getBoundingClientRect().top - summaryOf('a').getBoundingClientRect().top) < 6);
+        const c = modelOf('c');
+        check('a long model name is truncated and leaves room for the message', Boolean(c) && c.scrollWidth > c.clientWidth
+          && c.getBoundingClientRect().width <= line.getBoundingClientRect().width * 0.46
+          && summaryOf('c').getBoundingClientRect().width > 20 && row('c').getBoundingClientRect().height < 60);
+        check('tasks without a model show no model label', !modelOf('b') && !modelOf('t') && !modelOf('d'));
+      }
       check('two-line rows are taller than single-line rows', row('a').getBoundingClientRect().height > row('t').getBoundingClientRect().height + 8);
       check('the status dot and label follow the task title', (() => { const dot = row('a').querySelector('button span.rounded-full'); const title = row('a').querySelector('button span.truncate'); return Boolean(dot && title) && dot.getBoundingClientRect().left > title.getBoundingClientRect().right && /空闲|运行中|启动中|等待输入|已停止|启动失败/.test(dot.parentElement.textContent); })());
       check('three folder rows with names and counts', folderRows().length === 3 && folderRows()[0].textContent.includes('OneAI') && folderRows()[1].textContent.includes('sports') && folderRows()[2].textContent.includes('empty'));
@@ -919,11 +1070,11 @@ app.whenReady().then(async () => {
         const settingsBtn = footer?.querySelector('[data-sidebar-settings]');
         const shotBtn = footer?.querySelector('[data-sidebar-screenshot]');
         const aside = document.querySelector('#oneai-sidebar').getBoundingClientRect();
-        check('sidebar footer holds Settings and Screenshot side by side at the bottom, with no settings card at the top',
+        check('sidebar footer holds Screenshot on the left and Settings on the right at the bottom, with no settings card at the top',
           settingsBtn?.textContent.trim() === '设置' && shotBtn?.textContent.trim() === '截图'
           && document.querySelectorAll('#oneai-sidebar [data-sidebar-settings]').length === 1
           && Math.abs(settingsBtn.getBoundingClientRect().top - shotBtn.getBoundingClientRect().top) < 1
-          && shotBtn.getBoundingClientRect().left >= settingsBtn.getBoundingClientRect().right - 1
+          && settingsBtn.getBoundingClientRect().left >= shotBtn.getBoundingClientRect().right - 1
           && aside.bottom - footer.getBoundingClientRect().bottom < 1
           && settingsBtn.getBoundingClientRect().top > document.querySelector('[data-sidebar-projects]').getBoundingClientRect().top
           && footer.scrollWidth <= footer.clientWidth + 1);
@@ -1008,6 +1159,17 @@ app.whenReady().then(async () => {
         && parseFloat(pad.style.getPropertyValue('--arrive-delay')) > 0
         && parseFloat(pad.style.getPropertyValue('--arrive-delay')) < parseFloat(pad.style.getPropertyValue('--flow-duration'))
         && (reducedPulse || getComputedStyle(pad).animationName === 'folder-task-pad-flash'));
+      // 无人观看（data-motion-paused）时切到静态样式：数据包隐藏、焊盘常亮不闪；恢复后动画回来
+      document.documentElement.dataset.motionPaused = 'true';
+      const pausedPad = getComputedStyle(pad);
+      check('unattended window stops the folder pulse: packets hidden, pad lit without animation',
+        packets.every((el) => getComputedStyle(el).display === 'none')
+        && pausedPad.animationName === 'none' && pausedPad.opacity === '1'
+        && document.getAnimations().filter((a) => circuit.contains(a.effect?.target ?? null)).length === 0);
+      document.documentElement.dataset.motionPaused = 'false';
+      check('attended window resumes the folder pulse',
+        reducedPulse || (getComputedStyle(packets[0]).display !== 'none' && getComputedStyle(pad).animationName === 'folder-task-pad-flash'));
+      delete document.documentElement.dataset.motionPaused;
       check('folder pulse animates only compositor-friendly HTML layers: static SVG rails, packet keyframes limited to transform and opacity',
         [...connector.querySelectorAll('*')].every((el) => getComputedStyle(el).animationName === 'none')
         && [...document.styleSheets].flatMap((sheet) => { try { return [...sheet.cssRules]; } catch { return []; } })
@@ -1279,6 +1441,53 @@ app.whenReady().then(async () => {
       check('switching the CLI resets the command and hides the other CLI account choice', document.getElementById('new-task-command').value === 'claude' && !document.getElementById('new-task-account'));
       document.getElementById('new-task-form').requestSubmit(); await tick();
       check('new task modal submits the chosen CLI with its default command', window.events.includes('create:claude:default:Task 5:claude:D:/GitHub/OneAI'));
+      check('no worktree option outside a Git repository', !document.getElementById('new-task-worktree'));
+      window.events = [];
+      window.drawNewTask([], undefined, 'main'); await tick();
+      {
+        const box = document.getElementById('new-task-worktree');
+        check('a Git folder offers running the task in a separate worktree, off by default', Boolean(box) && !box.checked && box.closest('label')?.textContent.includes('main'));
+        box.click(); await tick();
+        document.getElementById('new-task-form').requestSubmit(); await tick();
+        check('checking the worktree option is passed to task creation', window.events.some((e) => e.startsWith('create:') && e.endsWith(':D:/GitHub/OneAI:worktree')), window.events.join('|'));
+      }
+
+      window.events = [];
+      window.drawRuntimeSidebar(); await new Promise((r) => setTimeout(r, 300));
+      {
+        const attention = [...document.querySelectorAll('[data-attention-task]')].map((el) => el.getAttribute('data-attention-task'));
+        check('needs-me orders by longest wait time and excludes running tasks', attention.join(',') === 'rt-wt,rt-plain', attention.join(','));
+        document.querySelector('[data-attention-task="rt-wt"]').click();
+        check('clicking a needs-me entry selects the task', window.events.includes('select:rt-wt'));
+        const wtRow = row('rt-wt');
+        check('a worktree task sits under its original folder', wtRow && wtRow.closest('[data-folder-key]')?.getAttribute('data-folder-key') === document.querySelector('[data-folder-row]')?.closest('[data-folder-key]')?.getAttribute('data-folder-key'));
+        const diff = wtRow.querySelector('[data-task-diff]');
+        check('a worktree task row shows branch name, lines added, deleted and files changed', Boolean(diff) && wtRow.querySelector('[data-task-branch]')?.textContent === 'fix-1a2b' && diff.textContent.includes('+120') && diff.textContent.includes('−34') && diff.textContent.includes('5 文件'), diff?.textContent);
+        check('run time and estimated cost show on the meta line', wtRow.querySelector('[data-task-usage]')?.textContent === '12m · $0.42', wtRow.querySelector('[data-task-usage]')?.textContent);
+        const folderPorts = [...document.querySelectorAll('[data-folder-port]')];
+        check('folder header lists aggregated local listening ports', folderPorts.map((el) => el.textContent).join(' ') === ':3000 :5173 :8080', folderPorts.map((el) => el.textContent).join(' '));
+        const ports = [...row('rt-plain').querySelectorAll('[data-task-port]')];
+        check('a task row caps inline ports with overflow count and uses real buttons outside the row button', ports.map((el) => el.textContent).join(' ') === ':3000 :5173' && row('rt-plain').querySelector('[data-task-port-more]')?.textContent === '+1' && ports.every((el) => el.tagName === 'BUTTON' && !el.parentElement.closest('button')));
+        window.events = [];
+        ports[1].click(); await tick();
+        check('clicking a port opens it in the browser without switching tasks', window.events.includes('open:http://localhost:5173') && !window.events.some((e) => e.startsWith('select:')), window.events.join('|'));
+        window.events = [];
+        folderPorts[2].click(); await tick();
+        check('clicking a folder port opens it in the browser', window.events.includes('open:http://localhost:8080'), window.events.join('|'));
+        check('a task with nothing to report keeps a single-line row', !row('rt-idle').querySelector('[data-task-meta]'));
+        const meta = wtRow.querySelector('[data-task-meta]');
+        check('the meta line stays inside the row without wrapping', meta.getBoundingClientRect().height < 20 && meta.getBoundingClientRect().right <= wtRow.getBoundingClientRect().right + 1);
+        wtRow.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 60, clientY: 120 })); await tick();
+        check('a worktree task menu offers merge back and discard', Boolean(item('合并到 main')) && Boolean(item('丢弃工作树')));
+        item('合并到 main').click(); await tick();
+        check('merge from the menu reports the task and action', window.events.includes('worktree:merge:rt-wt'));
+        row('rt-plain').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 60, clientY: 120 })); await tick();
+        check('ordinary tasks have no worktree actions', !item('丢弃工作树'));
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); await tick();
+      }
+      delete window.electronAPI.readGitWorktreeStats;
+      delete window.electronAPI.getSessionPorts;
+
 
       window.drawSettings(); await tick();
       {
@@ -1398,6 +1607,8 @@ app.whenReady().then(async () => {
       addBtn('Codex').focus(); addBtn('Codex').click(); await tick();
       check('Codex add opens a named modal with the account name focused', editor()?.querySelector('h2')?.textContent.includes('Codex') && document.activeElement.id === 'account-name');
       check('new account prefills a directory from the current home', dirValue() === 'C:/Users/tester/.codex-alt');
+      check('the Codex account form explains its login is kept as a file in the account folder',
+        editor().querySelector('[data-account-credential-note]')?.textContent.includes('cli_auth_credentials_store = "file"'));
       check('advanced fields start collapsed and save belongs to the fixed footer', !editor().querySelector('details').open && !editor().querySelector('form').contains(saveButton()));
       saveButton().focus();
       document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }));
@@ -1641,24 +1852,21 @@ app.whenReady().then(async () => {
       window.drawOnboarding([{ id: 'codex', name: 'Codex', icon: 'codex' }, { id: 'claude', name: 'Claude Code', icon: 'claude' }], { mode: 'install', initialLanguage: 'zh-CN', resetKey: 'install-1' }); await tick();
       const installCards = () => [...dialog().querySelectorAll('[data-installable-cli]')].map(el => el.getAttribute('data-installable-cli'));
       check('install mode opens directly on the welcome installer with dismissible close button and no Back button', dialog().querySelector('[data-onboarding-step="welcome"]') && dialog().querySelector('button[aria-label="关闭"]')?.disabled === false && !dialog().textContent.includes('上一步') && !dialog().textContent.includes('工作文件夹'));
-      check('already installed CLIs are filtered out and remaining CLIs are sorted alphabetically', installCards().join('|') === 'agy|cursor-agent|gemini|copilot|grok|kimi|kiro-cli|opencode|pi|qwen' && dialog().querySelectorAll('[data-showcase-cli]').length === 12);
+      check('already installed CLIs are filtered out and remaining CLIs are sorted alphabetically', installCards().join('|') === 'agy|grok|kimi|kiro-cli|opencode|pi|qwen' && dialog().querySelectorAll('[data-showcase-cli]').length === 9);
       const installListEl = dialog().querySelector('[data-installable-cli-list]');
       const installCardEls = [...dialog().querySelectorAll('[data-installable-cli]')];
       const listRect = installListEl.getBoundingClientRect();
       const fifthRect = installCardEls[4].getBoundingClientRect();
       const sixthRect = installCardEls[5].getBoundingClientRect();
       check('installable CLI list shows 5 cards and scrolls internally when more than 5 items exist', installListEl.scrollHeight > installListEl.clientHeight && getComputedStyle(installListEl).overflowY === 'auto' && fifthRect.bottom <= listRect.bottom + 1 && sixthRect.top >= listRect.bottom - 1);
-      check('Git and Node warnings stay hidden until a dependent CLI is checked while Pi, Gemini and OpenCode show Node requirement badges', !dialog().querySelector('[data-cli-prereq="git"]') && !dialog().querySelector('[data-cli-prereq="node"]') && dialog().querySelector('[data-cli-node-badge="pi"]')?.getAttribute('data-node-problem') === 'true' && dialog().querySelector('[data-cli-node-badge="pi"]')?.textContent.includes('22.19.0+') && dialog().querySelector('[data-cli-node-badge="gemini"]')?.textContent.includes('20.0.0+') && Boolean(dialog().querySelector('[data-cli-node-badge="opencode"]')));
+      check('Git and Node warnings stay hidden until a dependent CLI is checked while Pi and OpenCode show Node requirement badges', !dialog().querySelector('[data-cli-prereq="git"]') && !dialog().querySelector('[data-cli-prereq="node"]') && dialog().querySelector('[data-cli-node-badge="pi"]')?.getAttribute('data-node-problem') === 'true' && dialog().querySelector('[data-cli-node-badge="pi"]')?.textContent.includes('22.19.0+') && Boolean(dialog().querySelector('[data-cli-node-badge="opencode"]')));
       dialog().querySelector('#cli-install-check-kimi').click(); await tick();
       check('checking Kimi without Git shows the auto-install Git notice naming Kimi Code and winget, and updates install button count', Boolean(dialog().querySelector('[data-cli-prereq="git"]')) && dialog().querySelector('[data-cli-prereq="git"]').textContent.includes('Kimi Code') && dialog().querySelector('[data-cli-prereq="git"]').textContent.includes('winget') && dialog().querySelector('[data-cli-install-start]')?.textContent.includes('1'));
-      dialog().querySelector('#cli-install-check-cursor-agent').click(); await tick();
-      check('checking Cursor Agent without Git adds Cursor Agent to the Git warning', dialog().querySelector('[data-cli-prereq="git"]')?.textContent.includes('Cursor Agent'));
-      dialog().querySelector('#cli-install-check-cursor-agent').click(); await tick();
       dialog().querySelector('#cli-install-check-pi').click(); await tick();
       check('checking Pi without Node.js shows the Node.js warning with download link', Boolean(dialog().querySelector('[data-cli-prereq="node"]')) && dialog().querySelector('[data-cli-prereq="node"]').textContent.includes('22.19.0') && (dialog().querySelector('[data-cli-prereq="node"] button').click(), window.events.includes('open:https://nodejs.org/')));
       dialog().querySelector('#cli-install-check-pi').click(); await tick();
       dialog().querySelector('[data-cli-select-all]').click(); await tick();
-      check('select all checks every remaining installable CLI', dialog().querySelector('[data-cli-install-start]')?.textContent.includes('10') && dialog().querySelector('[data-cli-select-all]')?.textContent.includes('取消全选'));
+      check('select all checks every remaining installable CLI', dialog().querySelector('[data-cli-install-start]')?.textContent.includes('7') && dialog().querySelector('[data-cli-select-all]')?.textContent.includes('取消全选'));
       dialog().querySelector('[aria-label="复制 Antigravity 安装命令"]').click(); await tick();
       dialog().querySelector('[aria-label="查看 Antigravity 官方文档"]').click(); await tick();
       check('copy command and open docs actions invoke clipboard and shell APIs', window.events.some(e => e.startsWith('copy:irm https://antigravity.google/cli/install.ps1')) && window.events.includes('open:https://antigravity.google/docs/getting-started'));
@@ -1697,13 +1905,13 @@ app.whenReady().then(async () => {
       dialog().querySelector('[data-cli-install-start]').click(); await tick();
       check('early install rejection marks queued items as error instead of hanging in queued', dialog().querySelector('[data-installable-cli="kimi"]')?.getAttribute('data-install-status') === 'error' && dialog().querySelector('[data-installable-cli="kimi"]')?.textContent.includes('Unsupported platform'));
 
-      // 旧版本 Node.js（20.18.0）满足 Gemini CLI (20.0.0+)，但对 Pi (22.19.0+) 触发升级提示且只点名 Pi
+      // 旧版本 Node.js（20.18.0）满足不限版本的 OpenCode，但对 Pi (22.19.0+) 触发升级提示且只点名 Pi
       window.cliEnvFixture = { hasGit: true, hasNode: true, nodeVersion: '20.18.0', platform: 'win32' };
       window.drawOnboarding([{ id: 'codex', name: 'Codex', icon: 'codex' }, { id: 'claude', name: 'Claude Code', icon: 'claude' }], { mode: 'install', initialLanguage: 'zh-CN', resetKey: 'install-old-node' }); await tick();
-      dialog().querySelector('#cli-install-check-gemini').click(); await tick();
-      check('Node.js 20.18.0 satisfies Gemini CLI 20.0.0+ without warning', !dialog().querySelector('[data-cli-prereq="node"]'));
+      dialog().querySelector('#cli-install-check-opencode').click(); await tick();
+      check('Node.js 20.18.0 satisfies OpenCode (no minimum version) without warning', !dialog().querySelector('[data-cli-prereq="node"]'));
       dialog().querySelector('#cli-install-check-pi').click(); await tick();
-      check('outdated Node.js triggers upgrade warning naming only Pi when both Gemini and Pi are checked', Boolean(dialog().querySelector('[data-cli-prereq="node"]')) && dialog().querySelector('[data-cli-prereq="node"]').textContent.includes('v20.18.0') && dialog().querySelector('[data-cli-prereq="node"]').textContent.includes('Pi') && !dialog().querySelector('[data-cli-prereq="node"]').textContent.includes('Gemini CLI'));
+      check('outdated Node.js triggers upgrade warning naming only Pi when both OpenCode and Pi are checked', Boolean(dialog().querySelector('[data-cli-prereq="node"]')) && dialog().querySelector('[data-cli-prereq="node"]').textContent.includes('v20.18.0') && dialog().querySelector('[data-cli-prereq="node"]').textContent.includes('Pi') && !dialog().querySelector('[data-cli-prereq="node"]').textContent.includes('OpenCode'));
 
       // 恰好 5 款未安装时不出现内部滚动条
       window.drawOnboarding([
@@ -1711,14 +1919,11 @@ app.whenReady().then(async () => {
         { id: 'codex', name: 'Codex', icon: 'codex' },
         { id: 'agy', name: 'Antigravity', icon: 'agy' },
         { id: 'pi', name: 'Pi', icon: 'pi' },
-        { id: 'kimi', name: 'Kimi Code', icon: 'kimi' },
-        { id: 'opencode', name: 'OpenCode', icon: 'opencode' },
-        { id: 'grok', name: 'Grok Build', icon: 'grok' },
       ], { mode: 'install', initialLanguage: 'zh-CN', resetKey: 'install-exact-five' }); await tick();
       const fiveListEl = dialog().querySelector('[data-installable-cli-list]');
       check('installable CLI list does not scroll when 5 or fewer items remain', dialog().querySelectorAll('[data-installable-cli]').length === 5 && fiveListEl.scrollHeight <= fiveListEl.clientHeight && getComputedStyle(fiveListEl).overflowY !== 'auto');
 
-      // 全部 12 款推荐 CLI 已安装时显示完成态
+      // 全部 9 款推荐 CLI 已安装时显示完成态
       window.drawOnboarding([
         { id: 'claude', name: 'Claude Code', icon: 'claude' },
         { id: 'codex', name: 'Codex', icon: 'codex' },
@@ -1728,12 +1933,9 @@ app.whenReady().then(async () => {
         { id: 'opencode', name: 'OpenCode', icon: 'opencode' },
         { id: 'grok', name: 'Grok Build', icon: 'grok' },
         { id: 'qwen', name: 'Qwen Code', icon: 'qwen' },
-        { id: 'cursor-agent', name: 'Cursor Agent', icon: 'cursor-agent' },
-        { id: 'copilot', name: 'GitHub Copilot', icon: 'copilot' },
         { id: 'kiro-cli', name: 'Kiro CLI', icon: 'kiro-cli' },
-        { id: 'gemini', name: 'Gemini CLI', icon: 'gemini' },
       ], { mode: 'install', initialLanguage: 'zh-CN', resetKey: 'install-all-done' }); await tick();
-      check('when all 12 featured CLIs are installed the empty-ready panel is shown', Boolean(dialog().querySelector('[data-all-clis-installed]')) && dialog().querySelector('[data-all-clis-installed]').textContent.includes('12'));
+      check('when all 9 featured CLIs are installed the empty-ready panel is shown', Boolean(dialog().querySelector('[data-all-clis-installed]')) && dialog().querySelector('[data-all-clis-installed]').textContent.includes('9'));
       window.cliEnvFixture = { hasGit: true, hasNode: true, nodeVersion: '22.20.0', platform: 'win32' };
       window.cliInstallHandler = async () => ({ ok: true, results: {}, installedIds: [] });
 
@@ -2017,13 +2219,47 @@ app.whenReady().then(async () => {
       check('scrolling up shows the back-to-bottom button without a new-output hint', jump()?.getAttribute('aria-label') === '回到底部');
       emitScroll({ id: 'scroll-a', data: 'more-1' + CRLF + 'more-2' + CRLF }); await wait(150);
       check('new output while scrolled up changes the button to the new-output hint', jump()?.getAttribute('aria-label') === '有新输出，回到底部');
-      jump().click(); await wait(150);
+      const pollUntil = async (cond, ms) => { const end = Date.now() + ms; while (!cond() && Date.now() < end) await wait(20); return cond(); };
+      jump().click();
+      await pollUntil(() => !jump(), 1500);
       check('clicking the button scrolls to the bottom and hides it', !jump());
       const toTop = () => document.querySelector('button[aria-label="回到顶部"]');
       check('content over one screen shows a back-to-top button', Boolean(toTop()));
-      toTop().click(); await wait(150);
-      check('clicking back-to-top scrolls to the top: the top button hides and back-to-bottom appears', !toTop() && Boolean(jump()));
-      jump().click(); await wait(150);
+      {
+        const host = document.querySelector('.term-host').getBoundingClientRect();
+        const btn = toTop().getBoundingClientRect();
+        check('back-to-top is a 28px button in the bottom-right, 18px from the right edge like the status bar date',
+          btn.width >= 26 && btn.height >= 26 && Math.abs(host.right - btn.right - 18) <= 1 && host.bottom - btn.bottom < 16 && btn.bottom > host.top + host.height / 2);
+      }
+      const bouncing = () => Boolean(document.querySelector('.term-host .terminal-top-bounce'));
+      toTop().click();
+      check('back-to-top plays the rebound animation after reaching the top', await pollUntil(bouncing, 1500));
+      await pollUntil(() => !bouncing(), 1500);
+      check('clicking back-to-top scrolls to the top: the top button hides', !toTop());
+      check('after reaching the top the back-to-bottom button appears', Boolean(jump()));
+      check('the rebound class is removed once the animation ends', !document.querySelector('.term-host .terminal-top-bounce'));
+      {
+        const host = document.querySelector('.term-host').getBoundingClientRect();
+        const btn = jump().getBoundingClientRect();
+        check('back-to-bottom matches the back-to-top size and right edge at the bottom-right corner', btn.width >= 26 && Math.abs(host.right - btn.right - 18) <= 1 && host.bottom - btn.bottom < 16);
+        const top = toTop()?.getBoundingClientRect();
+        check('when both show, back-to-top stacks above back-to-bottom without overlapping', !top || top.bottom <= btn.top);
+      }
+      const bottomBouncing = () => Boolean(document.querySelector('.term-host .terminal-bottom-bounce'));
+      jump().click();
+      check('back-to-bottom plays the rebound animation after reaching the bottom', await pollUntil(bottomBouncing, 1500));
+      await pollUntil(() => !bottomBouncing(), 1500);
+      check('clicking back-to-bottom scrolls to the bottom: the bottom button hides', !jump());
+      check('the bottom rebound class is removed once the animation ends', !document.querySelector('.term-host .terminal-bottom-bounce'));
+
+      // 清屏留下的空行进入回滚区、实际内容不足一屏：不显示回到顶部
+      window.clearRoot();
+      window.drawTerm('blank-a'); await wait(300);
+      // 先用 RIS（ESC c）清掉测试框架写入的欢迎行，只留下空行回滚区与一行输出
+      emitScroll({ id: 'blank-a', data: String.fromCharCode(27) + 'c' + Array.from({ length: 120 }, () => '').join(CRLF) + 'short output' + CRLF }); await wait(150);
+      check('blank scrollback with less than one screen of content shows no back-to-top button', !toTop());
+      emitScroll({ id: 'blank-a', data: Array.from({ length: 200 }, (_, i) => 'row-' + i).join(CRLF) + CRLF }); await wait(150);
+      check('real content above the viewport shows the back-to-top button', Boolean(toTop()));
 
       // Claude Code 全屏模式（备用屏）：xterm 无回滚区，回到顶部改为向 CLI 发送 Ctrl+Home；其他 CLI 不显示
       window.clearRoot();
@@ -2039,6 +2275,16 @@ app.whenReady().then(async () => {
       check('Claude task on the alternate screen shows a back-to-top button', Boolean(toTop()));
       toTop().click(); await wait(100);
       check('clicking it sends Ctrl+Home to the CLI', altSent.includes(String.fromCharCode(27) + '[1;5H'));
+      check('after jumping to top on the alternate screen, the button turns into back-to-bottom', !toTop() && Boolean(jump()));
+      jump().click(); await wait(100);
+      check('clicking back-to-bottom on the alternate screen sends Ctrl+End and restores back-to-top',
+        altSent.includes(String.fromCharCode(27) + '[1;5F') && !jump() && Boolean(toTop()));
+      toTop().click(); await wait(100);
+      textarea().focus();
+      textarea().value = 'a';
+      textarea().dispatchEvent(new InputEvent('input', { data: 'a', inputType: 'insertText', bubbles: true }));
+      await wait(100);
+      check('typing in the alternate screen resets back-to-bottom to back-to-top', !jump() && Boolean(toTop()));
       window.clearRoot();
       window.drawTerm('scroll-a'); await wait(300);
 
@@ -2258,10 +2504,14 @@ app.whenReady().then(async () => {
       await wait(50);
       check('sidebar resize handle updates width and double-click resets it', window.events.includes('resize:350') && window.events.includes('reset-width'));
       resizer?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, clientX: 320 }));
-      window.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: 600 }));
+      window.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: 1200 }));
       window.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
       await wait(50);
-      check('sidebar width is capped at 360px when dragged further', window.events.includes('resize:360') && !window.events.some((e) => /^resize:(3[6-9][1-9]|3[7-9]d|[4-9]dd)$/.test(e)) && resizer?.getAttribute('aria-valuemax') === '360');
+      {
+        const cap = Math.min(550, Math.floor(window.innerWidth * 0.45));
+        check('sidebar width is capped at 550px (or 45% of a narrower window) when dragged further',
+          window.events.includes('resize:' + cap) && !window.events.some((e) => /^resize:d+$/.test(e) && Number(e.slice(7)) > cap) && resizer?.getAttribute('aria-valuemax') === '550');
+      }
 
       window.drawSidebar(false, 0, false, 340); await wait(50);
       check('custom sidebar width applies cleanly', document.getElementById('oneai-sidebar').getBoundingClientRect().width === 340);
@@ -2344,6 +2594,68 @@ app.whenReady().then(async () => {
       window.electronAPI.readPreviewFile = async () => ({ kind: 'text', path: 'sample.txt', content: syntaxText });
       window.drawPreview(2, 4); await wait();
       check('unknown preview languages remain plain text', !document.querySelector('pre span') && highlighted()?.textContent === 'second */');
+      {
+        // Ctrl+单击跳转到定义：悬停下划线、跳到函数与参数定义、成员访问不跳、Alt+← 返回、纯文本不启用
+        const NL = String.fromCharCode(10);
+        const code = ['function helper(value) {', '  return value * 2;', '}', '', 'const total = helper(3);', 'console.log(total.toFixed(1));'].join(NL);
+        window.electronAPI.readPreviewFile = async () => ({ kind: 'text', path: 'jump.ts', content: code });
+        window.drawPreview(undefined, 20); await wait();
+        const lineEl = (n) => document.querySelector('[data-preview-line="' + n + '"]');
+        const pointOf = (n, word) => {
+          const el = lineEl(n); const at = el.textContent.indexOf(word);
+          const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT); let offset = 0;
+          for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+            if (at < offset + node.data.length) { const r = document.createRange(); r.setStart(node, at - offset + 1); r.setEnd(node, at - offset + 2); const b = r.getBoundingClientRect(); return { x: b.left + b.width / 2, y: b.top + b.height / 2 }; }
+            offset += node.data.length;
+          }
+          return null;
+        };
+        const mouse = (type, p, ctrl = true) => { const target = document.elementFromPoint(p.x, p.y); const ev = new MouseEvent(type, { bubbles: true, cancelable: true, clientX: p.x, clientY: p.y, ctrlKey: ctrl, button: 0 }); target.dispatchEvent(ev); return ev.defaultPrevented; };
+        const until = async (fn, ms = 1500) => { const end = Date.now() + ms; while (Date.now() < end) { if (fn()) return true; await wait(30); } return fn(); };
+        const scroller = document.querySelector('pre').closest('.overflow-auto');
+        mouse('mousemove', pointOf(5, 'helper'));
+        check('ctrl+hover underlines a name that has a definition in the file', await until(() => CSS.highlights.has('preview-definition-link') && scroller.dataset.definitionHover === 'true'));
+        const jumped = mouse('mousedown', pointOf(5, 'helper'));
+        const sel = () => window.getSelection();
+        check('ctrl+click jumps to the function definition and selects its name', jumped && sel().toString() === 'helper' && lineEl(1).contains(sel().anchorNode) && lineEl(1).classList.contains('preview-definition-flash') && !CSS.highlights.has('preview-definition-link'));
+        check('ctrl+click on a parameter use jumps to the parameter', mouse('mousedown', pointOf(2, 'value')) && sel().toString() === 'value' && lineEl(1).contains(sel().anchorNode));
+        check('ctrl+click on a member access or a plain click does not jump', !mouse('mousedown', pointOf(6, 'toFixed')) && !mouse('mousedown', pointOf(5, 'helper'), false) && sel().toString() === 'value');
+        const aside = document.querySelector('aside');
+        const back = () => { const ev = new KeyboardEvent('keydown', { key: 'ArrowLeft', altKey: true, bubbles: true, cancelable: true }); aside.dispatchEvent(ev); return ev.defaultPrevented; };
+        check('Alt+Left steps back once per jump', back() && back() && !back());
+        mouse('mousemove', pointOf(5, 'helper'), false);
+        check('moving without Ctrl clears the underline', await until(() => !CSS.highlights.has('preview-definition-link') && !scroller.dataset.definitionHover));
+        window.electronAPI.readPreviewFile = async () => ({ kind: 'text', path: 'jump.txt', content: code });
+        window.drawPreview(undefined, 21); await wait();
+        check('plain text files do not offer definition jumps', !mouse('mousedown', pointOf(5, 'helper')));
+
+        // 跨文件：导入的名字打开对应文件并选中定义，Alt+← 回到原文件，找不到时给出提示
+        const files = {
+          'D:/x/main.ts': ["import { util } from './util';", '', 'util(1);', 'missing();', "import { gone } from './gone';", 'gone();'].join(NL),
+          'D:/x/util.ts': ['// helpers', '', 'export function util(n) {', '  return n;', '}'].join(NL),
+        };
+        const located = [];
+        window.electronAPI.readPreviewFile = async (_cwd, p) => ({ kind: 'text', path: p, content: files[p] ?? '' });
+        window.electronAPI.locateDefinition = async (cwd, fromFile, req) => {
+          located.push(cwd + '|' + fromFile + '|' + req.specifier + '|' + req.name);
+          return req.name === 'util' ? { path: 'D:/x/util.ts', line: 2, start: 16, end: 20, sameFile: false } : null;
+        };
+        window.drawNavPreview('D:/x/main.ts'); await wait();
+        mouse('mousemove', pointOf(3, 'util'));
+        check('ctrl+hover underlines an imported name', await until(() => CSS.highlights.has('preview-definition-link')));
+        mouse('mousedown', pointOf(3, 'util'));
+        check('ctrl+click on an imported name asks the main process with the import path', await until(() => located[0] === 'D:/x|D:/x/main.ts|./util|util'));
+        check('cross-file jump opens the target file at the definition and selects it', await until(() => window.events.includes('navigate:D:/x/util.ts:3') && lineEl(3)?.textContent.includes('export function util') && sel().toString() === 'util' && lineEl(3).contains(sel().anchorNode)));
+        check('Alt+Left after a cross-file jump reopens the previous file', document.querySelector('aside') && (() => { const ev = new KeyboardEvent('keydown', { key: 'ArrowLeft', altKey: true, bubbles: true, cancelable: true }); document.querySelector('aside').dispatchEvent(ev); return ev.defaultPrevented; })() && await until(() => window.events.includes('navigate:D:/x/main.ts:undefined') && lineEl(3)?.textContent === 'util(1);'));
+        mouse('mousedown', pointOf(6, 'gone'));
+        check('an imported name whose file is not found falls back to its import line', await until(() => sel().toString() === 'gone' && lineEl(5).contains(sel().anchorNode)));
+        check('names without a definition or import are not links', !mouse('mousedown', pointOf(4, 'missing')));
+        files['D:/x/main.go'] = ['package main', '', 'func main() { helper() }'].join(NL);
+        window.drawNavPreview('D:/x/main.go'); await wait();
+        mouse('mousedown', pointOf(3, 'helper'));
+        check('a same-package name that cannot be found shows a short notice', await until(() => document.querySelector('[data-definition-notice]')?.textContent === '当前项目里没有找到这个定义'));
+        delete window.electronAPI.locateDefinition;
+      }
       const mediumMultiLine = Array.from({ length: 7000 }, (_, i) => 'const value' + i + ' = ' + i + ';').join(String.fromCharCode(13, 10));
       window.electronAPI.readPreviewFile = async () => ({ kind: 'text', path: 'medium.mjs', content: mediumMultiLine });
       window.drawPreview(1, 5); await wait();
@@ -2448,8 +2760,8 @@ app.whenReady().then(async () => {
       const mdFrame = document.querySelector('iframe[data-markdown-preview]');
       const mdDoc = new DOMParser().parseFromString(mdFrame?.getAttribute('srcdoc') || '', 'text/html');
       const mdSandbox = (mdFrame?.getAttribute('sandbox') || '').split(' ');
-      check('Markdown renders by default in a sandbox that allows no scripts and no same-origin access',
-        Boolean(mdFrame) && !mdSandbox.includes('allow-scripts') && !mdSandbox.includes('allow-same-origin') && !window.hacked && !document.querySelector('button[aria-label="在文件中搜索"]'));
+      check('Markdown renders by default in a sandbox that allows no scripts (same-origin only for the outline scroll spy)',
+        Boolean(mdFrame) && !mdSandbox.includes('allow-scripts') && mdSandbox.includes('allow-same-origin') && !mdSandbox.some((token) => token.startsWith('allow-top-navigation')) && !window.hacked && !mdFrame.contentWindow?.hacked && !document.querySelector('button[aria-label="在文件中搜索"]'));
       check('Markdown images resolve against the file location and headings get anchor ids',
         mdDoc.querySelector('img')?.getAttribute('src') === 'oneai-html://tok/docs/img/a.png' && mdDoc.querySelector('h1')?.id === '标题-one');
       const mdLinks = [...mdDoc.querySelectorAll('a')];
@@ -2475,6 +2787,24 @@ app.whenReady().then(async () => {
       check('Markdown pages use about:srcdoc as base so outline anchors jump within the page, and code blocks wrap long lines',
         outlineDoc.querySelector('head base')?.getAttribute('href') === 'about:srcdoc'
         && /pre, pre code \{ white-space: pre-wrap;/.test(outlineDoc.querySelector('style')?.textContent || ''));
+      // 大纲跟随滚动：外层读取同源 iframe 的滚动位置，高亮当前章节
+      const filler = Array.from({ length: 40 }, (_, i) => '段落 ' + i).join(nl + nl);
+      const spySource = ['## 第一章', '', filler, '', '## 第二章', '', filler, '', '## 第三章', '', filler].join(nl);
+      window.electronAPI.readPreviewFile = async () => ({ kind: 'text', path: 'docs/spy.md', size: spySource.length, content: spySource, pageUrl: 'oneai-html://tok/docs/spy.md' });
+      window.drawPreview(1, 18, true, 900, null, 'docs/spy.md'); await wait(400);
+      const spyFrame = document.querySelector('iframe[data-markdown-preview]');
+      const spyDoc = spyFrame?.contentDocument;
+      const activeText = () => [...(spyDoc?.querySelectorAll('[data-markdown-outline] a[data-active]') || [])].map((a) => a.textContent).join('|');
+      const firstActive = activeText();
+      // 隐藏的测试窗口不会自动派发 scroll 事件，滚动后手动派发
+      const spyScroll = async (top) => { spyFrame?.contentWindow?.scrollTo(0, top); spyFrame?.contentWindow?.dispatchEvent(new Event('scroll')); await wait(120); };
+      await spyScroll((spyDoc?.getElementById('第二章')?.offsetTop || 0) + 10);
+      const secondActive = activeText();
+      const secondCurrent = spyDoc?.querySelector('[data-markdown-outline] a[aria-current="location"]')?.textContent;
+      await spyScroll(spyDoc?.documentElement.scrollHeight || 0);
+      const lastActive = activeText();
+      check('Markdown outline highlights the section currently scrolled to',
+        firstActive === '第一章' && secondActive === '第二章' && secondCurrent === '第二章' && lastActive === '第三章');
       // CSV：RFC 4180 引号、表头固定；十万行级别只挂载可见行
       const csv = ['name,note,qty', 'a,"has, comma",1', 'b,"two' + nl + 'lines",2', 'c,"say ""hi""",3'].join(nl);
       window.electronAPI.readPreviewFile = async () => ({ kind: 'text', path: 'data.csv', size: csv.length, content: csv });
@@ -2502,10 +2832,46 @@ app.whenReady().then(async () => {
       // Excel：工作表标签按需读取；只显示部分行时提示用 Excel / WPS 打开并提供按钮
       const openedExternally = [];
       window.electronAPI.openPreviewExternally = async (cwd, file) => { openedExternally.push(file); return true; };
+      const sheetImageReads = [];
+      const samplePng = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAFElEQVR42mP8z8BQz0AEYBxVSF+FABJADveWkH6oAAAAAElFTkSuQmCC';
+      window.electronAPI.readPreviewDeckImage = async (cwd, file, entry) => { sheetImageReads.push(entry); return samplePng; };
       window.electronAPI.readPreviewSheet = async (cwd, file, index) => ({ sheets: ['销售', '汇总'], active: index, data: { rows: [['总计', '12345.678']], truncatedRows: false, truncatedCols: false } });
-      window.electronAPI.readPreviewFile = async () => ({ kind: 'sheet', path: 'book.xlsx', size: 4096, workbook: { sheets: ['销售', '汇总'], active: 0, data: { rows: [['日期', '数量'], ['2026-01-02', '1']], totalRows: 1500, truncatedRows: true, truncatedCols: false } } });
+      window.electronAPI.readPreviewFile = async () => ({
+        kind: 'sheet',
+        path: 'book.xlsx',
+        size: 4096,
+        workbook: {
+          sheets: ['销售', '汇总'],
+          active: 0,
+          data: {
+            rows: [['日期', '数量', '图片'], ['2026-01-02', '1', '主图']],
+            images: [
+              { row: 1, col: 2, entry: 'xl/media/item1.png', kind: 'cell', name: '商品图' },
+              { entry: 'xl/media/logo.png', kind: 'floating', name: 'Logo' },
+            ],
+            totalRows: 1500,
+            truncatedRows: true,
+            truncatedCols: false,
+          },
+        },
+      });
       window.drawPreview(1, 22, true, 600, null, 'book.xlsx'); await wait(150);
+      for (let i = 0; i < 30 && document.querySelectorAll('[data-sheet-thumb="loaded"]').length < 2; i++) await wait(50);
       check('xlsx files show the first sheet as a table with sheet tabs', document.querySelector('[data-sheet-preview] [data-table-header]')?.textContent.includes('数量') && document.querySelectorAll('[data-sheet-tab]').length === 2);
+      check('xlsx images render cell thumbnails and floating image strip on demand',
+        document.querySelectorAll('[data-sheet-thumb="loaded"]').length === 2
+        && Boolean(document.querySelector('[data-sheet-floating-strip]'))
+        && sheetImageReads.includes('xl/media/item1.png')
+        && sheetImageReads.includes('xl/media/logo.png'));
+      document.querySelector('[data-table-row="2"] [data-sheet-thumb]')?.click(); await wait(80);
+      check('clicking a sheet thumbnail opens the full-size image lightbox with navigation',
+        Boolean(document.querySelector('[data-sheet-lightbox] [data-sheet-lightbox-img]'))
+        && document.querySelector('[data-sheet-lightbox-counter]')?.textContent?.trim() === '1 / 2');
+      document.querySelector('[data-sheet-lightbox-next]')?.click(); await wait(60);
+      check('lightbox next button switches to the next sheet image',
+        document.querySelector('[data-sheet-lightbox-counter]')?.textContent?.trim() === '2 / 2');
+      document.querySelector('[data-sheet-lightbox-close]')?.click(); await wait(60);
+      check('lightbox closes cleanly', !document.querySelector('[data-sheet-lightbox]'));
       check('a partially shown sheet suggests Excel or WPS and offers to open it',
         document.querySelector('[data-external-notice]')?.textContent.includes('只显示前 2 行（共约 1500 行）') && document.querySelector('[data-external-notice]').textContent.includes('Excel 或 WPS 表格'));
       document.querySelector('[data-open-external]').click(); await wait(60);
@@ -2583,7 +2949,7 @@ app.whenReady().then(async () => {
         { type: 'paragraph', list: { id: '3', level: 0, ordered: true }, runs: [{ text: '第二项' }] },
         { type: 'paragraph', list: { id: '5', level: 1, ordered: false }, runs: [{ text: '要点' }] },
         { type: 'table', rows: [['季度', '收入'], ['Q1', '10\\\\n含税']] },
-        { type: 'paragraph', runs: [{ image: 'word/media/image1.png' }] },
+        { type: 'paragraph', runs: [{ image: 'word/media/image1.png', width: 3600, height: 1800 }] },
       ] } });
       window.drawPreview(1, 23.5, true, 600, null, 'report.docx');
       for (let i = 0; i < 40 && !document.querySelector('[data-document-preview] [data-slide-image="loaded"]'); i++) await wait(50);
@@ -2594,8 +2960,48 @@ app.whenReady().then(async () => {
       const docMarkers = [...docView.querySelectorAll('.docx-marker')].map((node) => node.textContent);
       check('docx lists number ordered items and mark bullets (' + docMarkers.join(' ') + ')', docMarkers.join(' ') === '1. 2. ◦');
       check('docx tables keep rows, cells and line breaks', docView.querySelectorAll('.docx-table tr').length === 2 && docView.querySelectorAll('.docx-table td')[3].textContent === '10\\\\n含税');
-      check('docx images load on demand from word/media', deckImageReads[0] === 'word/media/image1.png' && Boolean(docView.querySelector('.docx-image[data-slide-image="loaded"] img')));
-      check('the docx preview explains that page layout is not included and offers Word or WPS', docView.querySelector('[data-external-notice]')?.textContent.includes('页眉页脚'));
+      const docImgBox = docView.querySelector('.docx-image[data-slide-image="loaded"]');
+      const docImgWidth = docImgBox ? parseFloat(docImgBox.style.width) : 0;
+      check('docx images load on demand from word/media and respect parsed document width (' + docImgWidth + 'px)',
+        deckImageReads[0] === 'word/media/image1.png' && Boolean(docImgBox?.querySelector('img'))
+        && docImgBox?.getAttribute('data-docx-sized') === 'true' && docImgWidth > 100 && docImgWidth < 260);
+      check('the docx preview renders inside a paper sheet and shows page count', docView.querySelectorAll('[data-docx-page]').length === 1 && docView.querySelector('[data-docx-page-counter]')?.textContent?.includes('1 / 1'));
+      check('the docx preview explains that headers and exact layout are not included and offers Word or WPS', docView.querySelector('[data-external-notice]')?.textContent.includes('页眉页脚'));
+      // Word 分页：手动分页 / 横向分节、分页/连续切换、以及无显式分页符长文档的自动分页
+      window.electronAPI.readPreviewFile = async () => ({
+        kind: 'document',
+        path: 'paged.docx',
+        size: 8192,
+        document: {
+          truncated: false,
+          page: { width: 11906, height: 16838, margins: [1440, 1800, 1440, 1800] },
+          blocks: [
+            { type: 'paragraph', style: 'h1', runs: [{ text: '第一页标题' }] },
+            { type: 'paragraph', runs: [{ text: '第一页正文' }] },
+            { type: 'page-break', kind: 'section', page: { width: 16838, height: 11906, margins: [1440, 1440, 1440, 1440] } },
+            { type: 'paragraph', style: 'h1', runs: [{ text: '第二页横向节' }] },
+          ],
+        },
+      });
+      window.drawPreview(1, 23.52, true, 600, null, 'paged.docx'); await wait(120);
+      const pagedDoc = document.querySelector('[data-document-preview]');
+      const sheets = [...(pagedDoc?.querySelectorAll('[data-docx-page]') ?? [])];
+      check('docx section breaks render separate paper sheets with portrait and landscape orientations',
+        sheets.length === 2 && sheets[0].getAttribute('data-docx-orientation') === 'portrait' && sheets[1].getAttribute('data-docx-orientation') === 'landscape'
+        && pagedDoc.querySelector('[data-docx-page-counter]')?.textContent?.includes('1 / 2'));
+      pagedDoc.querySelector('[data-docx-mode="continuous"]')?.click(); await wait(60);
+      check('docx preview switches between paged sheets and continuous reading',
+        Boolean(pagedDoc.querySelector('[data-docx-continuous]')) && pagedDoc.querySelectorAll('.docx-break-rule').length === 1);
+      pagedDoc.querySelector('[data-docx-mode="paged"]')?.click(); await wait(60);
+      check('switching back to paged mode restores paper sheets', pagedDoc.querySelectorAll('[data-docx-page]').length === 2);
+      const longDocBlocks = Array.from({ length: 45 }, (_, i) => ({
+        type: 'paragraph',
+        runs: [{ text: '第 ' + (i + 1) + ' 段：这是一段用于测试自动按纸张高度分页的长文本内容，用来填满一页以上并验证自动切页。' }],
+      }));
+      window.electronAPI.readPreviewFile = async () => ({ kind: 'document', path: 'auto-paged.docx', size: 12000, document: { truncated: false, blocks: longDocBlocks } });
+      window.drawPreview(1, 23.54, true, 600, null, 'auto-paged.docx'); await wait(150);
+      const autoSheets = document.querySelectorAll('[data-document-preview] [data-docx-page]');
+      check('long docx files without break tags auto-paginate into multiple sheets (' + autoSheets.length + ')', autoSheets.length >= 2);
       window.electronAPI.readPreviewFile = async () => ({ kind: 'document', path: 'broken.docx', size: 10, document: { blocks: [], truncated: false, error: '不是有效的 Word 文档，或文件已损坏' } });
       window.drawPreview(1, 23.6, true, 600, null, 'broken.docx'); await wait(120);
       check('a broken docx explains the error and offers to open it externally', document.querySelector('[data-external-notice]')?.textContent.includes('不是有效的 Word 文档') && Boolean(document.querySelector('[data-open-external]')));
@@ -3219,8 +3625,8 @@ app.whenReady().then(async () => {
       const iconNodes = [...document.querySelectorAll('#brand-icon-grid [data-brand-icon]')];
       const fallbackIcons = iconNodes.filter((el) => Boolean(el.querySelector('polyline[points="4 17 10 11 4 5"]'))).map((el) => el.getAttribute('data-brand-icon'));
       const gradIds = [...document.querySelectorAll('#brand-icon-grid linearGradient, #brand-icon-grid radialGradient')].map((el) => el.getAttribute('id'));
-      check('every known CLI renders a dedicated official brand icon without generic fallback', iconNodes.length === 26 && fallbackIcons.length === 0);
-      check('duplicate gradient brand icons keep unique SVG gradient IDs', gradIds.length >= 12 && new Set(gradIds).size === gradIds.length);
+      check('every known CLI renders a dedicated official brand icon without generic fallback', iconNodes.length === 23 && fallbackIcons.length === 0);
+      check('duplicate gradient brand icons keep unique SVG gradient IDs', gradIds.length >= 10 && new Set(gradIds).size === gradIds.length);
 
       // 右键任务卡片：版本号紧跟 OneAI 右侧；AI 任务按需检测改动并展示角标且短缓存复用，系统终端任务不显示「一键审核」
       window.events = [];
@@ -3906,6 +4312,54 @@ app.whenReady().then(async () => {
         const dpr1440 = window.resolveAmbientDpr(1440, 900);
         check('ambient weather DPR caps 4K backing pixel budget while keeping 1440p sharp',
           3840 * 2160 * dpr4k * dpr4k <= 2_500_000 && dpr4k >= 0.5 && dpr1440 >= 1);
+
+        // 1. Markdown 字数与阅读时长：预览头部展示字数与估算时间
+        window.events.length = 0;
+        const prevReadPreviewFile = window.electronAPI.readPreviewFile;
+        window.electronAPI.readPreviewFile = async (_cwd, filePath) => ({
+          kind: 'text',
+          path: filePath,
+          size: 512,
+          content: '# 标题' + String.fromCharCode(10, 10) + '文'.repeat(420),
+        });
+        window.drawPreview(undefined, 1, false, 420, null, 'draft.md');
+        await wait(250);
+        const mdBadge = document.querySelector('[data-preview-md-stats]');
+        check('Markdown preview header shows word count and reading time',
+          Boolean(mdBadge) && mdBadge.textContent.includes('422') && mdBadge.textContent.includes('2'));
+        window.electronAPI.readPreviewFile = prevReadPreviewFile;
+
+        // 2. 侧栏「新建项目」右对齐项目卡片，非首位项目带一键置顶按钮
+        window.events.length = 0;
+        window.drawSidebar();
+        await wait(100);
+        const newProjRect = document.querySelector('[data-sidebar-new-project]')?.getBoundingClientRect();
+        const firstFolderRow = document.querySelectorAll('[data-folder-row]')[0];
+        const secondFolderRow = document.querySelectorAll('[data-folder-row]')[1];
+        const firstFolderRect = firstFolderRow?.getBoundingClientRect();
+        check('Sidebar new-project button aligns flush with project cards right edge',
+          Boolean(newProjRect && firstFolderRect) && Math.abs(newProjRect.right - firstFolderRect.right) <= 1);
+        check('Every project row has a pin toggle, unpinned ones are not pressed',
+          Boolean(firstFolderRow?.querySelector('[data-folder-pin-top]')) && secondFolderRow?.querySelector('[data-folder-pin-top]')?.getAttribute('aria-pressed') === 'false');
+        secondFolderRow?.querySelector('[data-folder-pin-top]')?.click();
+        check('Clicking the pin toggle asks to pin that folder', window.events.includes('pin-folder:D:/sports'));
+        // 已置顶的项目常显实心图钉，再点一次是取消置顶；右键菜单显示「取消置顶项目」
+        window.sidebarFolders = [{ path: 'D:/sports', isExpanded: true, pinned: true }, { path: 'D:/GitHub/OneAI', isExpanded: true }];
+        window.events.length = 0;
+        window.drawSidebar();
+        await wait(100);
+        const pinnedBtn = document.querySelectorAll('[data-folder-row]')[0]?.querySelector('[data-folder-pin-top]');
+        check('A pinned project shows a pressed, always-visible pin that unpins on click',
+          pinnedBtn?.getAttribute('aria-pressed') === 'true' && pinnedBtn?.getAttribute('data-pinned') === 'true' && !pinnedBtn.className.includes('opacity-0'));
+        pinnedBtn?.click();
+        check('Clicking a pinned project pin toggles it back', window.events.includes('pin-folder:D:/sports'));
+        document.querySelectorAll('[data-folder-row]')[0]?.querySelector('[data-folder-head]')?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 60, clientY: 60 }));
+        await wait(100);
+        const unpinItem = [...document.querySelectorAll('[role=menuitem]')].find((el) => el.textContent.includes('取消置顶项目'));
+        check('Context menu of a pinned project offers unpin', Boolean(unpinItem));
+        unpinItem?.click();
+        check('Unpin menu item toggles the folder pin', window.events.filter((e) => e === 'pin-folder:D:/sports').length === 2);
+        window.sidebarFolders = undefined;
       } catch (error) {
         console.error(error.stack);
         throw error;

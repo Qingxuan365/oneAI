@@ -1,5 +1,5 @@
 import type { CliDef, FolderEntry, GitStatusResult, TaskSession, UpdateState } from './types';
-import { folderKey, orderedTasks } from './workspaceState';
+import { folderKey, orderedTasks, taskFolder } from './workspaceState';
 import { t } from './i18n';
 
 /** 侧栏的纯逻辑：任务分组与序号、进线路径、宽度限制、更新徽标文案与审核 / 交接 Agent 排序（不依赖 React） */
@@ -54,7 +54,7 @@ export function buildTaskLeadPath(
 }
 
 export const SIDEBAR_MIN_WIDTH = 240;
-export const SIDEBAR_MAX_WIDTH = 360;
+export const SIDEBAR_MAX_WIDTH = 550;
 
 export function clampSidebarWidth(width: number, viewportWidth = window.innerWidth): number {
   const max = Math.max(SIDEBAR_MIN_WIDTH, Math.min(SIDEBAR_MAX_WIDTH, Math.floor(viewportWidth * 0.45)));
@@ -65,7 +65,7 @@ export function clampSidebarWidth(width: number, viewportWidth = window.innerWid
 export function groupTasksByFolder(folders: FolderEntry[], tasks: TaskSession[]) {
   const byFolder = new Map<string, TaskSession[]>();
   for (const task of tasks) {
-    const key = folderKey(task.cwd);
+    const key = folderKey(taskFolder(task));
     const list = byFolder.get(key);
     if (list) list.push(task);
     else byFolder.set(key, [task]);
@@ -73,6 +73,41 @@ export function groupTasksByFolder(folders: FolderEntry[], tasks: TaskSession[])
   const order = new Map<string, number>();
   orderedTasks(folders, tasks).forEach((task, index) => order.set(task.id, index + 1));
   return { taskOrder: order, tasksByFolder: byFolder };
+}
+
+/**
+ * 「待我处理」：后台有新输出还没看的任务，以及 Agent 跑完一轮、等待输入的任务；
+ * 正在查看、运行中或启动中的任务不列入。
+ * 传入 waitingSince 时按等待开始时间升序（等得最久的排最前）；未传或时间相同时，未读在前、其余按侧栏顺序。
+ */
+export function attentionTasks(
+  ordered: TaskSession[],
+  unread: ReadonlySet<string> | undefined,
+  viewingId: string | null,
+  waitingSince?: Readonly<Record<string, number>>,
+): TaskSession[] {
+  const unreadRank = new Map<string, number>();
+  let idx = 0;
+  for (const id of unread ?? []) unreadRank.set(id, idx++);
+  const orderRank = new Map(ordered.map((task, i) => [task.id, i]));
+  const items = ordered.filter((task) => {
+    if (task.id === viewingId) return false;
+    if (task.status === 'running' || task.status === 'starting') return false;
+    return unreadRank.has(task.id) || task.status === 'waiting';
+  });
+  return items.sort((a, b) => {
+    const sa = waitingSince?.[a.id];
+    const sb = waitingSince?.[b.id];
+    if (sa !== undefined && sb !== undefined && sa !== sb) return sa - sb;
+    if (sa !== undefined && sb === undefined) return -1;
+    if (sa === undefined && sb !== undefined) return 1;
+    const ua = unreadRank.get(a.id);
+    const ub = unreadRank.get(b.id);
+    if (ua !== undefined && ub !== undefined) return ua - ub;
+    if (ua !== undefined) return -1;
+    if (ub !== undefined) return 1;
+    return (orderRank.get(a.id) ?? 0) - (orderRank.get(b.id) ?? 0);
+  });
 }
 
 /** 版本号旁的更新徽标：有可用（且未被忽略）、下载中或已就绪的更新时显示 */

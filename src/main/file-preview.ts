@@ -9,7 +9,7 @@ import { t } from './i18n';
 import { grantMediaPreview, mediaKindOf } from './media-preview';
 import { archiveFormatOf, listArchive } from './archive-preview';
 import { grantHtmlPreview, isHtmlFile } from './html-preview';
-import { MAX_DECK_FILE_BYTES, MAX_WORKBOOK_FILE_BYTES, officeKindOf, previewDeck, previewWorkbook, readDeckImage } from './office-preview';
+import { DECK_IMAGE_PREFIXES, DOCX_IMAGE_PREFIXES, MAX_DECK_FILE_BYTES, MAX_WORKBOOK_FILE_BYTES, officeKindOf, previewDeck, previewWorkbook, readDeckImage, WORKBOOK_IMAGE_PREFIXES } from './office-preview';
 import { MAX_DOCUMENT_FILE_BYTES, previewDocument } from './docx-preview';
 import { externalAppKindOf } from '../shared/external-apps';
 
@@ -309,10 +309,13 @@ export function setupFilePreview() {
     if (!file) return null;
     const kind = officeKindOf(file.target);
     if (kind === 'deck' && file.size <= MAX_DECK_FILE_BYTES) {
-      return readDeckImage(file.target, file.size, file.mtimeMs, String(entry || ''), 'ppt/');
+      return readDeckImage(file.target, file.size, file.mtimeMs, String(entry || ''), DECK_IMAGE_PREFIXES);
     }
     if (kind === 'document' && file.size <= MAX_DOCUMENT_FILE_BYTES) {
-      return readDeckImage(file.target, file.size, file.mtimeMs, String(entry || ''), 'word/');
+      return readDeckImage(file.target, file.size, file.mtimeMs, String(entry || ''), DOCX_IMAGE_PREFIXES);
+    }
+    if (kind === 'workbook' && file.size <= MAX_WORKBOOK_FILE_BYTES) {
+      return readDeckImage(file.target, file.size, file.mtimeMs, String(entry || ''), WORKBOOK_IMAGE_PREFIXES);
     }
     return null;
   });

@@ -37,9 +37,11 @@ d:/GitHub/OneAI/
 │   │   ├── app-ipc.ts         # 应用级 IPC：界面语言、本机信息、CLI 检测、账号、历史会话与用量统计、资源采样开关、窗口外观
 │   │   ├── terminal-ipc.ts    # 终端会话 IPC（创建、读写、尺寸、结束、重启、当前任务），转发给 pty-manager
 │   │   ├── quota-ipc.ts       # 额度 IPC：读取、刷新与多账号列表同步
+│   │   ├── edit-context-menu.ts # 文本右键菜单：选中文字时「复制」，输入框里剪切 / 复制 / 粘贴 / 全选（页面自己处理右键时不触发）
 │   │   ├── clipboard-ipc.ts   # 剪贴板 IPC：粘贴文本 / 复制的文件 / 位图（存临时 PNG），写入纯文本；启动时清理 7 天前的粘贴截图
-│   │   ├── screenshot-ipc.ts  # 区域截图与长截图 IPC：只截 OneAI 窗口（capturePage），长截图会话、复制 / 另存为 / 存入临时目录供插入当前任务
-│   │   ├── screenshot-stitch.ts # 长截图拼接纯逻辑：逐行哈希找滚动距离、识别顶部 / 底部固定带、像素上限
+│   │   ├── definition-locate.ts # 文件预览跨文件跳转定义：按导入路径解析 TS / JS（含 tsconfig paths、再导出）、Python、Go（go.mod）、Java 的目标文件并找定义，只读任务目录内 ≤ 1 MB 的文件
+│   │   ├── screenshot-ipc.ts  # 区域截图与长截图 IPC：只截 OneAI 窗口（capturePage，空图自动重试），复制 / 另存为 / 存入临时目录供插入任务终端
+│   │   ├── screenshot-stitch.ts # 长截图拼接（纯逻辑）：逐行哈希找滚动距离，顶部与底部固定带只保留一份，有长度上限
 │   │   ├── shell-ipc.ts       # 系统外壳 IPC：打开外部链接、在资源管理器中打开或定位、选择目录与保存日志对话框
 │   │   ├── diagnostics.ts     # 卡顿诊断日志：主进程事件循环阻塞、慢 IPC、渲染进程无响应 / 崩溃，写入 userData/logs/oneai-diag.log
 │   │   ├── stall-profiler.ts  # 卡顿定位：常驻 5 ms 低频 CPU 采样、每 30 秒轮换，主线程阻塞 ≥ 800 ms 时把最耗时函数写入诊断日志并保存 stall-*.cpuprofile（最多 5 份）
@@ -48,14 +50,18 @@ d:/GitHub/OneAI/
 │   │   ├── pty-worker.ts      # 共享线程持有原生 PTY、处理输出背压；真实 Windows 回归：node scripts/check-pty.mjs
 │   │   ├── quota-service.ts   # 大模型配额、模型与推理等级、会话累计 Tokens / Cost 读取及配置热监听
 │   │   ├── system-stats.ts    # 整机 CPU / 内存 / 网速采样（网速读物理网卡，常驻 PowerShell），每 2 秒推送给底部状态栏
+│   │   ├── task-ports.ts      # 任务监听的本机端口：解析 netstat 监听行（不依赖状态列文字），沿进程快照归到任务终端根进程
+│   │   ├── task-cost.ts       # 任务花费：复用 Dashboard 的会话解析与价格表，按会话文件估算美元成本（每文件最多每分钟重算一次）
 │   │   ├── task-summary.ts    # 读取任务对应会话（Claude / Codex / Kimi 的本机会话文件）里最近一条用户消息，供侧栏任务行第二行
 │   │   ├── model-format.ts    # Claude 模型 id 转显示名（无副作用，额度与用量共用）
 │   │   ├── model-pricing.ts   # 公开模型 API 等值费率表，供 Dashboard 估算已收录模型的成本与价格覆盖率
 │   │   ├── usage-stats.ts     # 本周用量与 Dashboard 统计：流式解析 Claude Code / Codex（含 archived_sessions 与 .jsonl.zst，用 fzstd 解压）/ Antigravity（优先紧凑版 transcript.jsonl）/ Pi 本机会话记录（按文件 mtime + 大小缓存解析结果并持久化到 userData）
 │   │   ├── git-branch.ts      # 分支徽标读取 .git/HEAD，目录树通过本机 Git 列出并切换本地分支
 │   │   ├── git-commit.ts      # 目录树 Git 提交：读取仓库变更状态、单文件差异并精确提交所选文件到本地仓库
+│   │   ├── git-worktree.ts    # 任务级 Git 工作树：在仓库旁 `<仓库名>.worktrees/` 创建 `oneai/` 分支的工作树、读取相对原分支的改动量、合并回原分支（冲突自动撤销）与删除，只操作 OneAI 自己创建的工作树
 │   │   ├── git-conflicts.ts   # 只读列出未解决 Git 冲突及其合并差异
 │   │   ├── account-env.ts     # 多账号：各 CLI 的配置目录环境变量、路径校验与目录创建，只创建目录不读凭据
+│   │   ├── account-credentials.ts # 多账号凭据隔离：按 CLI 登记让凭据落在账号目录（Codex 写 cli_auth_credentials_store = "file"、Claude 设 ANTHROPIC_CONFIG_DIR），不覆盖用户设置、不登出已有登录；新增 CLI 只加一项登记
 │   │   ├── account-login.ts   # 多账号：调用 CLI 自带状态命令判断登录状态（Kimi Code 只检查凭据文件是否存在）
 │   │   ├── cli-detect.ts      # 按 PATH 检测已知 CLI（清单取自 known-clis.json）与用户自定义 CLI 是否已安装，支持刷新 Windows 注册表 PATH 与检测 Git
 │   │   ├── cli-installer.ts   # 按队列串行执行已知推荐 CLI 的官方 Windows PowerShell 安装脚本（缺少的 Git / Node.js 先用 winget 排在队首安装）、推送实时日志、支持中止并在装完刷新 PATH
@@ -86,6 +92,8 @@ d:/GitHub/OneAI/
 │   │   ├── index.cjs          # 运行时实际加载的 preload，由 vite.config.ts 复制到 dist-electron/preload/
 │   │   └── index.ts           # 同一组接口的 TS 版本，不参与构建；修改接口时须与 index.cjs 同步
 │   ├── shared/                # 主进程与渲染进程共用
+│   │   ├── definition.ts      # 文件预览跳转定义：在单个文件内按规则查找函数、类、变量、参数与 import（按缩进估算作用域），以及目标文件里的导出定义
+│   │   ├── definitionRequest.ts # 跨文件跳转：根据点击处的 import / 包限定名生成交给主进程的查找请求
 │   │   ├── types.ts           # 跨进程共享数据结构与内置主题 ID 清单（THEME_IDS）单一事实源
 │   │   ├── paths.ts           # folderKey、终端路径安全加引号与终端输出路径候选提取
 │   │   ├── i18n.ts            # 语言类型、系统语言判断与 translate()
@@ -100,17 +108,22 @@ d:/GitHub/OneAI/
 │           ├── App.tsx                   # 组合各 hook、跨模块的交互处理（新建 / 关闭 / 重启任务等）与页面布局
 │           ├── appSettings.ts            # 设置默认值、读取校验与界面缩放档位
 │           ├── shortcuts.ts              # 全局快捷键的按键判定（纯函数）
-│           ├── hooks/                    # 状态与副作用：useAppSettings / useAppearance / useAppUpdate / useConfirmDialog / useWorkReminder / usePersistentState / useWorkspace / useSessions / useQuotas / useSessionHistory / useGitBranches / useTaskSummaries / useTitleBarOverlay / useShortcuts / useDashboardStats / useProjectTreeCache / useProjectGit / useProjectSearch / useTreeFeedback / useAppearanceControls / useSidebarResize / useGreetingSlot / useTaskRename / useSidebarDrag / useRecentSection / useFolderGitChanges / useSidebarMenu / useReviewGitHint / useTerminalSearch / useQueuedPrompts / useCliUpdates / useScreenshot
+│           ├── hooks/                    # 状态与副作用：useAppSettings / useAppearance / useAppUpdate / useConfirmDialog / useWorkReminder / usePersistentState / useWorkspace / useSessions / useQuotas / useSessionHistory / useGitBranches / useTaskSummaries / useTitleBarOverlay / useShortcuts / useDashboardStats / useProjectTreeCache / useProjectGit / useProjectSearch / useTreeFeedback / useAppearanceControls / useSidebarResize / useGreetingSlot / useTaskRename / useSidebarDrag / useRecentSection / useFolderGitChanges / useSidebarMenu / useReviewGitHint / useTerminalSearch / useQueuedPrompts / useCliUpdates / useScreenshot / useTreePaneResize / usePreviewDefinitionJump / useTaskBusyTime / useTaskRuntimeInfo / useMotionPause / useMarkdownOutlineSpy
 │           ├── index.css                 # 语义颜色 token、各主题配色变量、通用控件类（icon-btn / btn-* / input / option）与底部状态栏容器查询断点
 │           ├── themes.ts                 # 主题明暗基调与设置页主题选项（浅 / 深、护眼、编辑器三组）；新增主题须同步 shared/types.ts、index.css、index.html 与 terminalThemes.ts
+│           ├── motionPause.ts            # 无人观看（窗口失焦、隐藏或 60 秒无键鼠操作）的判定：装饰性循环动画据此切到静态样式（useMotionPause 维护 <html data-motion-paused>）
 │           ├── taskStatus.ts             # 任务状态文案与圆点样式、存活态（starting / running / idle / waiting）判断
 │           ├── taskSummary.ts            # 任务行第二行支持的 CLI 与「新会话 · 时间」的格式化
+│           ├── taskMeta.ts               # 任务行第三行：工作树改动量、运行耗时与花费的格式化，以及运行耗时累加
+│           ├── taskModel.ts              # 任务行第二行右侧的模型名（与状态栏同源：Codex 取任务会话，其余取 CLI 账号额度数据）
 │           ├── clis.ts                   # 内置 CLI 定义（CliDef）、默认文件夹（本机用户主目录，由主进程提供）与检测到的额外 CLI 合并；全新安装不再预置示例任务
 │           ├── i18n.ts                   # 渲染进程多语言：t() / T() / setLanguage，文案以中文原文为键
 │           ├── customClis.ts             # 自定义 CLI：id 生成、转 CliDef、读取过滤与保存前校验
 │           ├── sidebarModel.ts           # 侧栏纯逻辑：任务按文件夹分组与序号、进线路径、宽度限制、更新徽标文案与审核 / 交接 Agent 排序
 │           ├── terminalSession.ts        # xterm 实例结构与 PTY 写入（记录用户活动），TerminalViewport 与其 hooks 共用
 │           ├── terminalBuffer.ts         # 终端缓冲区文字与链接范围、ConPTY 数据净化、xterm 安全销毁
+│           ├── screenshotTargets.ts      # 截图可发送到的其他任务：存活状态、排除当前任务、按侧栏文件夹分组
+│           ├── terminalScrollTop.ts      # 终端「回到顶部」的缓出滚动与回弹动画（减少动态效果时直接跳转）
 │           ├── terminalImeAnchor.ts      # 隐藏真实光标的 CLI（Kimi / Pi 等）的输入法候选框定位
 │           ├── terminalThemes.ts         # 各界面主题对应的 xterm 配色
 │           ├── projectTreeModel.ts       # 目录树纯逻辑：缓存结构、扁平行计算（buildFlatRows）、文件类型集合与 Git 变更标记
@@ -123,17 +136,21 @@ d:/GitHub/OneAI/
 │           ├── restReminderVoice.ts      # 工作时长休息提醒离线温柔女声播放、路径解析（1--12 小时与长时兜底）与试听控制
 │           ├── workGreeting.ts           # 工作时间段与四时段问候语计算、格式校验与时间区间预览
 │           ├── workspaceBackgrounds.ts   # 内置 6 套 macOS 风格壁纸（SVG data URL）与背景可见度 / 模糊度校验
+│           ├── homeNebula.ts             # 启动页漩涡星云的星系数据（固定种子的恒星、星云团、背景星）与取色、混色
 │           ├── previewHighlight.ts       # 文件预览语法高亮：按扩展名或文件名调用 highlight.js 分词并保留跨行作用域，跳过压缩单行与 > 1 MB 文件
 │           ├── previewViewMode.ts        # 文本文件的渲染方式（HTML 页面 / Markdown / CSV 表格）判断与切换文案
 │           ├── delimitedText.ts          # CSV / TSV 解析（RFC 4180、行列上限）与 Excel 列名
+│           ├── longScreenshot.ts         # 长截图滚轮闸门：两次截帧之间放行的滚动量不超过选区高度一半，保证相邻两帧重叠
+│           ├── markdownOutline.ts        # Markdown 预览大纲跟随滚动：当前章节判定与大纲列表的滚动位置
 │           ├── components/
-│           │   ├── Sidebar.tsx           # 左侧导航（参照 macOS 侧栏）：品牌区（居中的图标与名称、等宽版本号与更新徽标、按工作时段切换的提示语（HomeGreeting.tsx））、一行两张入口卡片（数据面板、主页）、「项目」分区（标题右侧有历史与新建项目，标题下一行显示运行中任务数）、文件夹树（Git 分支、任务）与「最近任务」分区，底栏放设置与截图两个按钮；头部、文件夹段、任务行、折叠窄条、最近任务与右键菜单在 sidebar/
-│           │   ├── ScreenshotOverlay.tsx # 区域截图遮罩：框选（遮罩与边框只画在选区外）、工具条（长截图 / 复制 / 保存 / 发送到当前任务）、长截图滚动时连续请求拼接
+│           │   ├── Sidebar.tsx           # 左侧导航（参照 macOS 侧栏）：品牌区（居中的图标与名称、等宽版本号与更新徽标、按工作时段切换的提示语（HomeGreeting.tsx））、一行两张入口卡片（数据面板、主页）、「待我处理」分区（sidebar/AttentionTasks.tsx，待查看与等待输入的任务）、「项目」分区（标题右侧有历史与新建项目，标题下一行显示运行中任务数）、文件夹树（Git 分支、任务）与「最近任务」分区，底栏放设置与截图两个按钮；头部、文件夹段、任务行、折叠窄条、最近任务与右键菜单在 sidebar/
+│           │   ├── ScreenshotOverlay.tsx # 区域截图遮罩：框选（遮罩与边框只画在选区外）、工具条（长截图 / 复制 / 保存 / 发送到当前任务或其他任务），长截图时滚轮穿透到下方内容并边滚边拼接
+│           │   ├── ScreenshotTaskMenu.tsx # 截图工具条「发送到其他任务」菜单：按文件夹分组列出其他运行中的任务
 │           │   ├── Topbar.tsx            # 顶部导航栏（侧栏开关、任务面包屑、终端工具、历史与目录树入口）
 │           │   ├── StatusBar.tsx         # 终端下方两行状态栏：上行当前任务状态、额度进度条（5h / 7d / Ctx）、模型与时钟，下行 Tokens / Cache / Cost 与系统资源
 │           │   ├── InlineQuotaText.tsx   # 状态栏额度与会话用量（分 limits / usage 两行输出，所有 CLI 共用），5h / 7d / Ctx 用进度条加百分数
 │           │   ├── SystemStatsText.tsx   # 状态栏下行右侧纯文字 CPU / GPU / 内存 / 网速，订阅 `system:stats`
-│           │   ├── HomeStart.tsx         # 没有活动任务时的启动页：项目与分支、继续上次、按 CLI 新建任务与快捷键，点阵柔光背景与徽标轨道环
+│           │   ├── HomeStart.tsx         # 没有活动任务时的启动页：项目与分支、继续上次、按 CLI 新建任务与快捷键，漩涡星云背景（HomeNebula.tsx，星系数据在 homeNebula.ts）与徽标轨道环
 │           │   ├── HomeCliUpdates.tsx    # 启动页「CLI 有新版本」列表：当前 → 最新版本、单个 / 全部更新、排队与失败重试
 │           │   ├── TerminalViewport.tsx  # xterm.js 多实例保活容器；任务第一次被选中时才创建实例，WebGL 只保留最近显示的 8 个；搜索与排队提示词在 useTerminalSearch / useQueuedPrompts，配色、缓冲区与输入法定位在 terminal*.ts
 │           │   ├── TerminalSearchBar.tsx # 终端关键字搜索栏
@@ -142,7 +159,7 @@ d:/GitHub/OneAI/
 │           │   ├── CliRadialPalette.tsx  # 文件夹「+」按钮的 CLI 径向轮盘选单（支持置顶、多账号与自定义新建）
 │           │   ├── PreviewMinimap.tsx    # 文件预览右侧的代码缩略图（canvas 绘制，滑块可点击 / 拖动；由设置 previewMinimap 控制）
 │           │   ├── MediaPreview.tsx      # 文件预览里的视频 / 音频播放与时长、分辨率信息
-│           │   ├── MarkdownPreview.tsx   # Markdown 渲染（marked + highlight.js），放在不允许脚本的沙箱 iframe 里
+│           │   ├── MarkdownPreview.tsx   # Markdown 渲染（marked + highlight.js），放在不允许脚本的沙箱 iframe 里（同源仅供外层读取滚动位置、高亮大纲当前章节）
 │           │   ├── DataTable.tsx         # 虚拟滚动的只读表格（CSV 与 Excel 共用），只挂载可见行
 │           │   ├── OfficePreview.tsx     # Excel 工作表标签与表格、PPT 逐页卡片（图片按需读取，包内图片组件与 Word 共用）
 │           │   ├── DocumentPreview.tsx   # Word 单栏阅读视图：标题、段落格式、列表、表格与按需读取的图片
@@ -188,6 +205,7 @@ interface CliDef {
 interface FolderEntry {
   path: string;           // 首次出现时的原始路径
   isExpanded: boolean;    // 展开/折叠
+  pinned?: boolean;       // 置顶：置顶的文件夹始终排在最前，拖动排序只在同组内生效
 }
 
 // 具体任务终端会话模型
@@ -220,7 +238,7 @@ interface Account {
 
 多语言约定：`AppSettings.language` 与 `onboardingDone` 决定界面语言和首次引导。支持语言与系统预选规则见 `src/shared/i18n.ts`；全新安装不预置任务与文件夹。
 
-多账号约定：账号只是「配置目录 + 环境变量」，OneAI 不复制、不读取登录凭据；额度、模型等按账号 id 单独缓存；账号配置被删除后其任务拒绝启动，不得回落到默认账号；Antigravity（`agy`）的登录在系统凭据库、无法按目录隔离，不纳入多账号，只在账号页提供「切换账号」（终端里发送 `/logout` 后由 agy 重新登录，OneAI 不读写凭据）。
+多账号约定：账号只是「配置目录 + 环境变量」，OneAI 不复制、不读取登录凭据，只按 CLI 写入让凭据存成账号目录里文件的配置项或环境变量（account-credentials.ts）；额度、模型等按账号 id 单独缓存；账号配置被删除后其任务拒绝启动，不得回落到默认账号；Antigravity（`agy`）的登录在系统凭据库、无法按目录隔离，不纳入多账号，只在账号页提供「切换账号」（终端里发送 `/logout` 后由 agy 重新登录，OneAI 不读写凭据）。
 
 ## 4. 编码与设计红线
 

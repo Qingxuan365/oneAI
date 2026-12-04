@@ -1,6 +1,7 @@
-import { ChevronRight, FileDiff, Folder, FolderOpen, FolderTree, GripVertical, Plus } from 'lucide-react';
+import { ChevronRight, FileDiff, Folder, FolderOpen, FolderTree, Globe, GripVertical, Pin, Plus } from 'lucide-react';
 import { FolderEntry, TaskSession } from '../../types';
 import { folderKey, folderName } from '../../workspaceState';
+import { localUrl } from '../../taskMeta';
 import { t } from '../../i18n';
 import { TaskRow } from './TaskRow';
 import { FolderTaskPulses } from './FolderTaskPulses';
@@ -15,7 +16,7 @@ interface FolderSectionProps {
 
 /** 侧栏一级文件夹：排序手柄、展开与新建按钮，展开后是 Git 修改统计、任务行与运行中任务的进线 */
 export function FolderSection({ folder, folderTasks, ctx }: FolderSectionProps) {
-  const { folders, isDashboardActive, activeTaskId, unreadTaskIds, gitBranches, gitChanges, menu, setMenu, menuTriggerRef, openNewMenu, onReorderFolder, onToggleFolder, onOpenFolderTree, compactBranches } = ctx;
+  const { folders, isDashboardActive, activeTaskId, unreadTaskIds, gitBranches, gitChanges, ports, onOpenUrl, menu, setMenu, menuTriggerRef, openNewMenu, onReorderFolder, onToggleFolderPin, onToggleFolder, onOpenFolderTree, compactBranches } = ctx;
   const { editing } = ctx.rename;
   const { draggedFolder, setDraggedFolder, folderDropTarget, setFolderDropTarget, folderDropPosition, setFolderDropPosition, draggedTask } = ctx.drag;
   const key = folderKey(folder.path);
@@ -26,10 +27,22 @@ export function FolderSection({ folder, folderTasks, ctx }: FolderSectionProps) 
   const hasRunning = folderTasks.some((task) => task.status === 'running' || task.status === 'starting');
   const runningIds = folder.isExpanded ? folderTasks.filter((task) => task.status === 'running').map((task) => task.id).join('\0') : '';
   const dropEdge = folderDropTarget === key ? folderDropPosition : null;
+  // 聚合该项目下所有任务正在监听的本机端口（折叠文件夹时也可直接点击打开）
+  const folderPorts = (() => {
+    const map = new Map<number, string[]>();
+    for (const task of folderTasks) {
+      for (const port of ports[task.id] ?? []) {
+        const owners = map.get(port) ?? [];
+        owners.push(task.title);
+        map.set(port, owners);
+      }
+    }
+    return [...map.entries()].sort((a, b) => a[0] - b[0]);
+  })();
 
   return (
     <div key={key} data-folder-row data-folder-key={key}
-      className={`relative rounded-lg transition-opacity ${draggedFolder === key ? 'opacity-50' : ''} ${draggedTask && draggedTask.folder !== key ? 'opacity-55' : ''}`}
+      className={`relative rounded-[10px] border border-line p-0.5 transition-opacity ${draggedFolder === key ? 'opacity-50' : ''} ${draggedTask && draggedTask.folder !== key ? 'opacity-55' : ''}`}
       onDragOver={(e) => {
         if (draggedTask && draggedTask.folder !== key) {
           e.preventDefault();
@@ -37,6 +50,11 @@ export function FolderSection({ folder, folderTasks, ctx }: FolderSectionProps) 
           return;
         }
         if (!draggedFolder || draggedFolder === key) return;
+        // 置顶与未置顶的文件夹各自排序，不能互相拖过去
+        if (Boolean(folders.find((f) => folderKey(f.path) === draggedFolder)?.pinned) !== Boolean(folder.pinned)) {
+          e.dataTransfer.dropEffect = 'none';
+          return;
+        }
         e.preventDefault();
         e.dataTransfer.dropEffect = 'move';
         setFolderDropTarget(key);
@@ -62,10 +80,10 @@ export function FolderSection({ folder, folderTasks, ctx }: FolderSectionProps) 
             : null;
           setMenu({ x: e.clientX, y: e.clientY, kind: 'folder', folderPath: folder.path });
         }}
-        className={`hud-item group flex items-center rounded-lg pl-1 pr-1.5 text-ui transition-colors ${
+        data-folder-head className={`hud-item group flex items-center rounded-lg pl-1 pr-1.5 text-ui transition-colors ${
           hasActiveChild && !folder.isExpanded
             ? 'bg-selected/70 text-fg'
-            : `hover:bg-hover/80 hover:text-fg ${hasActiveChild ? 'text-fg' : 'text-fg-muted'}`
+            : `bg-accent/10 hover:bg-accent/15 hover:text-fg ${hasActiveChild ? 'text-fg' : 'text-fg-muted'}`
         }`}
       >
         <button type="button" draggable data-keep-focus
@@ -129,6 +147,20 @@ ${folder.isExpanded ? t('折叠 {name}', { name }) : t('展开 {name}', { name }
           )}
         </button>
 
+        {/* 置顶：未置顶时悬停或键盘聚焦才显示；已置顶时常显实心图钉，再点取消置顶 */}
+        <button
+          type="button"
+          data-folder-pin-top
+          data-pinned={folder.pinned ? 'true' : undefined}
+          aria-pressed={Boolean(folder.pinned)}
+          onClick={() => onToggleFolderPin(folder.path)}
+          className={`icon-btn h-6 w-6 transition-opacity enabled:hover:text-accent ${folder.pinned ? 'text-accent' : 'text-fg-faint opacity-0 focus-visible:opacity-100 group-hover:opacity-100'}`}
+          title={folder.pinned ? t('取消置顶 {name}', { name }) : t('置顶 {name}', { name })}
+          aria-label={folder.pinned ? t('取消置顶 {name}', { name }) : t('置顶 {name}', { name })}
+        >
+          <Pin size={14} className={folder.pinned ? 'fill-current' : undefined} />
+        </button>
+
         {/* 目录树：悬停或键盘聚焦时显示，点击在主区域打开该文件夹的目录树 */}
         {onOpenFolderTree && (
           <button
@@ -157,9 +189,28 @@ ${folder.isExpanded ? t('折叠 {name}', { name }) : t('展开 {name}', { name }
         </button>
       </div>
 
+      {/* 项目正在监听的 localhost 端口：紧贴文件夹行下方展示，折叠文件夹时也能直接点开 */}
+      {folderPorts.length > 0 && (
+        <div data-folder-ports className="flex flex-wrap items-center gap-1 px-2 py-1 text-2xs text-fg-faint">
+          <Globe size={11} className="shrink-0 text-accent/80" aria-hidden="true" />
+          <span className="shrink-0">{t('本地服务')}</span>
+          {folderPorts.map(([port, owners]) => (
+            <button
+              key={port}
+              type="button"
+              data-folder-port={port}
+              disabled={!onOpenUrl}
+              onClick={() => onOpenUrl?.(localUrl(port))}
+              title={t('在浏览器中打开 {url}（{tasks}）', { url: localUrl(port), tasks: owners.join('、') })}
+              className="shrink-0 rounded bg-muted px-1.5 py-px font-mono tabular-nums text-fg-subtle transition-colors enabled:cursor-pointer enabled:hover:bg-accent/15 enabled:hover:text-accent"
+            >:{port}</button>
+          ))}
+        </div>
+      )}
+
       {/* 二级：该文件夹里的任务 */}
       {folder.isExpanded && (
-        <div className="relative ml-[1.65rem] mt-0.5 space-y-1.5 border-l border-line pl-1.5">
+        <div className="relative mb-0.5 ml-[1.65rem] mt-0.5 space-y-1.5 border-l border-line pl-1.5">
           {gitBranches[key] != null && gitChanges[key] !== undefined && (() => {
             const change = gitChanges[key];
             const showLineStats = change.insertions !== undefined && change.deletions !== undefined

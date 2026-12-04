@@ -1,4 +1,9 @@
+import type { DefinitionRequest, DefinitionTarget } from '../../../shared/definitionRequest';
 import type {
+  TaskWorktree,
+  GitWorktreeActionResult,
+  GitWorktreeCreateResult,
+  GitWorktreeStats,
   AccountCliId,
   CliEnvironmentInfo,
   CliInstallBatchResult,
@@ -55,6 +60,8 @@ import type { Language } from '../../../shared/i18n';
 
 export { THEME_IDS };
 export type {
+  TaskWorktree,
+  GitWorktreeStats,
   AccountCliId,
   CliEnvironmentInfo,
   CliInstallBatchResult,
@@ -113,6 +120,9 @@ export interface TaskSession {
   errorMessage?: string;   // 启动失败原因
   historyId?: string;      // 由历史会话恢复时的 CLI 会话 ID
   accountId?: string;      // 使用的账号配置 ID（AppSettings.accounts），缺省为 CLI 的默认账号
+  worktree?: TaskWorktree; // 在独立 Git 工作树中运行时的信息；侧栏按 worktree.folder 归组
+  folder?: string;         // 侧栏归属文件夹覆盖（如审核 / 交接工作树任务时仍在工作树 cwd 运行，但归在原项目文件夹下）
+  busyMs?: number;         // Agent 处于运行（输出中）状态的累计毫秒数
   createdAt: number;       // 创建时间戳
 }
 
@@ -157,6 +167,7 @@ export interface MusicStream {
 export interface FolderEntry {
   path: string;            // 首次出现时的原始路径（保留大小写），比较时用 folderKey 归一化
   isExpanded: boolean;
+  pinned?: boolean;        // 置顶：置顶的文件夹始终排在列表最前，拖动排序只在同组内生效
 }
 
 export type GreetingSlot = 'morning' | 'noon' | 'afternoon' | 'evening';
@@ -285,6 +296,8 @@ export interface ElectronTerminalAPI {
   acknowledgeSession?: (id: string, seq: number) => void;
   getSessionSnapshot?: (id: string) => Promise<SessionSnapshot>;
   getSessionShellActivity?: (ids: string[]) => Promise<string[] | null>;
+  /** 各任务终端及其子进程正在监听的本机端口（开发服务） */
+  getSessionPorts?: (ids: string[]) => Promise<Record<string, number[]> | null>;
   /** 会话不存在（已退出或尚未启动）时返回 false */
   writeSession: (id: string, data: string) => Promise<boolean>;
   resizeSession: (id: string, cols: number, rows: number) => Promise<void>;
@@ -299,6 +312,8 @@ export interface ElectronTerminalAPI {
   readPreviewSheet?: (cwd: string, filePath: string, index: number) => Promise<WorkbookPreview | null>;
   readPreviewDeckImage?: (cwd: string, filePath: string, entry: string) => Promise<string | null>;
   openPreviewExternally?: (cwd: string, filePath: string) => Promise<boolean>;
+  /** 文件预览跨文件跳转到定义：按导入路径找目标文件与位置，找不到时为 null */
+  locateDefinition?: (cwd: string, fromFile: string, request: DefinitionRequest) => Promise<DefinitionTarget | null>;
   listDirectory?: (rootPath: string, relDir?: string) => Promise<DirectoryListResult>;
   copyProjectFile?: (rootPath: string, relPath: string) => Promise<boolean>;
   searchProjectFiles?: (rootPath: string, query: string) => Promise<import('../../../shared/types').ProjectFileSearchResult>;
@@ -320,11 +335,16 @@ export interface ElectronTerminalAPI {
   /** 窗口控件覆盖层的颜色与高度，随主题与界面缩放同步 */
   setTitleBarOverlay?: (opts: { color: string; symbolColor: string; height: number; backgroundColor?: string }) => void;
   /** 读取任务对应会话里最近一条用户消息（仅 Claude / Codex / Kimi）；text 为 null 表示还没有消息 */
-  getTaskSummaries?: (tasks: Array<{ id: string; cliId: string; cwd: string; createdAt: number; historyId?: string; configDir?: string; includeUsage?: boolean }>) => Promise<Record<string, TaskSummary>>;
+  getTaskSummaries?: (tasks: Array<{ id: string; cliId: string; cwd: string; createdAt: number; historyId?: string; configDir?: string; includeUsage?: boolean; finalCost?: boolean }>) => Promise<Record<string, TaskSummary>>;
   /** 读取各文件夹所在 Git 仓库的当前分支（只读 .git/HEAD）；不在仓库内为 null */
   getGitBranches?: (paths: string[]) => Promise<Record<string, string | null>>;
   listLocalGitBranches?: (dir: string) => Promise<GitLocalBranchesResult>;
   switchLocalGitBranch?: (dir: string, branch: string) => Promise<GitBranchSwitchResult>;
+  /** 任务级 Git 工作树：新建、读取改动量、合并回原分支、删除 */
+  createGitWorktree?: (dir: string, title: string) => Promise<GitWorktreeCreateResult>;
+  readGitWorktreeStats?: (worktrees: TaskWorktree[]) => Promise<Record<string, GitWorktreeStats | null>>;
+  mergeGitWorktree?: (worktree: TaskWorktree) => Promise<GitWorktreeActionResult>;
+  removeGitWorktree?: (worktree: TaskWorktree) => Promise<GitWorktreeActionResult>;
   listGitConflicts?: (dir: string) => Promise<GitConflictFilesResult>;
   readGitConflictDiff?: (dir: string, file: string) => Promise<GitConflictDiffResult>;
   readGitStatus?: (dir: string) => Promise<GitStatusResult>;

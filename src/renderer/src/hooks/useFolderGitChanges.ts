@@ -7,8 +7,8 @@ export interface FolderGitChange {
   deletions?: number;
 }
 
-/** 已展开且在 Git 仓库内的文件夹的修改文件数与增删行数：每 30 秒或窗口获得焦点时刷新（至少间隔 5 秒），窗口隐藏时跳过 */
-export function useFolderGitChanges(gitChangePathsKey: string) {
+/** 已展开且在 Git 仓库内的文件夹的修改文件数与增删行数：每 30 秒或窗口获得焦点时刷新（至少间隔 5 秒），窗口隐藏时跳过；refreshTick 变化时立即重读 */
+export function useFolderGitChanges(gitChangePathsKey: string, refreshTick = 0) {
   const [gitChanges, setGitChanges] = useState<Record<string, FolderGitChange>>({});
   useEffect(() => {
     const read = window.electronAPI?.readGitStatus;
@@ -49,6 +49,6 @@ export function useFolderGitChanges(gitChangePathsKey: string) {
     const timer = window.setInterval(() => void refresh(), 30_000);
     window.addEventListener('focus', refresh);
     return () => { disposed = true; window.clearInterval(timer); window.removeEventListener('focus', refresh); };
-  }, [gitChangePathsKey]);
+  }, [gitChangePathsKey, refreshTick]);
   return gitChanges;
 }

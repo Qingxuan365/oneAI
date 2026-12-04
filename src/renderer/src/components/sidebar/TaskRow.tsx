@@ -1,10 +1,11 @@
-import { X } from 'lucide-react';
+import { GitBranch, X } from 'lucide-react';
 import { TaskSession } from '../../types';
 import { TASK_STATUS_META, isTaskAlive } from '../../taskStatus';
 import { summaryFormatOf, formatClock } from '../../taskSummary';
 import { BrandIcon } from '../BrandIcon';
 import { t } from '../../i18n';
 import { LARGE_FOLDER_TASKS } from '../../sidebarModel';
+import { formatBusy, formatCost, formatDiff, localUrl } from '../../taskMeta';
 import type { SidebarTreeContext } from './treeContext';
 
 interface TaskRowProps {
@@ -18,7 +19,7 @@ interface TaskRowProps {
 /** 文件夹里的一个任务行：标题、状态、账号与序号，第二行是最近一条用户消息；支持重命名、拖拽排序、右键菜单与中键关闭 */
 export function TaskRow({ task, folderId, folderTasks, ctx }: TaskRowProps) {
   const key = folderId;
-  const { isDashboardActive, activeTaskId, unreadTaskIds, summaries, clockOffsetHours, taskOrder, cliOf, accountOf, setMenu, menuTriggerRef, onSelectTask, onCloseTask, onRenameTask, onReorderTask } = ctx;
+  const { isDashboardActive, activeTaskId, unreadTaskIds, summaries, worktreeStats, ports, onOpenUrl, taskModels, clockOffsetHours, taskOrder, cliOf, accountOf, setMenu, menuTriggerRef, onSelectTask, onCloseTask, onRenameTask, onReorderTask } = ctx;
   const { editing, setEditing, finishRename, taskButtons } = ctx.rename;
   const { draggedTask, setDraggedTask, taskDropTargetId, setTaskDropTargetId } = ctx.drag;
   const isActive = !isDashboardActive && task.id === activeTaskId;
@@ -28,9 +29,22 @@ export function TaskRow({ task, folderId, folderTasks, ctx }: TaskRowProps) {
   const cli = cliOf(task);
   const account = accountOf(task);
   // 第二行：最近一条用户消息；还没有消息时显示「新会话 · 时间」；尚未读到时占位，避免读到后行高跳动
-  const hasSummary = Boolean(summaryFormatOf(task.groupId, cli));
+  const hasSummaryFormat = Boolean(summaryFormatOf(task.groupId, cli));
+  const model = taskModels[task.id];
+  // 有摘要或有模型名时显示第二行，模型名在第二行右侧
+  const hasSummary = hasSummaryFormat || Boolean(model);
   const summary = summaries[task.id];
-  const summaryLine = !hasSummary ? '' : summary ? (summary.text ?? t('新会话 · {time}', { time: formatClock(task.createdAt, clockOffsetHours) })) : '\u00a0';
+  const summaryLine = !hasSummaryFormat ? '' : summary ? (summary.text ?? t('新会话 · {time}', { time: formatClock(task.createdAt, clockOffsetHours) })) : '\u00a0';
+  // 第三行：工作树分支与改动量、监听端口、运行耗时与估算花费，任何一项都没有时不显示
+  const diff = task.worktree ? formatDiff(worktreeStats[task.id]) : null;
+  const branchShort = task.worktree ? task.worktree.branch.replace(/^oneai\//, '') : '';
+  const taskPorts = ports[task.id] ?? [];
+  const visiblePorts = taskPorts.slice(0, 2);
+  const hiddenPorts = taskPorts.slice(2);
+  const busy = formatBusy(task.busyMs);
+  const cost = formatCost(summary?.costUsd);
+  const usage = [busy, cost].filter(Boolean).join(' · ');
+  const hasMeta = Boolean(task.worktree || taskPorts.length || usage);
   const dropEdge = taskDropTargetId === task.id && draggedTask
     ? (folderTasks.findIndex((t) => t.id === draggedTask.id) < folderTasks.findIndex((t) => t.id === task.id) ? 'after' : 'before')
     : null;
@@ -44,7 +58,7 @@ export function TaskRow({ task, folderId, folderTasks, ctx }: TaskRowProps) {
       >
         {isRunning && <span className="task-neon-ring task-neon-ring-connected" aria-hidden="true" data-task-neon="running" />}
         {isActive && !isRunning && <span className="absolute inset-y-1.5 left-0 w-0.5 rounded-full bg-accent" aria-hidden="true" />}
-        <div className={`flex min-w-0 flex-1 flex-col justify-center pl-2.5 pr-2 ${hasSummary ? 'min-h-[2.75rem] gap-0.5 py-1' : 'h-8'}`}>
+        <div className={`flex min-w-0 flex-1 flex-col justify-center pl-2.5 pr-2 ${hasSummary || hasMeta ? 'min-h-[2.75rem] gap-0.5 py-1' : 'h-8'}`}>
           <div className="flex w-full min-w-0 items-center gap-2">
             <BrandIcon icon={cli?.icon ?? task.groupId} size={16} />
             <input
@@ -62,7 +76,10 @@ export function TaskRow({ task, folderId, folderTasks, ctx }: TaskRowProps) {
             />
           </div>
           {hasSummary && (
-            <span data-task-summary className="block w-full min-w-0 truncate pl-6 text-xs font-normal text-fg-faint opacity-50">{summaryLine}</span>
+            <span className="flex w-full min-w-0 items-center gap-2 pl-6 text-xs font-normal text-fg-faint opacity-50">
+              <span data-task-summary className="min-w-0 flex-1 truncate">{summaryLine}</span>
+              {model && <span data-task-model className="max-w-[45%] shrink-0 truncate font-mono text-2xs">{model}</span>}
+            </span>
           )}
         </div>
       </div>
@@ -126,7 +143,8 @@ export function TaskRow({ task, folderId, folderTasks, ctx }: TaskRowProps) {
       }`}
     >
       {isRunning && <span className="task-neon-ring task-neon-ring-connected" aria-hidden="true" data-task-neon="running" />}
-      {/* 选中态参照 macOS 侧栏：整行圆角填色，不加竖条、描边或角标 */}
+      {/* 选中态参照 macOS 侧栏：整行圆角填色，不加竖条、描边或角标；第三行与主按钮平级，避免按钮内嵌套可点击端口 */}
+      <div className={`flex min-w-0 flex-1 flex-col justify-center rounded-lg pl-2.5 pr-1 ${hasSummary || hasMeta ? 'min-h-[2.75rem] gap-0.5 py-1' : 'h-8'}`}>
       <button
         type="button"
         data-keep-focus
@@ -146,7 +164,7 @@ export function TaskRow({ task, folderId, folderTasks, ctx }: TaskRowProps) {
         }}
         aria-current={isActive ? 'true' : undefined}
         title={`${task.title}${task.errorMessage ? ` -- ${t('启动失败：{reason}', { reason: task.errorMessage })}` : ''}${onRenameTask ? t('（双击或按 F2 重命名）') : ''}`}
-        className={`flex min-w-0 flex-1 flex-col justify-center rounded-lg pl-2.5 pr-1 text-left ${hasSummary ? 'min-h-[2.75rem] gap-0.5 py-1' : 'h-8'}`}
+        className={`flex w-full min-w-0 flex-col justify-center text-left ${hasSummary ? 'gap-0.5' : ''}`}
       >
         <div className="flex w-full min-w-0 items-center gap-2">
         <BrandIcon icon={cli?.icon ?? task.groupId} size={16} />
@@ -175,15 +193,71 @@ export function TaskRow({ task, folderId, folderTasks, ctx }: TaskRowProps) {
         </span>
         </div>
         {hasSummary && (
-          <span data-task-summary className="block w-full min-w-0 truncate pl-6 text-xs font-normal text-fg-faint" title={summaryLine.trim() ? summaryLine : undefined}>{summaryLine}</span>
+          <span className="flex w-full min-w-0 items-center gap-2 pl-6 text-xs font-normal text-fg-faint">
+            <span data-task-summary className="min-w-0 flex-1 truncate" title={summaryLine.trim() ? summaryLine : undefined}>{summaryLine}</span>
+            {model && (
+              <span data-task-model className="max-w-[45%] shrink-0 truncate font-mono text-2xs text-fg-subtle" title={t('当前模型：{model}', { model })}>{model}</span>
+            )}
+          </span>
         )}
       </button>
+      {hasMeta && (
+        <div
+          data-task-meta
+          onClick={() => onSelectTask(task.id)}
+          className="flex w-full min-w-0 cursor-pointer items-center gap-1.5 overflow-hidden pl-6 text-2xs font-normal text-fg-faint"
+        >
+          {task.worktree && (
+            <span
+              data-task-diff
+              className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden tabular-nums"
+              title={t('独立工作树：分支 {branch}，基于 {base}', { branch: task.worktree.branch, base: task.worktree.base })}
+            >
+              <GitBranch size={11} className="shrink-0 text-violet" aria-hidden="true" />
+              <span data-task-branch className="min-w-0 truncate font-mono text-violet">{branchShort}</span>
+              {diff && (
+                <span className="shrink-0">
+                  <span className="text-success">{diff.lines.split(' ')[0]}</span>{' '}
+                  <span className="text-danger">{diff.lines.split(' ')[1]}</span>
+                  {' · '}{t('{n} 文件', { n: diff.files })}
+                </span>
+              )}
+            </span>
+          )}
+          {visiblePorts.map((port) => (
+            <button
+              key={port}
+              type="button"
+              data-task-port={port}
+              disabled={!onOpenUrl}
+              onClick={(e) => { e.stopPropagation(); onOpenUrl?.(localUrl(port)); }}
+              className="shrink-0 rounded bg-muted px-1 font-mono tabular-nums text-fg-subtle transition-colors enabled:cursor-pointer enabled:hover:bg-accent/15 enabled:hover:text-accent"
+              title={t('在浏览器中打开 {url}', { url: localUrl(port) })}
+            >:{port}</button>
+          ))}
+          {hiddenPorts.length > 0 && (
+            <span
+              data-task-port-more
+              className="shrink-0 rounded bg-muted px-1 font-mono tabular-nums text-fg-faint"
+              title={hiddenPorts.map((port) => localUrl(port)).join(', ')}
+            >+{hiddenPorts.length}</span>
+          )}
+          {usage && (
+            <span
+              data-task-usage
+              className="ml-auto shrink-0 tabular-nums"
+              title={cost ? t('运行 {time}，按公开 API 价格估算花费 {cost}', { time: busy || t('不足 1 分钟'), cost }) : t('Agent 累计运行 {time}', { time: busy })}
+            >{usage}</span>
+          )}
+        </div>
+      )}
+      </div>
 
       {/* 关闭任务按钮：当前任务常显，其余在悬停或聚焦时出现，平常不占用标题与摘要宽度 */}
       <button
         type="button"
         onClick={(e) => onCloseTask(task.id, e)}
-        className={`icon-btn h-6 text-fg-faint transition-opacity enabled:hover:text-danger ${hasSummary ? 'self-start mt-1.5' : ''} ${
+        className={`icon-btn h-6 text-fg-faint transition-opacity enabled:hover:text-danger ${hasSummary || hasMeta ? 'self-start mt-1.5' : ''} ${
           isActive
             ? 'mr-1 w-6 opacity-100'
             : 'mr-0 w-0 overflow-hidden opacity-0 pointer-events-none group-hover/task:mr-1 group-hover/task:w-6 group-hover/task:opacity-100 group-hover/task:pointer-events-auto group-focus-within/task:mr-1 group-focus-within/task:w-6 group-focus-within/task:opacity-100 group-focus-within/task:pointer-events-auto'

@@ -76,6 +76,8 @@ export interface TaskSummary {
   sessionId?: string;
   usage?: TaskSessionUsage;
   usageScope?: QuotaData['sessionScope'];
+  /** 任务会话按公开 API 价格估算的累计花费（美元）；只在会话能明确归属到任务、模型已收录价格时提供 */
+  costUsd?: number;
 }
 
 export type UsageCli = 'claude' | 'codex' | 'agy' | 'pi';
@@ -203,10 +205,28 @@ export interface ArchivePreview {
   error?: string;
 }
 
+/** Excel 工作表里的图片引用（按需通过 IPC 读取包内图片） */
+export interface SheetImage {
+  /** 0-based 行号（与 rows 索引对齐）；无行列锚点（absoluteAnchor）时省略 */
+  row?: number;
+  /** 0-based 列号（与 rows[row] 索引对齐）；无行列锚点时省略 */
+  col?: number;
+  /** 图片在 xlsx 包内的路径（如 xl/media/image1.png） */
+  entry: string;
+  /** cell：嵌入单元格图片（WPS DISPIMG / Excel 365）；floating：锚定在工作表上的浮动图片 */
+  kind: 'cell' | 'floating';
+  /** 图片名称或描述，供悬停与放大预览标题显示 */
+  name?: string;
+}
+
 /** Excel 工作表预览：只读前若干行与列，其余提示用 Excel / WPS 打开 */
 export interface SheetData {
   /** 按行读取的单元格文本（已按共享字符串、日期格式转换） */
   rows: string[][];
+  /** 工作表中的图片（嵌入单元格图与浮动图），按需另行读取 */
+  images?: SheetImage[];
+  /** 图片超过数量上限时为 true */
+  truncatedImages?: boolean;
   /** 工作表声明的总行数（来自 dimension，可能缺失） */
   totalRows?: number;
   truncatedRows: boolean;
@@ -338,10 +358,10 @@ export interface SlideDeckPreview {
   error?: string;
 }
 
-/** Word 段落里格式相同的一段文字，或一张内嵌图片（image 为 docx 包内路径，如 word/media/image1.png，按需另行读取） */
+/** Word 段落里格式相同的一段文字，或一张内嵌图片（image 为 docx 包内路径，如 word/media/image1.png，按需另行读取；width / height 为文档排版尺寸，单位 twips） */
 export type DocxRun =
   | { text: string; bold?: true; italic?: true; underline?: true; strike?: true; link?: true }
-  | { image: string };
+  | { image: string; width?: number; height?: number };
 
 export interface DocxParagraph {
   type: 'paragraph';
@@ -360,10 +380,28 @@ export interface DocxTable {
   truncated?: true;
 }
 
-export type DocxBlock = DocxParagraph | DocxTable;
+export interface DocxPageSetup {
+  /** 纸张宽高（twips，1 英寸 = 1440 twips；A4 纵向为 11906 × 16838） */
+  width: number;
+  height: number;
+  /** 页边距 [上, 右, 下, 左]（twips） */
+  margins: [number, number, number, number];
+}
+
+export interface DocxPageBreak {
+  type: 'page-break';
+  /** manual：手动分页 / 段前分页；rendered：Word 保存的软分页点；section：分节换页 */
+  kind: 'manual' | 'rendered' | 'section';
+  /** 分节换页后新一节的纸张与边距（仅节配置发生变化时携带） */
+  page?: DocxPageSetup;
+}
+
+export type DocxBlock = DocxParagraph | DocxTable | DocxPageBreak;
 
 export interface DocumentPreview {
   blocks: DocxBlock[];
+  /** 首节纸张尺寸与页边距（仅文档包含 w:sectPr 尺寸/边距时提供，缺省按 A4 纵向处理） */
+  page?: DocxPageSetup;
   /** 超过块数上限，只显示了前面一部分 */
   truncated: boolean;
   error?: string;
@@ -412,12 +450,18 @@ export type WorkspaceBackgroundImageResult =
   | { ok: true; path: string; dataUrl: string }
   | { ok: false; canceled?: boolean; error?: string };
 
+export interface MarkdownStats {
+  words: number;
+  minutes: number;
+}
+
 export interface DirectoryTreeEntry {
   name: string;
   relPath: string;   // 相对于项目根目录的正斜杠路径
   fullPath: string;  // 解析后的原生绝对路径，供文件预览与在资源管理器中定位
   isDir: boolean;
   dimmed?: boolean;  // 隐藏文件/目录或常见构建/依赖目录（如 node_modules、.git、dist）
+  markdownStats?: MarkdownStats;
 }
 
 /** 项目内全局搜索的命中项（与目录树条目同一套路径格式） */
@@ -459,6 +503,34 @@ export type GitLocalBranchesResult =
   | { ok: false; error: string };
 
 export type GitBranchSwitchResult = { ok: true } | { ok: false; error: string; currentBranch?: string };
+
+/** 任务的独立 Git 工作树：任务在 path 下运行，侧栏仍归在创建它的文件夹 folder 下 */
+export interface TaskWorktree {
+  /** 工作树目录（任务 cwd 是它或它下面的子目录） */
+  path: string;
+  /** 仓库主工作区根目录 */
+  root: string;
+  /** 创建任务时所在的侧栏文件夹 */
+  folder: string;
+  /** 工作树所在的新分支，以 oneai/ 开头 */
+  branch: string;
+  /** 创建时主工作区所在的分支，合并时合回这里 */
+  base: string;
+}
+
+export type GitWorktreeCreateResult = { ok: true; worktree: TaskWorktree; cwd: string } | { ok: false; error: string };
+export type GitWorktreeActionResult = { ok: true } | { ok: false; error: string };
+
+/** 工作树相对创建时分支的改动：已提交与未提交的合计，files 含未跟踪文件 */
+export interface GitWorktreeStats {
+  added: number;
+  deleted: number;
+  files: number;
+  /** 未提交的文件数（合并前需要先提交） */
+  uncommitted: number;
+  /** 分支上已有的提交数 */
+  commits: number;
+}
 
 export type GitConflictFilesResult = { ok: true; files: string[] } | { ok: false; error: string };
 export type GitConflictDiffResult = { ok: true; diff: string } | { ok: false; error: string };

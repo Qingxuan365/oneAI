@@ -183,7 +183,7 @@ async function listJsonl(dir: string): Promise<string[]> {
 }
 
 // Claude Code：同一条 assistant 消息会按内容块写成多行，按 message.id + requestId 去重并以最后一行为准
-async function parseClaude(file: string): Promise<ParsedFile> {
+export async function parseClaude(file: string): Promise<ParsedFile> {
   const byKey = new Map<string, Entry>();
   let cwd: string | undefined;
   await readLines(file, (line) => {
@@ -219,7 +219,7 @@ const AUTO_REVIEW_MODEL = 'codex-auto-review';
 const modelLabel = (model: string) => (model === AUTO_REVIEW_MODEL ? t('自动审查 (codex-auto-review)') : model);
 
 // Codex：turn_context 给出模型，token_count 给出每次请求的用量；总量没有增长的重复事件不计；缺失模型时在汇总阶段代入实时默认模型
-async function parseCodex(file: string): Promise<ParsedFile> {
+export async function parseCodex(file: string): Promise<ParsedFile> {
   const entries: Entry[] = [];
   let cwd: string | undefined;
   let sessionId: string | undefined;

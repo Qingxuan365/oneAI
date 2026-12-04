@@ -1,18 +1,19 @@
 import React, { useEffect, useMemo } from 'react';
 import { ArrowUpCircle, ChevronRight, ChevronsDownUp, ChevronsUpDown, FolderPlus, History, House, LayoutDashboard, PanelLeftOpen, Plus, Scissors, Settings } from 'lucide-react';
 import { Account, CliDef, FolderEntry, GitStatusResult, HistoryEntry, MusicStream, TaskSession, UpdateState, WorkScheduleGreetings } from '../types';
-import { folderKey, RecentFolder } from '../workspaceState';
+import { folderKey, orderedTasks, RecentFolder, taskFolder } from '../workspaceState';
 import { AppLogo } from './AppLogo';
 import { MusicPlayer } from './MusicPlayer';
 import { HomeGreeting } from './HomeGreeting';
 import { t } from '../i18n';
 import { sortClisAlphabetically } from '../clis';
-import { describeUpdateBadge, groupTasksByFolder, clampSidebarWidth, SIDEBAR_MAX_WIDTH } from '../sidebarModel';
+import { attentionTasks, describeUpdateBadge, groupTasksByFolder, clampSidebarWidth, SIDEBAR_MAX_WIDTH } from '../sidebarModel';
 import { useSidebarResize } from '../hooks/useSidebarResize';
 import { useTaskRename } from '../hooks/useTaskRename';
 import { useSidebarDrag } from '../hooks/useSidebarDrag';
 import { useRecentSection } from '../hooks/useRecentSection';
 import { useFolderGitChanges } from '../hooks/useFolderGitChanges';
+import { useTaskRuntimeInfo } from '../hooks/useTaskRuntimeInfo';
 import { useSidebarMenu } from '../hooks/useSidebarMenu';
 import { usePersistentState } from '../hooks/usePersistentState';
 import type { SidebarTreeContext } from './sidebar/treeContext';
@@ -21,6 +22,7 @@ import { CollapsedTaskStrip } from './sidebar/CollapsedTaskStrip';
 import { SidebarHeader } from './sidebar/SidebarHeader';
 import { FolderSection } from './sidebar/FolderSection';
 import { RecentTasks } from './sidebar/RecentTasks';
+import { AttentionTasks } from './sidebar/AttentionTasks';
 
 export interface SidebarProps {
   isCollapsed: boolean;
@@ -34,8 +36,12 @@ export interface SidebarProps {
   accounts?: Account[];
   /** 各文件夹的 Git 分支，键为 folderKey；不在仓库内或尚未读到时缺省 */
   gitBranches?: Record<string, string | null>;
+  /** 递增时立即刷新各已展开文件夹的 Git 改动统计（如工作树合并或提交后） */
+  gitChangesTick?: number;
   /** 任务行第二行：任务会话里最近一条用户消息；text 为 null 表示新会话，缺省表示尚未读到（仅 Claude / Codex / Kimi 任务显示这一行） */
-  summaries?: Record<string, { text: string | null }>;
+  summaries?: Record<string, { text: string | null; costUsd?: number }>;
+  /** 各任务当前使用的模型名（任务 id → 模型） */
+  taskModels?: Record<string, string>;
   /** 「新会话 · 时间」与品牌区提示语使用的时钟偏移（小时），与状态栏时钟一致 */
   clockOffsetHours?: number;
   /** 工作时间段（HH:MM），驱动品牌区按时段切换的提示语 */
@@ -50,6 +56,8 @@ export interface SidebarProps {
   isDashboardActive?: boolean;
   /** 后台有新结果、尚未切过去查看的任务 */
   unreadTaskIds?: ReadonlySet<string>;
+  /** 各任务进入「待我处理」（待查看或等待输入）的时间戳，用于按等待时长排序 */
+  attentionSince?: Readonly<Record<string, number>>;
   /** 自定义侧栏宽度（px）；缺省时随 uiScale 使用 w-80 */
   width?: number | null;
   onResizeWidth?: (width: number) => void;
@@ -67,6 +75,8 @@ export interface SidebarProps {
   onToggleFolder: (folderPath: string) => void;
   onOpenFolderTree?: (folderPath: string) => void;
   onReorderFolder: (sourcePath: string, targetPath: string) => void;
+  /** 置顶或取消置顶文件夹 */
+  onToggleFolderPin: (folderPath: string) => void;
   /** 一键新建：用该 CLI 的默认命令在文件夹里直接启动；accountId 缺省为默认账号 */
   onNewTask: (folderPath: string, cliId: string, accountId?: string) => void;
   /** 打开新建任务弹窗，自定义 CLI、名称、命令与目录 */
@@ -77,6 +87,8 @@ export interface SidebarProps {
   onOpenFolder?: (folderPath: string) => void;
   onRemoveFolder?: (folderPath: string) => void;
   onCloseTask: (taskId: string, e: React.MouseEvent) => void;
+  /** 工作树任务：合并回原分支或丢弃，完成后关闭任务 */
+  onWorktreeAction?: (taskId: string, action: 'merge' | 'discard') => void;
   onRenameTask?: (taskId: string, title: string) => void;
   /** 一键审核：把指定任务当前完成的功能交给另一个 CLI Agent 审核；可复用右键菜单已按需读到的 Git 状态 */
   onReviewTask?: (taskId: string, cliId: string, accountId?: string, prefetchedGitStatus?: GitStatusResult | null) => void;
@@ -85,7 +97,7 @@ export interface SidebarProps {
   onResumeHistory?: (entry: HistoryEntry) => void;
   onOpenHistory?: () => void;
   onOpenSettings?: () => void;
-  /** 底栏截图按钮：在 OneAI 窗口内框选区域截图（支持长截图） */
+  /** 底栏截图按钮：在 OneAI 窗口内框选区域截图 */
   onStartScreenshot?: () => void;
   /** 应用更新状态与被用户忽略的版本；有可用/下载中/已就绪更新时在版本号旁显示提示徽标 */
   updateState?: UpdateState | null;
@@ -112,7 +124,9 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
   tasks,
   accounts = [],
   gitBranches = {},
+  gitChangesTick = 0,
   summaries = {},
+  taskModels = {},
   clockOffsetHours = 0,
   workStartTime,
   workEndTime,
@@ -121,6 +135,7 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
   activeTaskId,
   isDashboardActive = false,
   unreadTaskIds,
+  attentionSince,
   width,
   onResizeWidth,
   onResetWidth,
@@ -136,6 +151,7 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
   onToggleFolder,
   onOpenFolderTree,
   onReorderFolder,
+  onToggleFolderPin,
   onNewTask,
   onCustomNewTask,
   onReorderTask,
@@ -143,6 +159,7 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
   onOpenFolder,
   onRemoveFolder,
   onCloseTask,
+  onWorktreeAction,
   onRenameTask,
   onReviewTask,
   onHandoffTask,
@@ -164,7 +181,7 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
 
   // 切换、恢复或快捷键选中任务后，保证当前任务行在侧栏可见区域内（含折叠窄条与刚展开侧栏时）
   const activeTask = tasks.find((task) => task.id === activeTaskId);
-  const activeFolderExpanded = Boolean(activeTask && folders.some((folder) => folder.isExpanded && folderKey(folder.path) === folderKey(activeTask.cwd)));
+  const activeFolderExpanded = Boolean(activeTask && folders.some((folder) => folder.isExpanded && folderKey(folder.path) === folderKey(taskFolder(activeTask))));
   useEffect(() => {
     if (!activeTaskId || (!isCollapsed && !activeFolderExpanded)) return;
     document.querySelector(`[data-task-id="${CSS.escape(activeTaskId)}"]`)?.scrollIntoView({ block: 'nearest' });
@@ -176,7 +193,9 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
   const gitChangePathsKey = isCollapsed ? '' : folders
     .filter((folder) => folder.isExpanded && gitBranches[folderKey(folder.path)] != null)
     .map((folder) => folder.path).join('\n');
-  const gitChanges = useFolderGitChanges(gitChangePathsKey);
+  const gitChanges = useFolderGitChanges(gitChangePathsKey, gitChangesTick);
+  const { worktreeStats, ports } = useTaskRuntimeInfo(tasks, !isCollapsed);
+  const openUrl = window.electronAPI?.openExternal ? (url: string) => { void window.electronAPI?.openExternal?.(url); } : undefined;
   const cliMap = useMemo(() => new Map(clis.map((cli) => [cli.id, cli])), [clis]);
   const newTaskClis = useMemo(() => sortClisAlphabetically(clis), [clis]);
   const pinnedCliSet = useMemo(() => new Set(pinnedCliIds), [pinnedCliIds]);
@@ -197,6 +216,10 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
 
   // 侧栏拖到较窄时：分支徽标只留图标，分区标题的「历史」只留图标，把宽度留给名称
   const isNarrow = Boolean(width && width < 280);
+  const attention = useMemo(
+    () => attentionTasks(orderedTasks(folders, tasks), unreadTaskIds, isDashboardActive ? null : activeTaskId, attentionSince),
+    [folders, tasks, unreadTaskIds, isDashboardActive, activeTaskId, attentionSince],
+  );
 
   // 「项目」分区整体收起，与「最近任务」一样记在本机
   const [projectsCollapsed, setProjectsCollapsed] = usePersistentState('oneai_projects_collapsed', (raw) => raw === 'true');
@@ -213,14 +236,16 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
   } : undefined;
 
   const treeCtx: SidebarTreeContext = {
-    folders, isDashboardActive, activeTaskId, unreadTaskIds, summaries, clockOffsetHours, taskOrder, gitBranches, gitChanges,
+    folders, isDashboardActive, activeTaskId, unreadTaskIds, summaries, taskModels, clockOffsetHours, taskOrder, gitBranches, gitChanges,
+    worktreeStats, ports, onOpenUrl: openUrl,
     cliOf, accountOf, rename, drag, menu, setMenu, menuTriggerRef, openNewMenu,
-    onSelectTask, onCloseTask, onRenameTask, onReorderTask, onReorderFolder, onToggleFolder, onOpenFolderTree,
+    onSelectTask, onCloseTask, onRenameTask, onReorderTask, onReorderFolder, onToggleFolderPin, onToggleFolder, onOpenFolderTree,
     onRevealFolder: revealFolder, compactBranches: isNarrow,
   };
   const contextMenu = (
     <SidebarContextMenu
       menuCtl={menuCtl}
+      folders={folders}
       tasks={tasks}
       isCollapsed={isCollapsed}
       accounts={accounts}
@@ -241,7 +266,9 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
       onHandoffTask={onHandoffTask}
       onRestartTask={onRestartTask}
       onCloseTask={onCloseTask}
+      onWorktreeAction={onWorktreeAction}
       onRenameTask={onRenameTask}
+      onToggleFolderPin={onToggleFolderPin}
     />
   );
 
@@ -318,7 +345,7 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
             <Settings size={15} />
           </button>
           {onStartScreenshot && (
-            <button type="button" onClick={onStartScreenshot} data-sidebar-screenshot className="icon-btn h-8 w-8" title={t('区域截图（支持长截图）')} aria-label={t('截图')}>
+            <button type="button" onClick={onStartScreenshot} data-sidebar-screenshot className="icon-btn h-8 w-8" title={t('区域截图')} aria-label={t('截图')}>
               <Scissors size={15} />
             </button>
           )}
@@ -358,8 +385,9 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
 
       {/* 文件夹与任务树 */}
       <div className="flex-1 overflow-y-auto px-2 pb-3">
+        <AttentionTasks tasks={attention} unreadTaskIds={unreadTaskIds} waitingSince={attentionSince} cliOf={cliOf} onSelectTask={onSelectTask} />
         {/* 「项目」分区标题：项目数、全部展开 / 折叠、历史会话与新建项目 */}
-        <div data-sidebar-projects className="sidebar-section-head">
+        <div data-sidebar-projects className="sidebar-section-head pr-0">
           <button
             type="button"
             data-sidebar-projects-toggle
@@ -403,7 +431,7 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
               onClick={onAddFolder}
               aria-label={t('新建项目')}
               title={t('创建新项目或打开已有文件夹加入侧栏；不会结束已在运行的终端')}
-              className="sidebar-section-btn gap-1 px-1.5"
+              className="sidebar-section-btn gap-1 pl-1.5 pr-0"
             >
               <Plus size={14} aria-hidden="true" />
               <span>{t('新建项目')}</span>
@@ -433,9 +461,14 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
           </div>
         )}
 
-        {!projectsCollapsed && <div className="space-y-0.5">
+        {!projectsCollapsed && <div className="space-y-1.5">
           {folders.map((folder) => (
-            <FolderSection key={folderKey(folder.path)} folder={folder} folderTasks={tasksOf(folder.path)} ctx={treeCtx} />
+            <FolderSection
+              key={folderKey(folder.path)}
+              folder={folder}
+              folderTasks={tasksOf(folder.path)}
+              ctx={treeCtx}
+            />
           ))}
         </div>}
 
@@ -451,18 +484,18 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
       </div>
 
       {showMusicPlayer && <MusicPlayer key="music-player" directory={musicDirectory} streams={musicStreams} />}
-      {/* 底栏：设置与区域截图，两个不带底框的工具栏按钮平分宽度 */}
+      {/* 底栏：左侧区域截图、右侧设置，两个不带底框的工具栏按钮平分宽度 */}
       <div data-sidebar-footer className="flex shrink-0 items-center gap-1 px-2.5 pb-2.5 pt-1">
-        <button type="button" onClick={onOpenSettings} data-sidebar-settings className="sidebar-footer-btn" title={t('设置 (Ctrl+,)')}>
-          <Settings size={15} className="shrink-0 text-accent" aria-hidden="true" />
-          <span className="min-w-0 truncate">{t('设置')}</span>
-        </button>
         {onStartScreenshot && (
-          <button type="button" onClick={onStartScreenshot} data-sidebar-screenshot className="sidebar-footer-btn" title={t('区域截图（支持长截图）')}>
+          <button type="button" onClick={onStartScreenshot} data-sidebar-screenshot className="sidebar-footer-btn" title={t('区域截图')}>
             <Scissors size={15} className="shrink-0 text-accent" aria-hidden="true" />
             <span className="min-w-0 truncate">{t('截图')}</span>
           </button>
         )}
+        <button type="button" onClick={onOpenSettings} data-sidebar-settings className="sidebar-footer-btn" title={t('设置 (Ctrl+,)')}>
+          <Settings size={15} className="shrink-0 text-accent" aria-hidden="true" />
+          <span className="min-w-0 truncate">{t('设置')}</span>
+        </button>
       </div>
       {contextMenu}
       {onResizeWidth && (

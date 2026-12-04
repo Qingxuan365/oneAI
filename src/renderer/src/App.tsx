@@ -10,10 +10,10 @@ import { HomeStart } from './components/HomeStart';
 import { WorkspaceRain } from './components/WorkspaceRain';
 import { WorkspaceSnow } from './components/WorkspaceSnow';
 import { WorkspaceBackground } from './components/WorkspaceBackground';
-import { CustomCli, GitStatusResult, TaskSession, QuotaData, HistoryEntry, Account, KnownCliInfo } from './types';
+import { CustomCli, GitStatusResult, TaskSession, TaskWorktree, QuotaData, HistoryEntry, Account, KnownCliInfo } from './types';
 import { BUILTIN_CLIS, MODEL_PICKER_COMMANDS, mergeDetectedExtras, sortClisAlphabetically } from './clis';
 import { formatAgo } from './taskSummary';
-import { ensureFolder, folderKey, folderName, groupRecent, historySessionKey, nextTaskTitle, orderedTasks, suggestProjectParentDir, tasksInFolder } from './workspaceState';
+import { ensureFolder, folderKey, folderName, groupRecent, historySessionKey, nextTaskTitle, orderedTasks, suggestProjectParentDir, taskFolder, tasksInFolder } from './workspaceState';
 import { accountCli, homeDir, quotaKey, toSessionAccount } from './accounts';
 import { quotaCliOf, toCliDef } from './customClis';
 import { DEFAULT_SETTINGS } from './appSettings';
@@ -26,11 +26,14 @@ import { buildHandoffFilePath, buildHandoffNotePrompt, buildHandoffPrompt, build
 import { useAppSettings } from './hooks/useAppSettings';
 import { useConfirmDialog } from './hooks/useConfirmDialog';
 import { useCliUpdates } from './hooks/useCliUpdates';
+import { buildTaskModels } from './taskModel';
+import { buildScreenshotTargets } from './screenshotTargets';
 import { useScreenshot } from './hooks/useScreenshot';
 import { ScreenshotOverlay } from './components/ScreenshotOverlay';
 import { useAppUpdate } from './hooks/useAppUpdate';
 import { useWorkReminder } from './hooks/useWorkReminder';
 import { useAppearance } from './hooks/useAppearance';
+import { useMotionPause } from './hooks/useMotionPause';
 import { usePersistentState } from './hooks/usePersistentState';
 import { useWorkspace } from './hooks/useWorkspace';
 import { useQuotas } from './hooks/useQuotas';
@@ -38,6 +41,7 @@ import { useSessionHistory } from './hooks/useSessionHistory';
 import { useGitBranches } from './hooks/useGitBranches';
 import { useTitleBarOverlay } from './hooks/useTitleBarOverlay';
 import { useTaskSummaries } from './hooks/useTaskSummaries';
+import { useTaskBusyTime } from './hooks/useTaskBusyTime';
 import { useShortcuts } from './hooks/useShortcuts';
 import { useSessions } from './hooks/useSessions';
 
@@ -90,10 +94,12 @@ export const App: React.FC = () => {
     lastFolder, setLastFolder,
     extraClis, setExtraClis, extraClisRef,
     activeTaskId, setActiveTaskId, activeTaskIdRef,
-    reorderFolder, reorderTask,
+    reorderFolder, reorderTask, toggleFolderPin,
   } = useWorkspace();
-  // 待查看：后台任务输出停下或进程退出后，在侧栏标记，切换过去查看后清除（不持久化）
+  // 待查看：后台任务输出停下或进程退出后，在侧栏标记，切换过去查看或重新开始运行后清除（不持久化）
   const [unreadTaskIds, setUnreadTaskIds] = useState<ReadonlySet<string>>(() => new Set());
+  // 「待我处理」等待开始时间（任务 id → 时间戳）：用于按等待时长排序
+  const [attentionSince, setAttentionSince] = useState<Readonly<Record<string, number>>>({});
   const [isDashboardOpen, setIsDashboardOpen] = useState(false);
   const isDashboardOpenRef = useRef(isDashboardOpen);
   isDashboardOpenRef.current = isDashboardOpen;
@@ -117,6 +123,36 @@ export const App: React.FC = () => {
       return next;
     });
   }, [activeTaskId, isDashboardOpen, unreadTaskIds]);
+  // 任务恢复运行、重启或被移除时自动移出「待查看」，避免运行中的任务继续挂在「待我处理」
+  useEffect(() => {
+    if (unreadTaskIds.size === 0) return;
+    const byId = new Map(tasks.map((task) => [task.id, task]));
+    let changed = false;
+    const next = new Set<string>();
+    for (const id of unreadTaskIds) {
+      const task = byId.get(id);
+      if (!task || task.status === 'running' || task.status === 'starting') changed = true;
+      else next.add(id);
+    }
+    if (changed) setUnreadTaskIds(next);
+  }, [tasks, unreadTaskIds]);
+  // 记录每个任务进入「待查看 / 等待输入」的时间，供「待我处理」按等待时长排序
+  useEffect(() => {
+    setAttentionSince((prev) => {
+      const now = Date.now();
+      let changed = false;
+      const next: Record<string, number> = {};
+      for (const task of tasks) {
+        const needsAttention = task.status !== 'running' && task.status !== 'starting'
+          && (unreadTaskIds.has(task.id) || task.status === 'waiting');
+        if (!needsAttention) continue;
+        if (prev[task.id] !== undefined) next[task.id] = prev[task.id];
+        else { next[task.id] = now; changed = true; }
+      }
+      if (!changed && Object.keys(prev).length === Object.keys(next).length) return prev;
+      return next;
+    });
+  }, [tasks, unreadTaskIds]);
   const { quotas, setQuotas, quotasRef } = useQuotas();
   const [isNewProjectOpen, setIsNewProjectOpen] = useState(false);
   const [lastProjectParent, setLastProjectParent] = usePersistentState('oneai_last_project_parent', (raw) => raw || '', (value) => value || null);
@@ -158,6 +194,7 @@ export const App: React.FC = () => {
   });
   const { workReminderVisible, workedHours, dismissWorkReminder } = useWorkReminder(settings.workReminderHours, settings.voiceReminderEnabled);
   const { resolvedTheme, resolvedGlass, customBgDataUrl, hasWorkspaceBackground } = useAppearance(settings);
+  useMotionPause();
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const closeSettings = useCallback(() => setIsSettingsOpen(false), []);
   const ignoreUpdateVersion = useCallback((ver: string) => setSettings((prev) => ({ ...prev, ignoredUpdateVersion: ver })), [setSettings]);
@@ -241,8 +278,9 @@ export const App: React.FC = () => {
     return allClis.find((cli) => cli.id === activeTask.groupId) || null;
   }, [allClis, activeTask]);
 
-  // 没有活动任务时，新建任务默认使用的文件夹
-  const workspacePath = activeTask?.cwd ?? lastFolder;
+  // 新建任务 / 主页 / 快捷键默认使用的项目文件夹（工作树任务归到原项目目录）；目录树默认跟随当前任务实际 cwd
+  const workspacePath = activeTask ? taskFolder(activeTask) : lastFolder;
+  const activeTaskCwd = activeTask?.cwd ?? lastFolder;
 
   // 为初始化任务在 Electron 主进程创建真实 CLI 终端 PTY
   useEffect(() => {
@@ -292,8 +330,9 @@ export const App: React.FC = () => {
     return groupRecent(history.filter((entry) => cliIds.has(entry.cliId)), new Set(folders.map((folder) => folderKey(folder.path))));
   }, [history, visibleClis, folders]);
 
-  // Git 分支徽标：当前工作目录、侧栏文件夹与最近任务的文件夹
-  const { gitBranches, applyGitBranch, refreshGitBranches } = useGitBranches([workspacePath, ...folders.map((folder) => folder.path), ...recentFolders.map((recent) => recent.path)]);
+  // Git 分支徽标：当前项目目录、当前任务实际目录、侧栏文件夹与最近任务的文件夹
+  const { gitBranches, applyGitBranch, refreshGitBranches } = useGitBranches([workspacePath, activeTaskCwd, ...folders.map((folder) => folder.path), ...recentFolders.map((recent) => recent.path)]);
+  const [gitChangesTick, setGitChangesTick] = useState(0);
   const handleGitBranchChanged = useCallback((dir: string, branch: string) => {
     applyGitBranch(dir, branch);
     setFilePreview((prev) => prev && folderKey(prev.cwd) === folderKey(dir) ? null : prev);
@@ -302,6 +341,13 @@ export const App: React.FC = () => {
   useTitleBarOverlay([resolvedTheme, resolvedGlass, settings.uiScale]);
 
   const { summaries, summariesRef } = useTaskSummaries(tasks, settings.accounts, allClis, activeTaskId);
+  useTaskBusyTime(tasks, setTasks);
+
+  // 侧栏任务行第二行右侧的模型名
+  const taskModels = useMemo(() => {
+    const cliMap = new Map(allClis.map((cli) => [cli.id, cli]));
+    return buildTaskModels(visibleTasks, (task) => cliMap.get(task.groupId), quotas, summaries);
+  }, [visibleTasks, allClis, quotas, summaries]);
 
   const currentQuota = useMemo((): QuotaData | null => {
     if (!currentGroup || !activeTask) return null;
@@ -338,7 +384,7 @@ export const App: React.FC = () => {
   visibleTasksRef.current = visibleTasks;
   const workspacePathRef = useRef(workspacePath);
   workspacePathRef.current = workspacePath;
-  const fileTreeRootPath = fileTreeRoot ?? workspacePath;
+  const fileTreeRootPath = fileTreeRoot ?? activeTaskCwd;
   const fileTreeRootPathRef = useRef(fileTreeRootPath);
   fileTreeRootPathRef.current = fileTreeRootPath;
   const isFileTreeOpenRef = useRef(isFileTreeOpen);
@@ -411,20 +457,29 @@ export const App: React.FC = () => {
     setLastFolder(folderPath);
   }, []);
 
-  // 清理指定文件夹内已停止或启动失败的任务
+  // 清理指定文件夹内已停止或启动失败的任务；若含独立工作树任务先提醒，避免静默孤立工作树目录与分支
   const handleClearStoppedTasks = useCallback((folderPath: string) => {
-    const key = folderKey(folderPath);
-    const doomedIds = new Set(tasksRef.current.filter((task) => folderKey(task.cwd) === key && !isTaskAlive(task.status)).map((task) => task.id));
-    if (doomedIds.size === 0) return;
-    const remaining = orderedTasks(foldersRef.current, visibleTasksRef.current).filter((task) => !doomedIds.has(task.id));
-    setTasks((prev) => prev.filter((task) => !doomedIds.has(task.id)));
-    if (activeTaskIdRef.current && doomedIds.has(activeTaskIdRef.current)) {
-      const sameFolder = remaining.find((task) => folderKey(task.cwd) === key);
-      const next = sameFolder ?? remaining[0] ?? null;
-      setActiveTaskId(next?.id ?? null);
-      if (next) setFolders((prev) => ensureFolder(prev, next.cwd, true));
-    }
-  }, []);
+    void (async () => {
+      const key = folderKey(folderPath);
+      const doomed = tasksRef.current.filter((task) => folderKey(taskFolder(task)) === key && !isTaskAlive(task.status));
+      if (doomed.length === 0) return;
+      const worktreeCount = doomed.filter((task) => task.worktree).length;
+      if (worktreeCount > 0 && !await askConfirm({
+        title: t('清理已停止任务'),
+        message: t('将移除 {n} 个已停止任务，其中 {wt} 个关联独立工作树。清理后这些工作树目录与分支会保留在磁盘上。', { n: doomed.length, wt: worktreeCount }),
+        confirmLabel: t('清理'),
+      })) return;
+      const doomedIds = new Set(doomed.map((task) => task.id));
+      const remaining = orderedTasks(foldersRef.current, visibleTasksRef.current).filter((task) => !doomedIds.has(task.id));
+      setTasks((prev) => prev.filter((task) => !doomedIds.has(task.id)));
+      if (activeTaskIdRef.current && doomedIds.has(activeTaskIdRef.current)) {
+        const sameFolder = remaining.find((task) => folderKey(taskFolder(task)) === key);
+        const next = sameFolder ?? remaining[0] ?? null;
+        setActiveTaskId(next?.id ?? null);
+        if (next) setFolders((prev) => ensureFolder(prev, taskFolder(next), true));
+      }
+    })();
+  }, [askConfirm]);
 
   // 选中具体某个子任务
   // startIfStopped 为 false 时只切换视图，不拉起已停止的任务（键盘轮换、关闭后接替）
@@ -435,7 +490,7 @@ export const App: React.FC = () => {
     if (isFileTreeOpenRef.current && !fileTreeDirtyRef.current) setIsFileTreeOpen(false);
     setActiveTaskId(taskId);
     // 保证该任务所在的文件夹处于展开状态
-    if (task) setFolders((prev) => ensureFolder(prev, task.cwd, true));
+    if (task) setFolders((prev) => ensureFolder(prev, taskFolder(task), true));
     const cli = task && allClisRef.current.find((item) => item.id === task.groupId);
     // createSession 对已存在的 PTY 是幂等操作。每次选择都校验一次，避免界面状态
     // 与主进程真实会话脱节后，键盘输入被 writeSession 静默丢弃。
@@ -551,11 +606,13 @@ export const App: React.FC = () => {
   const handleRemoveFolder = useCallback(async (folderPath: string) => {
     const doomed = tasksInFolder(tasksRef.current, folderPath);
     const alive = doomed.filter((task) => isTaskAlive(task.status)).length;
+    const worktreeCount = doomed.filter((task) => task.worktree).length;
+    const worktreeNote = worktreeCount > 0 ? t('其中 {n} 个任务关联独立工作树，移除后工作树目录与分支会保留在磁盘上。', { n: worktreeCount }) : '';
     if (!await askConfirm({
       title: t('从侧栏移除文件夹'),
       message: doomed.length === 0
         ? t('把“{name}”从侧栏移除？', { name: folderName(folderPath) })
-        : t('“{name}”里的 {n} 个任务会被移除{alive}。文件夹本身和 CLI 的历史会话不受影响。', { name: folderName(folderPath), n: doomed.length, alive: alive > 0 ? t('，其中 {n} 个终端进程会被终止', { n: alive }) : '' }),
+        : `${t('“{name}”里的 {n} 个任务会被移除{alive}。文件夹本身和 CLI 的历史会话不受影响。', { name: folderName(folderPath), n: doomed.length, alive: alive > 0 ? t('，其中 {n} 个终端进程会被终止', { n: alive }) : '' })}${worktreeNote}`,
       confirmLabel: t('移除'),
       danger: true,
     })) return;
@@ -567,22 +624,33 @@ export const App: React.FC = () => {
     if (activeTaskIdRef.current && doomedIds.has(activeTaskIdRef.current)) {
       const next = remaining[0];
       setActiveTaskId(next?.id ?? null);
-      if (next) setFolders((prev) => ensureFolder(prev, next.cwd, true));
+      if (next) setFolders((prev) => ensureFolder(prev, taskFolder(next), true));
     }
   }, [askConfirm]);
 
   // 创建子任务
-  const handleCreateTask = useCallback(async (groupId: string, title: string, command: string, cwd: string, historyId?: string, accountId?: string): Promise<{ success: boolean; taskId?: string; error?: string }> => {
+  const handleCreateTask = useCallback(async (groupId: string, title: string, command: string, cwd: string, historyId?: string, accountId?: string, useWorktree = false, folderOverride?: string): Promise<{ success: boolean; taskId?: string; error?: string }> => {
     const newTaskId = `${groupId}-task-${Date.now().toString(36)}`;
-    const resolvedCwd = cwd || workspacePathRef.current;
+    let resolvedCwd = cwd || workspacePathRef.current;
     const account = accountId ? accountsRef.current.find((item) => item.id === accountId) : undefined;
     if (accountId && !account) return { success: false, error: t('所选账号配置不存在，请在「设置 → 账号」中检查。') };
+    // 独立工作树：先在仓库旁建好工作树与新分支，任务从工作树里启动
+    let worktree: TaskWorktree | undefined;
+    if (useWorktree) {
+      const created = await window.electronAPI?.createGitWorktree?.(resolvedCwd, title);
+      if (!created) return { success: false, error: t('当前环境无法创建工作树') };
+      if (!created.ok) return { success: false, error: created.error };
+      worktree = created.worktree;
+      resolvedCwd = created.cwd;
+    }
     const isCustomCli = Boolean(allClisRef.current.find((item) => item.id === groupId)?.custom);
     if (window.electronAPI) {
       earlyExitedIdsRef.current.delete(newTaskId);
       const result = await window.electronAPI.createSession({ id: newTaskId, command: command || 'powershell.exe', cwd: resolvedCwd, shell: isCustomCli, account: account && toSessionAccount(account) });
       if (!result.success) {
         earlyExitedIdsRef.current.delete(newTaskId);
+        // 刚建的工作树还没有任何改动，启动失败时一并清掉
+        if (worktree) void window.electronAPI.removeGitWorktree?.(worktree);
         return { success: false, error: result.error || t('终端启动失败') };
       }
     }
@@ -593,6 +661,7 @@ export const App: React.FC = () => {
       lastOutputRef.current.set(newTaskId, now);
       startedAtRef.current.set(newTaskId, now);
     }
+    const folder = !worktree && folderOverride && folderKey(folderOverride) !== folderKey(resolvedCwd) ? folderOverride : undefined;
     const newTask: TaskSession = {
       id: newTaskId,
       groupId,
@@ -602,11 +671,13 @@ export const App: React.FC = () => {
       accountId,
       status: exitedEarly ? 'stopped' : 'idle',
       cwd: resolvedCwd,
+      ...(worktree ? { worktree } : {}),
+      ...(folder ? { folder } : {}),
       createdAt: now,
     };
 
     setTasks((prev) => [...prev, newTask]);
-    setFolders((prev) => ensureFolder(prev, resolvedCwd, true));
+    setFolders((prev) => ensureFolder(prev, taskFolder(newTask), true));
     setIsDashboardOpen(false);
     // 与选中任务一致：目录树占满主区域时切回新任务的终端；有未保存的编辑时保留目录树
     if (isFileTreeOpenRef.current && !fileTreeDirtyRef.current) setIsFileTreeOpen(false);
@@ -663,7 +734,7 @@ export const App: React.FC = () => {
         isGitRepo,
       });
       const reviewTitle = buildReviewTaskTitle(sourceTask.title);
-      const result = await handleCreateTask(targetCli.id, reviewTitle, targetCli.defaultCommand, sourceTask.cwd, undefined, targetAccountId);
+      const result = await handleCreateTask(targetCli.id, reviewTitle, targetCli.defaultCommand, sourceTask.cwd, undefined, targetAccountId, false, taskFolder(sourceTask));
       if (!result.success) {
         await notify(t('任务启动失败'), t('{reason}。可以在接下来的窗口中修改启动命令或工作目录。', { reason: result.error || t('终端启动失败') }));
         handleOpenNewTask(sourceTask.cwd, targetCli.id, targetAccountId);
@@ -720,7 +791,7 @@ export const App: React.FC = () => {
         handoffReason: reason,
       });
       const handoffTitle = buildHandoffTaskTitle(sourceTask.title);
-      const result = await handleCreateTask(targetCli.id, handoffTitle, targetCli.defaultCommand, sourceTask.cwd, undefined, targetAccountId);
+      const result = await handleCreateTask(targetCli.id, handoffTitle, targetCli.defaultCommand, sourceTask.cwd, undefined, targetAccountId, false, taskFolder(sourceTask));
       if (!result.success) {
         await notify(t('任务启动失败'), t('{reason}。可以在接下来的窗口中修改启动命令或工作目录。', { reason: result.error || t('终端启动失败') }));
         handleOpenNewTask(sourceTask.cwd, targetCli.id, targetAccountId);
@@ -797,22 +868,9 @@ export const App: React.FC = () => {
     void handleHandoffTask(sourceTaskId, targetCliId, targetAccountId, prefetchedGitStatus);
   }, [handleHandoffTask]);
 
-  // 关闭具体子任务
-  const handleCloseTask = useCallback(async (taskId: string, e?: React.MouseEvent) => {
-    e?.stopPropagation();
-
+  /** 从侧栏移除任务，并在它是当前任务时切到相邻任务（不结束终端，由调用方负责） */
+  const dropTask = useCallback((taskId: string) => {
     const task = tasksRef.current.find((item) => item.id === taskId);
-    if (task && isTaskAlive(task.status) && !await askConfirm({
-      title: t('关闭任务'),
-      message: t('关闭“{title}”会终止此终端及其中运行的命令。', { title: task.title }),
-      confirmLabel: t('关闭并终止'),
-      danger: true,
-    })) return;
-
-    if (window.electronAPI) {
-      window.electronAPI.killSession(taskId);
-    }
-
     setTasks((prev) => prev.filter((t) => t.id !== taskId));
     setDismissedHandoffTaskIds((prev) => {
       if (!prev.has(taskId)) return prev;
@@ -824,15 +882,100 @@ export const App: React.FC = () => {
     if (activeTaskIdRef.current === taskId) {
       // 优先切到同一文件夹内的相邻任务，再回退到侧栏里的其他任务。
       const ordered = orderedTasks(foldersRef.current, visibleTasksRef.current);
-      const mates = task ? ordered.filter((item) => folderKey(item.cwd) === folderKey(task.cwd)) : [];
+      const mates = task ? ordered.filter((item) => folderKey(taskFolder(item)) === folderKey(taskFolder(task))) : [];
       const index = mates.findIndex((item) => item.id === taskId);
       const remainingMates = mates.filter((item) => item.id !== taskId);
       const sameFolderTask = index >= 0 ? remainingMates[index] || remainingMates[index - 1] : undefined;
       const nextTask = sameFolderTask || ordered.filter((t) => t.id !== taskId)[0];
       setActiveTaskId(nextTask?.id || null);
-      if (nextTask) setFolders((prev) => ensureFolder(prev, nextTask.cwd, true));
+      if (nextTask) setFolders((prev) => ensureFolder(prev, taskFolder(nextTask), true));
     }
-  }, [askConfirm]);
+  }, []);
+
+  // 关闭具体子任务；独立工作树任务无论是否存活都先确认，避免静默孤立工作树目录与分支
+  const handleCloseTask = useCallback(async (taskId: string, e?: React.MouseEvent) => {
+    e?.stopPropagation();
+
+    const task = tasksRef.current.find((item) => item.id === taskId);
+    const alive = Boolean(task && isTaskAlive(task.status));
+    if (task?.worktree) {
+      if (!await askConfirm({
+        title: t('关闭工作树任务'),
+        message: alive
+          ? t('关闭“{title}”会终止此终端，但会保留独立工作树目录（{path}）与分支（{branch}）。如需合并或删除工作树，请先取消并右键选择对应操作。', { title: task.title, path: task.worktree.path, branch: task.worktree.branch })
+          : t('移除“{title}”会保留独立工作树目录（{path}）与分支（{branch}）。如需合并或删除工作树，请先取消并右键选择对应操作。', { title: task.title, path: task.worktree.path, branch: task.worktree.branch }),
+        confirmLabel: alive ? t('关闭并保留工作树') : t('移除并保留工作树'),
+        danger: alive,
+      })) return;
+    } else if (task && alive && !await askConfirm({
+      title: t('关闭任务'),
+      message: t('关闭“{title}”会终止此终端及其中运行的命令。', { title: task.title }),
+      confirmLabel: t('关闭并终止'),
+      danger: true,
+    })) return;
+
+    if (window.electronAPI) {
+      window.electronAPI.killSession(taskId);
+    }
+    dropTask(taskId);
+  }, [askConfirm, dropTask]);
+
+  // 工作树任务：合并回创建时的分支，或丢弃改动；加防重入锁，确认删除成功后再移除任务卡片
+  const worktreeBusyRef = useRef(new Set<string>());
+  const handleWorktreeAction = useCallback(async (taskId: string, action: 'merge' | 'discard') => {
+    if (worktreeBusyRef.current.has(taskId)) return;
+    const task = tasksRef.current.find((item) => item.id === taskId);
+    const worktree = task?.worktree;
+    const api = window.electronAPI;
+    if (!task || !worktree || !api?.removeGitWorktree) return;
+    worktreeBusyRef.current.add(taskId);
+    try {
+      const alive = isTaskAlive(task.status);
+      const runningNote = alive ? t('终端里正在运行的命令会被终止。') : '';
+      const confirmed = await askConfirm(action === 'merge'
+        ? {
+          title: t('合并工作树'),
+          message: `${t('把分支 {branch} 合并到 {base}，然后删除工作树并关闭任务“{title}”。', { branch: worktree.branch, base: worktree.base, title: task.title })}${runningNote}`,
+          confirmLabel: t('合并并关闭'),
+        }
+        : {
+          title: t('丢弃工作树'),
+          message: `${t('删除工作树 {path} 和分支 {branch}，其中未合并的改动会全部丢失且无法恢复，然后关闭任务“{title}”。', { path: worktree.path, branch: worktree.branch, title: task.title })}${runningNote}`,
+          confirmLabel: t('丢弃并关闭'),
+          danger: true,
+        });
+      if (!confirmed) return;
+      // 先合并：失败时任务与工作树都原样保留
+      if (action === 'merge') {
+        const merged = await api.mergeGitWorktree?.(worktree);
+        if (!merged?.ok) {
+          await notify(t('合并失败'), merged && !merged.ok ? merged.error : t('当前环境无法合并工作树'));
+          return;
+        }
+        refreshGitBranches();
+        setGitChangesTick((n) => n + 1);
+      }
+      if (alive) {
+        api.killSession(taskId);
+        // 等终端进程退出、释放工作树里的文件句柄后再删除目录
+        await new Promise((resolve) => setTimeout(resolve, 800));
+      }
+      const removed = await api.removeGitWorktree(worktree);
+      if (!removed.ok) {
+        // 目录被占用未能删掉时保留任务卡片，方便用户释放占用后重试
+        const msg = action === 'merge'
+          ? t('改动已合并到 {base}，但工作树未能删除：{reason}。释放占用后可右键「丢弃工作树」重试，或手动删除：{path}', { base: worktree.base, reason: removed.error, path: worktree.path })
+          : `${removed.error}${t('可以释放占用后重试，或手动删除：{path}', { path: worktree.path })}`;
+        await notify(t('工作树未能删除'), msg);
+        return;
+      }
+      dropTask(taskId);
+      const wtKey = folderKey(worktree.path);
+      setFilePreview((prev) => (prev && (folderKey(prev.cwd) === wtKey || folderKey(prev.cwd).startsWith(`${wtKey}\\`)) ? null : prev));
+    } finally {
+      worktreeBusyRef.current.delete(taskId);
+    }
+  }, [askConfirm, notify, dropTask, refreshGitBranches]);
 
   const handleRenameTask = useCallback((taskId: string, title: string) => {
     setTasks((prev) => prev.map((t) => t.id === taskId ? { ...t, title } : t));
@@ -974,6 +1117,9 @@ export const App: React.FC = () => {
     setIsDashboardOpen(false);
     setFilePreview({ cwd, path, line, openedAt: Date.now() });
   }, []);
+  const handlePreviewNavigate = useCallback((path: string, line?: number) => {
+    if (filePreview) handlePreviewFile(filePreview.cwd, path, line);
+  }, [filePreview, handlePreviewFile]);
   const handleClosePreview = useCallback(() => { previewDirtyRef.current = false; setFilePreview(null); }, []);
   const handleToggleFileTree = useCallback(() => {
     if (fileTreeDirtyRef.current) return;
@@ -1014,7 +1160,8 @@ export const App: React.FC = () => {
   }, [gitCommitRoot]);
   const handleGitCommitted = useCallback(() => {
     refreshGitBranches();
-  }, []);
+    setGitChangesTick((n) => n + 1);
+  }, [refreshGitBranches]);
   const handleOpenGitConflicts = useCallback(() => {
     if (fileTreeDirtyRef.current) return;
     setIsFileTreeOpen(false);
@@ -1030,6 +1177,16 @@ export const App: React.FC = () => {
     setIsDashboardOpen(false);
     terminalViewportRef.current?.insertTextToActiveTerminal(`${quoteTerminalPath(relPath)} `);
   }, []);
+  const handleSendScreenshot = useCallback((filePath: string, taskId?: string) => {
+    if (!taskId) { handleInsertPathToTerminal(filePath); return; }
+    terminalViewportRef.current?.insertTextToTerminal(taskId, `${quoteTerminalPath(filePath)} `);
+  }, [handleInsertPathToTerminal]);
+  const screenshotTargets = useMemo(
+    () => screenshotOpen
+      ? buildScreenshotTargets(folders, tasks, activeTaskId, (task) => allClis.find((cli) => cli.id === task.groupId)?.icon ?? task.groupId)
+      : [],
+    [screenshotOpen, folders, tasks, activeTaskId, allClis],
+  );
   const handleOpenModelPicker = useCallback(async () => {
     const task = tasksRef.current.find((item) => item.id === activeTaskIdRef.current);
     const command = task && MODEL_PICKER_COMMANDS.get(task.groupId);
@@ -1192,7 +1349,9 @@ ${entry.cwd}`,
         tasks={visibleTasks}
         accounts={settings.accounts}
         gitBranches={gitBranches}
+        gitChangesTick={gitChangesTick}
         summaries={summaries}
+        taskModels={taskModels}
         clockOffsetHours={settings.clockOffsetHours}
         workStartTime={settings.workStartTime}
         workEndTime={settings.workEndTime}
@@ -1208,9 +1367,11 @@ ${entry.cwd}`,
         onToggleFolder={handleToggleFolder}
         onOpenFolderTree={handleOpenFolderTree}
         onReorderFolder={reorderFolder}
+        onToggleFolderPin={toggleFolderPin}
         onNewTask={handleSidebarNewTask}
         onCustomNewTask={handleOpenNewTask}
         onCloseTask={handleCloseTask}
+        onWorktreeAction={handleWorktreeAction}
         onRenameTask={handleRenameTask}
         onReviewTask={handleReviewTaskVoid}
         onHandoffTask={handleHandoffTaskVoid}
@@ -1221,6 +1382,7 @@ ${entry.cwd}`,
         onResumeHistory={handleResumeHistoryVoid}
         onOpenHistory={handleOpenHistory}
         unreadTaskIds={unreadTaskIds}
+        attentionSince={attentionSince}
         onOpenSettings={handleOpenSettings}
         onStartScreenshot={openScreenshot}
         updateState={updateState}
@@ -1275,6 +1437,7 @@ ${entry.cwd}`,
                 cwd={filePreview.cwd}
                 filePath={filePreview.path}
                 line={filePreview.line}
+                onNavigate={handlePreviewNavigate}
                 openedAt={filePreview.openedAt}
                 minimap={settings.previewMinimap}
                 width={previewWidth}
@@ -1353,7 +1516,8 @@ ${entry.cwd}`,
             folderPath={newTaskContext?.folderPath ?? workspacePath}
             tasks={tasks}
             accounts={settings.accounts}
-            onCreate={(cliId, title, command, cwd, accountId) => handleCreateTask(cliId, title, command, cwd, undefined, accountId)}
+            gitBranch={gitBranches[folderKey(newTaskContext?.folderPath ?? workspacePath)]}
+            onCreate={(cliId, title, command, cwd, accountId, useWorktree) => handleCreateTask(cliId, title, command, cwd, undefined, accountId, useWorktree)}
           />
         </Suspense>
       )}
@@ -1425,7 +1589,8 @@ ${entry.cwd}`,
       {screenshotOpen && (
         <ScreenshotOverlay
           canSendToTask={Boolean(activeTaskId)}
-          onSendToTask={handleInsertPathToTerminal}
+          sendTargets={screenshotTargets}
+          onSendToTask={handleSendScreenshot}
           onClose={closeScreenshot}
         />
       )}

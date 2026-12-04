@@ -26,6 +26,8 @@ export interface TerminalInstance {
   flush: () => void;
   /** 滚动到底部时记录的 baseY，用来判断上翻期间是否有新输出 */
   bottomMark: number;
+  /** 备用屏（Claude Code 全屏模式）下是否已切到顶部；为 true 时右下角按钮切换为「回到底部」 */
+  altAtTop: boolean;
   snapshotLoaded: boolean;
   lastSeq: number;
   earlyChunks: Array<{ data: string; seq?: number }>;
