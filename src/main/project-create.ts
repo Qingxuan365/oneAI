@@ -1,9 +1,9 @@
-import { execFile } from 'node:child_process';
+import { execFile } from './exec-worker';
 import fs from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { ipcMain } from 'electron';
-import type { CreateProjectOptions, CreateProjectResult, ValidateWorkspaceDirectoryResult } from '../shared/types';
+import type { CreateProjectOptions, CreateProjectResult, ProjectStarterFile, ValidateWorkspaceDirectoryResult } from '../shared/types';
 import { resolveConfigDir } from './account-env';
 import { t } from './i18n';
 
@@ -13,6 +13,52 @@ const INVALID_NAME_CHARS = /[<>:"/\\|?*\x00-\x1f]/;
 const WINDOWS_RESERVED_NAME = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i;
 
 export type GitInitRunner = (dir: string) => Promise<void>;
+
+/** 起始文件模板：内容保持中性、简短，项目语言未知时不预设技术栈 */
+const STARTER_FILES: Record<ProjectStarterFile, { file: string; content: (name: string) => string }> = {
+  readme: { file: 'README.md', content: (name) => `# ${name}\n` },
+  gitignore: {
+    file: '.gitignore',
+    content: () => [
+      '# Dependencies', 'node_modules/', '.venv/', 'venv/', '__pycache__/', '',
+      '# Build output', 'dist/', 'build/', 'out/', 'target/', '',
+      '# Environment and secrets', '.env', '.env.*', '!.env.example', '',
+      '# Logs and caches', '*.log', '.cache/', '.tmp/', '',
+      '# Editors and OS', '.vscode/', '.idea/', '.DS_Store', 'Thumbs.db', '',
+    ].join('\n'),
+  },
+  agents: {
+    file: 'AGENTS.md',
+    content: (name) => [
+      `# ${name}`, '',
+      'Instructions for AI coding agents (Codex, Claude Code, Kimi Code, OpenCode, ...) working in this repository.', '',
+      '## Overview', '', '<!-- What this project is and who it is for. -->', '',
+      '## Commands', '', '<!-- How to install dependencies, run, test and build. -->', '',
+      '## Conventions', '', '<!-- Code style, directory layout and rules agents must follow. -->', '',
+    ].join('\n'),
+  },
+};
+
+function normalizeStarterFiles(value: unknown): ProjectStarterFile[] {
+  if (!Array.isArray(value)) return [];
+  return [...new Set(value)].filter((item): item is ProjectStarterFile => typeof item === 'string' && item in STARTER_FILES);
+}
+
+/** 写入起始文件；只新建不覆盖，单个失败不影响项目创建 */
+async function writeStarterFiles(dir: string, name: string, files: ProjectStarterFile[]): Promise<{ created: string[]; failed: string[] }> {
+  const created: string[] = [];
+  const failed: string[] = [];
+  for (const key of files) {
+    const { file, content } = STARTER_FILES[key];
+    try {
+      await fs.promises.writeFile(path.join(dir, file), content(name), { encoding: 'utf8', flag: 'wx' });
+      created.push(file);
+    } catch {
+      failed.push(file);
+    }
+  }
+  return { created, failed };
+}
 
 function stripWrappingQuotes(value: string): string {
   const trimmed = value.trim();
@@ -79,7 +125,7 @@ export async function createProjectDirectory(
   if (!options || typeof options !== 'object') {
     return { ok: false, error: t('创建项目参数无效。') };
   }
-  const { parentDir, name: rawName, initGit } = options as Partial<CreateProjectOptions>;
+  const { parentDir, name: rawName, initGit, starterFiles } = options as Partial<CreateProjectOptions>;
   const nameCheck = validateProjectName(rawName);
   if (!nameCheck.ok) return { ok: false, error: nameCheck.error };
 
@@ -113,23 +159,31 @@ export async function createProjectDirectory(
     return { ok: false, error: t('创建项目文件夹失败：{reason}', { reason: formatErrorMessage(err) }) };
   }
 
+  const starter = await writeStarterFiles(targetDir, nameCheck.name, normalizeStarterFiles(starterFiles));
+  const createdFiles = starter.created.length ? { createdFiles: starter.created } : {};
+  const fileWarning = starter.failed.length
+    ? t('以下起始文件未能写入：{files}', { files: starter.failed.join(', ') })
+    : '';
+
   if (initGit) {
     try {
       await gitInitRunner(targetDir);
-      return { ok: true, path: targetDir, gitInitialized: true };
+      return { ok: true, path: targetDir, gitInitialized: true, ...createdFiles, ...(fileWarning ? { gitWarning: fileWarning } : {}) };
     } catch (err) {
       const code = (err as NodeJS.ErrnoException)?.code;
       const reason = code === 'ENOENT' ? t('未检测到 Git，请先安装 Git。') : formatErrorMessage(err);
+      const gitWarning = t('项目文件夹已创建并加入侧栏，但 Git 初始化失败：{reason}', { reason });
       return {
         ok: true,
         path: targetDir,
         gitInitialized: false,
-        gitWarning: t('项目文件夹已创建并加入侧栏，但 Git 初始化失败：{reason}', { reason }),
+        ...createdFiles,
+        gitWarning: fileWarning ? `${gitWarning}\n${fileWarning}` : gitWarning,
       };
     }
   }
 
-  return { ok: true, path: targetDir, gitInitialized: false };
+  return { ok: true, path: targetDir, gitInitialized: false, ...createdFiles, ...(fileWarning ? { gitWarning: fileWarning } : {}) };
 }
 
 export function setupProjectCreate(): void {

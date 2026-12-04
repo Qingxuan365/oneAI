@@ -18,7 +18,8 @@
       "featuredOrder": 2,
       "powershellCommand": "irm https://chatgpt.com/codex/install.ps1 | iex",
       "docsUrl": "https://developers.openai.com/codex/cli"
-    }
+    },
+    "update": { "npmPackage": "@openai/codex", "command": "codex update" }
   },
   {
     "id": "claude",
@@ -29,7 +30,8 @@
       "powershellCommand": "irm https://claude.ai/install.ps1 | iex",
       "docsUrl": "https://code.claude.com/docs/en/overview",
       "requiresGit": true
-    }
+    },
+    "update": { "npmPackage": "@anthropic-ai/claude-code", "command": "claude update" }
   },
   {
     "id": "opencode",
@@ -40,7 +42,8 @@
       "powershellCommand": "npm install -g @opencode/cli@latest",
       "docsUrl": "https://opencode.ai/docs",
       "requiresNode": true
-    }
+    },
+    "update": { "npmPackage": "@opencode/cli", "command": "opencode upgrade" }
   },
   {
     "id": "grok",
@@ -122,7 +125,8 @@
       "docsUrl": "https://geminicli.com/docs/get-started/installation",
       "requiresNode": true,
       "minNodeVersion": "20.0.0"
-    }
+    },
+    "update": { "npmPackage": "@google/gemini-cli", "command": "npm install -g @google/gemini-cli@latest" }
   },
   { "id": "vibe", "name": "Mistral Vibe", "command": "vibe" },
   { "id": "kilo", "name": "Kilo Code", "command": "kilo", "aliases": ["kilocode"] },
@@ -140,6 +144,7 @@
       "docsUrl": "https://pi.dev",
       "requiresNode": true,
       "minNodeVersion": "22.19.0"
-    }
+    },
+    "update": { "npmPackage": "@earendil-works/pi-coding-agent", "command": "pi update --self" }
   }
 ]

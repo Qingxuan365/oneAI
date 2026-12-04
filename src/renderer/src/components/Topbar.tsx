@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { FolderOpen, FolderTree, ChevronRight, LayoutDashboard, Search, Eraser, RotateCcw, Download, Copy, FileText, Check, PanelLeftClose, PanelLeftOpen, History } from 'lucide-react';
+import { FolderOpen, ChevronRight, LayoutDashboard, Search, Eraser, RotateCcw, Download, Copy, FileText, Check, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import { TaskSession, CliDef } from '../types';
 import { BrandIcon } from './BrandIcon';
 import { t } from '../i18n';
@@ -17,10 +17,7 @@ interface TopbarProps {
   onClearScreen?: () => void;
   onRestartSession?: () => Promise<void>;
   onExportLogs?: (mode: 'copy' | 'save') => Promise<{ success: boolean; error?: string; canceled?: boolean }>;
-  onOpenHistory?: () => void;
   isDashboardOpen?: boolean;
-  isFileTreeOpen?: boolean;
-  onToggleFileTree?: () => void;
   /** 传入当前语言，使 React.memo 在切换语言时同步重绘 */
   language?: string;
 }
@@ -36,10 +33,7 @@ export const Topbar: React.FC<TopbarProps> = React.memo(({
   onClearScreen,
   onRestartSession,
   onExportLogs,
-  onOpenHistory,
   isDashboardOpen = false,
-  isFileTreeOpen,
-  onToggleFileTree,
 }) => {
   const [isExportMenuOpen, setIsExportMenuOpen] = useState(false);
   const [action, setAction] = useState<{ text: string; ok: boolean } | null>(null);
@@ -133,18 +127,18 @@ export const Topbar: React.FC<TopbarProps> = React.memo(({
           <div data-topbar-breadcrumb className="flex min-w-0 items-center gap-1.5 text-fg-faint">
             <FolderOpen size={14} className="shrink-0 text-accent" />
             <span data-topbar-truncatable className="truncate font-medium text-fg-muted" data-empty-folder>{emptyFolder?.name ?? t('无活动终端会话')}</span>
-            {emptyFolder?.branch && <span className="shrink-0 rounded-full border border-violet/30 bg-violet/10 px-1.5 text-2xs text-violet">{emptyFolder.branch}</span>}
+            {emptyFolder?.branch && <span className="shrink-0 rounded-full bg-violet/10 px-1.5 text-2xs text-violet">{emptyFolder.branch}</span>}
             {emptyFolder && <span data-topbar-truncatable className="truncate">{t('· 选择 CLI 开始任务')}</span>}
           </div>
         )}
 
-        {/* 终端工具（macOS 液态玻璃分段胶囊容器） */}
+        {/* 终端工具：macOS 26 起工具栏按钮不带底框，悬停时才出现浅底色 */}
         {!isDashboardOpen && activeTask && (
-          <div id="oneai-terminal-tools" role="group" aria-label={t('终端工具')} className="ml-1 flex shrink-0 items-center gap-0.5 rounded-xl border border-line/70 bg-muted/55 p-0.5">
-            <button type="button" onClick={onOpenSearch} title={t('在终端中搜索关键词 (Ctrl+Shift+F)')} aria-label={t('在终端中搜索')} className="icon-btn h-6 w-6">
+          <div id="oneai-terminal-tools" role="group" aria-label={t('终端工具')} className="ml-1 flex shrink-0 items-center gap-0.5">
+            <button type="button" onClick={onOpenSearch} title={t('在终端中搜索关键词 (Ctrl+Shift+F)')} aria-label={t('在终端中搜索')} className="icon-btn">
               <Search size={14} />
             </button>
-            <button type="button" onClick={onClearScreen} title={t('清空当前屏幕与历史缓存 (Ctrl+Shift+K)')} aria-label={t('清空屏幕')} className="icon-btn h-6 w-6">
+            <button type="button" onClick={onClearScreen} title={t('清空当前屏幕与历史缓存 (Ctrl+Shift+K)')} aria-label={t('清空屏幕')} className="icon-btn">
               <Eraser size={14} />
             </button>
             <button
@@ -153,7 +147,7 @@ export const Topbar: React.FC<TopbarProps> = React.memo(({
               title={activeTask.status === 'stopped' || activeTask.status === 'error' ? t('启动当前终端') : activeTask.status === 'starting' ? t('终端正在启动') : t('重启当前终端（保持当前目录与配置）')}
               aria-label={t('重启终端')}
               disabled={activeTask.status === 'starting'}
-              className="icon-btn h-6 w-6 enabled:hover:text-warning"
+              className="icon-btn enabled:hover:text-warning"
             >
               <RotateCcw size={14} />
             </button>
@@ -172,7 +166,7 @@ export const Topbar: React.FC<TopbarProps> = React.memo(({
               </button>
 
               {isExportMenuOpen && (
-                <div role="menu" className="glass-popover absolute left-0 z-50 mt-2 w-48 overflow-hidden rounded-xl border border-line-strong/80 py-1 text-xs">
+                <div role="menu" className="glass-popover absolute left-0 z-50 mt-2 w-48 overflow-hidden rounded-popover border border-line-strong/80 py-1 text-xs">
                   <button type="button" role="menuitem" autoFocus onClick={handleCopyLogs} className={menuItem}>
                     <Copy size={13} className="text-fg-subtle" />
                     <span>{t('复制最近会话文本')}</span>
@@ -193,41 +187,22 @@ export const Topbar: React.FC<TopbarProps> = React.memo(({
         )}
       </div>
 
-      {onOpenHistory && (
-        <button
-          type="button"
-          onClick={onOpenHistory}
-          aria-label={t('查看历史会话')}
-          title={t('查看所有 CLI 的历史会话 (Ctrl+Shift+H)')}
-          className="icon-btn"
-        >
-          <History size={16} />
-        </button>
-      )}
-
-      {onToggleFileTree && (
-        <button
-          type="button"
-          onClick={onToggleFileTree}
-          aria-label={t('项目目录树')}
-          aria-expanded={Boolean(isFileTreeOpen)}
-          title={t('查看当前项目目录树 (Ctrl+Shift+E)')}
-          className={`icon-btn ${isFileTreeOpen ? 'bg-hover text-fg' : ''}`}
-        >
-          <FolderTree size={16} />
-        </button>
-      )}
       <div
         aria-hidden="true"
         data-topbar-neon={isRunning ? 'running' : 'idle'}
         className={`topbar-neon-track${isRunning ? ' is-running' : ''}`}
       >
+        {/* 分段数据总线 + 中心发射节点：节点闪光时向两侧各弹出一主一副两枚数据包 */}
+        <span className="topbar-bus" />
         <span className="topbar-pulse-wing topbar-pulse-wing-left">
           <span className="topbar-neon-beam topbar-neon-beam-left" />
+          <span className="topbar-neon-beam topbar-neon-beam-left topbar-neon-beam-echo" />
         </span>
         <span className="topbar-pulse-wing topbar-pulse-wing-right">
           <span className="topbar-neon-beam topbar-neon-beam-right" />
+          <span className="topbar-neon-beam topbar-neon-beam-right topbar-neon-beam-echo" />
         </span>
+        <span className="topbar-bus-node" />
       </div>
     </header>
   );

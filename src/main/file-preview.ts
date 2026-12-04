@@ -1,11 +1,17 @@
-import { app, ipcMain } from 'electron';
-import { execFile } from 'node:child_process';
+import { app, ipcMain, shell } from 'electron';
+import { execFile } from './exec-worker';
 import fs from 'node:fs';
 import path from 'node:path';
 import { promisify, TextDecoder } from 'node:util';
 import { isPathInside, isSamePath, normalizePathKey } from './fs-utils';
 import type { FilePreviewChangeHunk, FilePreviewResult } from '../shared/types';
 import { t } from './i18n';
+import { grantMediaPreview, mediaKindOf } from './media-preview';
+import { archiveFormatOf, listArchive } from './archive-preview';
+import { grantHtmlPreview, isHtmlFile } from './html-preview';
+import { MAX_DECK_FILE_BYTES, MAX_WORKBOOK_FILE_BYTES, officeKindOf, previewDeck, previewWorkbook, readDeckImage } from './office-preview';
+import { MAX_DOCUMENT_FILE_BYTES, previewDocument } from './docx-preview';
+import { externalAppKindOf } from '../shared/external-apps';
 
 export type { FilePreviewChangeHunk, FilePreviewResult };
 
@@ -100,8 +106,12 @@ async function readPreviewFileChanges(targetPath: string, totalLines: number): P
   }
 }
 
+// 编辑与保存仍限 1 MB；任何文本文件的只读预览放宽到 10 MB（日志、数据、打包产物常超过 1 MB），超过 1 MB 时渲染进程跳过语法高亮；图片预览上限 20 MB
 const MAX_TEXT_BYTES = 1024 * 1024;
-const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+export const MAX_PREVIEW_TEXT_BYTES = 10 * 1024 * 1024;
+const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
+// PDF 交给内置的 PDF 查看器按需读取，这里只限制极端大小
+export const MAX_PDF_BYTES = 300 * 1024 * 1024;
 export const IMAGE_MIME: Record<string, string> = {
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
@@ -170,24 +180,73 @@ export async function resolveInside(cwd: string, candidate: string): Promise<str
   return resolveWithRoots(root, pasteDir, candidate);
 }
 
+/** Markdown 渲染时用来解析相对路径的图片与链接 */
+export function isMarkdownFile(filePath: string): boolean {
+  return /\.(md|markdown)$/i.test(filePath);
+}
+
+async function statInside(cwd: string, candidate: string): Promise<{ target: string; size: number; mtimeMs: number } | null> {
+  const target = await resolveInside(cwd, candidate);
+  if (!target) return null;
+  try {
+    const { size, mtimeMs } = await fs.promises.stat(target);
+    return { target, size, mtimeMs };
+  } catch {
+    return null;
+  }
+}
+
+/** 用系统默认程序打开预览中的文件：只接受工作目录内、在数据文件清单里的类型，不会运行程序或脚本 */
+export async function openPreviewExternally(cwd: string, candidate: string): Promise<boolean> {
+  const file = await statInside(cwd, candidate);
+  if (!file || !externalAppKindOf(file.target)) return false;
+  return (await shell.openPath(file.target)) === '';
+}
+
 export async function readPreview(cwd: string, candidate: string): Promise<FilePreviewResult> {
   const target = await resolveInside(cwd, candidate);
   if (!target) return { kind: 'error', path: String(candidate), message: t('文件不存在，或不在当前任务工作目录内') };
   try {
-    const { size } = await fs.promises.stat(target);
+    const { size, mtimeMs } = await fs.promises.stat(target);
     const mime = IMAGE_MIME[path.extname(target).toLowerCase()];
     if (mime) {
-      if (size > MAX_IMAGE_BYTES) return { kind: 'too-large', path: target, size };
+      if (size > MAX_IMAGE_BYTES) return { kind: 'too-large', path: target, size, limit: MAX_IMAGE_BYTES };
       const bytes = await fs.promises.readFile(target);
       return { kind: 'image', path: target, size, dataUrl: `data:${mime};base64,${bytes.toString('base64')}` };
     }
-    if (size > MAX_TEXT_BYTES) return { kind: 'too-large', path: target, size };
+    const office = officeKindOf(target);
+    if (office === 'workbook') {
+      if (size > MAX_WORKBOOK_FILE_BYTES) return { kind: 'too-large', path: target, size, limit: MAX_WORKBOOK_FILE_BYTES };
+      return { kind: 'sheet', path: target, size, workbook: await previewWorkbook(target, size, mtimeMs) };
+    }
+    if (office === 'deck') {
+      if (size > MAX_DECK_FILE_BYTES) return { kind: 'too-large', path: target, size, limit: MAX_DECK_FILE_BYTES };
+      return { kind: 'slides', path: target, size, deck: await previewDeck(target, size, mtimeMs) };
+    }
+    if (office === 'document') {
+      if (size > MAX_DOCUMENT_FILE_BYTES) return { kind: 'too-large', path: target, size, limit: MAX_DOCUMENT_FILE_BYTES };
+      return { kind: 'document', path: target, size, document: await previewDocument(target, size, mtimeMs) };
+    }
+    if (office === 'legacy-workbook') return { kind: 'binary', path: target, size, message: t('旧版 Excel 文件（.xls）不支持预览，可在 Excel 或 WPS 中另存为 .xlsx 后再预览。') };
+    if (office === 'legacy-deck') return { kind: 'binary', path: target, size, message: t('旧版 PowerPoint 文件（.ppt）不支持预览，可在 PowerPoint 或 WPS 中另存为 .pptx 后再预览。') };
+    if (office === 'legacy-document') return { kind: 'binary', path: target, size, message: t('旧版 Word 文件（.doc）不支持预览，可在 Word 或 WPS 中另存为 .docx 后再预览。') };
+    if (path.extname(target).toLowerCase() === '.pdf') {
+      if (size > MAX_PDF_BYTES) return { kind: 'too-large', path: target, size, limit: MAX_PDF_BYTES };
+      return { kind: 'pdf', path: target, size, url: grantMediaPreview(target, 'application/pdf') };
+    }
+    if (archiveFormatOf(target)) return { kind: 'archive', path: target, size, archive: await listArchive(target, size, mtimeMs) };
+    const media = mediaKindOf(target);
+    if (media) return { kind: media.kind, path: target, size, mime: media.mime, url: grantMediaPreview(target, media.mime) };
+    if (size > MAX_PREVIEW_TEXT_BYTES) return { kind: 'too-large', path: target, size, limit: MAX_PREVIEW_TEXT_BYTES };
     const buffer = await fs.promises.readFile(target);
     if (buffer.subarray(0, 8192).includes(0)) return { kind: 'binary', path: target, size };
     const content = buffer.toString('utf8');
     const totalLines = content.length === 0 ? 1 : content.replace(/\r\n?/g, '\n').split('\n').length;
     const changes = await readPreviewFileChanges(target, totalLines);
-    return { kind: 'text', path: target, size, content, ...(changes ? { changes } : {}) };
+    // HTML 额外提供沙箱页面地址：只开放任务工作目录，渲染进程可切换「页面 / 源码」
+    const root = isHtmlFile(target) || isMarkdownFile(target) ? await safeRealpath(path.resolve(String(cwd || ''))) : null;
+    const pageUrl = root ? grantHtmlPreview(root, target) : null;
+    return { kind: 'text', path: target, size, content, ...(changes ? { changes } : {}), ...(pageUrl ? { pageUrl } : {}) };
   } catch (error) {
     return { kind: 'error', path: target, message: error instanceof Error ? error.message : String(error) };
   }
@@ -240,5 +299,23 @@ export function setupFilePreview() {
   });
   ipcMain.handle('preview:allow-dropped', (_event, paths: unknown) => allowPreviewFilePaths(paths));
   ipcMain.handle('preview:read', (_event, cwd: string, filePath: string) => readPreview(cwd, filePath));
+  ipcMain.handle('preview:sheet', async (_event, cwd: string, filePath: string, index: number) => {
+    const file = await statInside(cwd, filePath);
+    if (!file || officeKindOf(file.target) !== 'workbook' || file.size > MAX_WORKBOOK_FILE_BYTES) return null;
+    return previewWorkbook(file.target, file.size, file.mtimeMs, Number(index) || 0);
+  });
+  ipcMain.handle('preview:deck-image', async (_event, cwd: string, filePath: string, entry: string) => {
+    const file = await statInside(cwd, filePath);
+    if (!file) return null;
+    const kind = officeKindOf(file.target);
+    if (kind === 'deck' && file.size <= MAX_DECK_FILE_BYTES) {
+      return readDeckImage(file.target, file.size, file.mtimeMs, String(entry || ''), 'ppt/');
+    }
+    if (kind === 'document' && file.size <= MAX_DOCUMENT_FILE_BYTES) {
+      return readDeckImage(file.target, file.size, file.mtimeMs, String(entry || ''), 'word/');
+    }
+    return null;
+  });
+  ipcMain.handle('preview:open-default', (_event, cwd: string, filePath: string) => openPreviewExternally(cwd, filePath));
   ipcMain.handle('preview:save', (_event, cwd: string, filePath: string, content: string, original: string) => savePreview(cwd, filePath, content, original));
 }

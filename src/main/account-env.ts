@@ -11,10 +11,22 @@ export const ACCOUNT_ENV_VARS: Record<AccountCliId, string> = {
   codex: 'CODEX_HOME',
   claude: 'CLAUDE_CONFIG_DIR',
   kimi: 'KIMI_CODE_HOME',
+  grok: 'GROK_HOME',
+};
+
+/**
+ * 各 CLI 会优先于登录态使用的全局凭据变量。非默认账号启动时从继承的环境里去掉，
+ * 否则系统里的一个 API Key 会让所有账号都走同一个 Key；账号自己的附加环境变量显式设置时保留。
+ */
+export const ACCOUNT_CREDENTIAL_ENV_VARS: Record<AccountCliId, readonly string[]> = {
+  codex: ['OPENAI_API_KEY', 'CODEX_API_KEY'],
+  claude: ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN'],
+  kimi: ['KIMI_API_KEY', 'MOONSHOT_API_KEY'],
+  grok: ['XAI_API_KEY'],
 };
 
 export function isAccountCli(id: unknown): id is AccountCliId {
-  return id === 'codex' || id === 'claude' || id === 'kimi';
+  return id === 'codex' || id === 'claude' || id === 'kimi' || id === 'grok';
 }
 
 /** 展开开头的 `~`，结果必须是绝对路径，否则返回 null */
@@ -35,6 +47,7 @@ export function getDefaultAccountDirs(): Record<AccountCliId, string> {
     codex: DEFAULT_CODEX_HOME,
     claude: path.join(home, '.claude'),
     kimi: path.join(home, '.kimi-code'),
+    grok: resolveConfigDir(process.env.GROK_HOME) ?? path.join(home, '.grok'),
   };
 }
 
@@ -42,6 +55,7 @@ const DEFAULT_ACCOUNT_DIR_NAMES: Record<AccountCliId, string> = {
   codex: '.codex',
   claude: '.claude',
   kimi: '.kimi-code',
+  grok: '.grok',
 };
 
 function normalizedPathKey(target: string): string {
@@ -111,14 +125,18 @@ export function mergeProcessEnv(
   baseEnv: NodeJS.ProcessEnv | Record<string, string | undefined>,
   overrides: Record<string, string>,
   caseInsensitive: boolean = process.platform === 'win32',
+  /** 从基础环境中去掉的变量（如账号隔离要求不继承的全局凭据） */
+  remove: readonly string[] = [],
 ): Record<string, string> {
   const result: Record<string, string> = {};
   const overrideKeys = caseInsensitive
     ? new Set(Object.keys(overrides).map((k) => k.toUpperCase()))
     : null;
+  const removeKeys = new Set(remove.map((k) => (caseInsensitive ? k.toUpperCase() : k)));
   for (const [key, val] of Object.entries(baseEnv)) {
     if (val === undefined) continue;
     if (overrideKeys && overrideKeys.has(key.toUpperCase())) continue;
+    if (removeKeys.has(caseInsensitive ? key.toUpperCase() : key)) continue;
     result[key] = val;
   }
   for (const [key, val] of Object.entries(overrides)) {
@@ -131,7 +149,7 @@ export function mergeProcessEnv(
  * 生成账号对应的终端环境变量，并确保配置目录存在（Codex 在目录不存在时直接报错退出）。
  * 配置目录变量最后写入，附加环境变量无法以任何大小写形式覆盖它。只创建目录，不读取、不复制任何凭据。
  */
-export function buildAccountEnv(account: unknown): { env: Record<string, string> } | { error: string } {
+export function buildAccountEnv(account: unknown): { env: Record<string, string>; unset: string[] } | { error: string } {
   const value = account as Partial<SessionAccount> | null;
   if (!value || !isAccountCli(value.cliId)) return { error: t('账号配置无效：不支持的 CLI。') };
   const dir = resolveConfigDir(value.configDir);
@@ -163,5 +181,8 @@ export function buildAccountEnv(account: unknown): { env: Record<string, string>
     }
   }
   env[targetVar] = dir;
-  return { env };
+  // 账号没有显式设置的全局凭据变量，交给调用方从继承环境中去掉
+  const providedKeys = new Set(Object.keys(env).map((key) => key.toUpperCase()));
+  const unset = ACCOUNT_CREDENTIAL_ENV_VARS[value.cliId].filter((key) => !providedKeys.has(key.toUpperCase()));
+  return { env, unset };
 }

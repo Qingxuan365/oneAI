@@ -1,4 +1,5 @@
-import { execFile, spawn } from 'node:child_process';
+import { spawn } from 'node:child_process';
+import { execFile } from './exec-worker';
 import fs from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';

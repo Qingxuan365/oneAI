@@ -226,7 +226,7 @@ export function GitCommitModal({ rootPath, onClose, onOpenConflicts, onCommitted
         {status?.ok && status.branch && (
           <span
             data-git-commit-branch
-            className="flex max-w-[11rem] shrink-0 items-center gap-1 rounded-full border border-violet/30 bg-violet/10 px-2 py-0.5 font-mono text-2xs text-violet"
+            className="flex max-w-[11rem] shrink-0 items-center gap-1 rounded-full bg-violet/10 px-2 py-0.5 font-mono text-2xs text-violet"
             title={t('Git 分支：{branch}', { branch: status.branch })}
           >
             <GitBranch size={10} className="shrink-0" aria-hidden="true" />

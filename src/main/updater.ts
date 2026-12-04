@@ -183,7 +183,7 @@ interface GithubReleaseResponse {
 
 class AppUpdaterService {
   private getWindow: () => BrowserWindow | null = () => null;
-  private onBeforeInstall: () => void = () => {};
+  private onBeforeInstall: () => void | Promise<void> = () => {};
   private readonly autoUpdaterSupported: boolean;
   private state: UpdateState;
   private initialized = false;
@@ -210,7 +210,7 @@ class AppUpdaterService {
     };
   }
 
-  init(getWindow: () => BrowserWindow | null, onBeforeInstall: () => void): void {
+  init(getWindow: () => BrowserWindow | null, onBeforeInstall: () => void | Promise<void>): void {
     this.getWindow = getWindow;
     this.onBeforeInstall = onBeforeInstall;
     if (this.initialized) return;
@@ -510,10 +510,15 @@ class AppUpdaterService {
     if (!this.state.canAutoUpdate || this.state.phase !== 'downloaded') {
       return { ok: false, error: t('更新尚未下载完成') };
     }
-    this.onBeforeInstall();
-    setImmediate(() => {
-      autoUpdater.quitAndInstall(false, true);
-    });
+    // 先等终端进程树全部结束（异步、不阻塞主线程），再拉起安装器并退出，避免安装器与收尾过程交错
+    void Promise.resolve()
+      .then(() => this.onBeforeInstall())
+      .catch((error) => console.warn('[Updater] 安装前清理失败:', error))
+      .finally(() => {
+        setImmediate(() => {
+          autoUpdater.quitAndInstall(false, true);
+        });
+      });
     return { ok: true };
   }
 
@@ -531,7 +536,7 @@ class AppUpdaterService {
 
 export const updaterService = new AppUpdaterService();
 
-export function setupUpdater(getWindow: () => BrowserWindow | null, onBeforeInstall: () => void): void {
+export function setupUpdater(getWindow: () => BrowserWindow | null, onBeforeInstall: () => void | Promise<void>): void {
   updaterService.init(getWindow, onBeforeInstall);
   ipcMain.handle('update:get-state', () => updaterService.getState());
   ipcMain.handle('update:check', (_event, manual?: boolean) => updaterService.checkForUpdates(manual === true));

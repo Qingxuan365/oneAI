@@ -12,6 +12,7 @@ export const ACCOUNT_CLIS: Array<{
   { id: 'codex', name: 'Codex', envVar: 'CODEX_HOME', loginCommand: 'codex login' },
   { id: 'claude', name: 'Claude Code', envVar: 'CLAUDE_CONFIG_DIR', loginCommand: 'claude auth login' },
   { id: 'kimi', name: 'Kimi Code', envVar: 'KIMI_CODE_HOME', loginCommand: 'kimi login' },
+  { id: 'grok', name: 'Grok Build', envVar: 'GROK_HOME', loginCommand: 'grok login' },
 ];
 
 /** 本机用户主目录（由主进程提供），读取失败时退回 ~ */
@@ -19,7 +20,7 @@ export function homeDir(): string {
   try { return window.electronAPI?.getHomeDir?.() || '~'; } catch { return '~'; }
 }
 
-const DEFAULT_DIR_NAMES: Record<Account['cliId'], string> = { codex: '.codex', claude: '.claude', kimi: '.kimi-code' };
+const DEFAULT_DIR_NAMES: Record<Account['cliId'], string> = { codex: '.codex', claude: '.claude', kimi: '.kimi-code', grok: '.grok' };
 
 /** 各 CLI 默认账号的配置目录：优先取主进程当前生效的默认目录（如 Codex 尊重 CODEX_HOME），缺省回退到主目录下约定位置 */
 export function defaultConfigDir(cliId: Account['cliId']): string {
@@ -119,6 +120,15 @@ export function suggestConfigDir(cliId: Account['cliId'], accounts: Account[]): 
     dir = exampleConfigDir(cliId, `alt-${index}`);
   }
   return dir;
+}
+
+/** 自动添加账号时的默认名称：账号 2、账号 3……（默认账号算第 1 个），跳过同一 CLI 下已用的名称 */
+export function nextAccountName(cliId: Account['cliId'], accounts: Account[]): string {
+  const used = new Set(accounts.filter((account) => account.cliId === cliId).map((account) => account.name.trim().toLowerCase()));
+  for (let n = 2; ; n++) {
+    const name = t('账号 {n}', { n });
+    if (!used.has(name.toLowerCase())) return name;
+  }
 }
 
 export function accountCli(id: string) {

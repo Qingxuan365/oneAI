@@ -1,0 +1,23 @@
+/** 目录树中弱化显示、全局搜索时完全跳过的依赖与构建目录（按小写名称比较） */
+export const DIMMED_DIR_NAMES = new Set([
+  'node_modules',
+  '.git',
+  'dist',
+  'dist-electron',
+  'build',
+  'out',
+  'release',
+  'target',
+  '.next',
+  '.nuxt',
+  '.vite',
+  '.cache',
+  '.turbo',
+  '.tmp',
+  '__pycache__',
+  '.venv',
+  'venv',
+  'coverage',
+  '.idea',
+  '.vscode',
+]);

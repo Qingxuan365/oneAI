@@ -1,0 +1,198 @@
+import { X } from 'lucide-react';
+import { TaskSession } from '../../types';
+import { TASK_STATUS_META, isTaskAlive } from '../../taskStatus';
+import { summaryFormatOf, formatClock } from '../../taskSummary';
+import { BrandIcon } from '../BrandIcon';
+import { t } from '../../i18n';
+import { LARGE_FOLDER_TASKS } from '../../sidebarModel';
+import type { SidebarTreeContext } from './treeContext';
+
+interface TaskRowProps {
+  task: TaskSession;
+  /** 所属文件夹的 folderKey */
+  folderId: string;
+  folderTasks: TaskSession[];
+  ctx: SidebarTreeContext;
+}
+
+/** 文件夹里的一个任务行：标题、状态、账号与序号，第二行是最近一条用户消息；支持重命名、拖拽排序、右键菜单与中键关闭 */
+export function TaskRow({ task, folderId, folderTasks, ctx }: TaskRowProps) {
+  const key = folderId;
+  const { isDashboardActive, activeTaskId, unreadTaskIds, summaries, clockOffsetHours, taskOrder, cliOf, accountOf, setMenu, menuTriggerRef, onSelectTask, onCloseTask, onRenameTask, onReorderTask } = ctx;
+  const { editing, setEditing, finishRename, taskButtons } = ctx.rename;
+  const { draggedTask, setDraggedTask, taskDropTargetId, setTaskDropTargetId } = ctx.drag;
+  const isActive = !isDashboardActive && task.id === activeTaskId;
+  const isRunning = task.status === 'running';
+  const statusMeta = TASK_STATUS_META[task.status];
+  const isUnread = !isActive && Boolean(unreadTaskIds?.has(task.id));
+  const cli = cliOf(task);
+  const account = accountOf(task);
+  // 第二行：最近一条用户消息；还没有消息时显示「新会话 · 时间」；尚未读到时占位，避免读到后行高跳动
+  const hasSummary = Boolean(summaryFormatOf(task.groupId, cli));
+  const summary = summaries[task.id];
+  const summaryLine = !hasSummary ? '' : summary ? (summary.text ?? t('新会话 · {time}', { time: formatClock(task.createdAt, clockOffsetHours) })) : '\u00a0';
+  const dropEdge = taskDropTargetId === task.id && draggedTask
+    ? (folderTasks.findIndex((t) => t.id === draggedTask.id) < folderTasks.findIndex((t) => t.id === task.id) ? 'after' : 'before')
+    : null;
+
+  if (editing?.id === task.id) {
+    return (
+      <div
+        key={task.id}
+        data-task-id={task.id}
+        className={`relative flex items-center rounded-md bg-selected/60 text-ui ${isRunning ? 'task-neon-running' : ''}`}
+      >
+        {isRunning && <span className="task-neon-ring task-neon-ring-connected" aria-hidden="true" data-task-neon="running" />}
+        {isActive && !isRunning && <span className="absolute inset-y-1.5 left-0 w-0.5 rounded-full bg-accent" aria-hidden="true" />}
+        <div className={`flex min-w-0 flex-1 flex-col justify-center pl-2.5 pr-2 ${hasSummary ? 'min-h-[2.75rem] gap-0.5 py-1' : 'h-8'}`}>
+          <div className="flex w-full min-w-0 items-center gap-2">
+            <BrandIcon icon={cli?.icon ?? task.groupId} size={16} />
+            <input
+              autoFocus
+              value={editing.draft}
+              aria-label={t('重命名 {title}', { title: task.title })}
+              onFocus={(e) => e.currentTarget.select()}
+              onChange={(e) => setEditing({ id: task.id, draft: e.target.value })}
+              onBlur={() => finishRename(true, false)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') finishRename(true, true);
+                else if (e.key === 'Escape') { e.stopPropagation(); finishRename(false, true); }
+              }}
+              className="h-5 min-w-0 flex-1 rounded border border-accent bg-canvas px-1.5 py-0 text-ui font-normal leading-none text-fg outline-none select-text"
+            />
+          </div>
+          {hasSummary && (
+            <span data-task-summary className="block w-full min-w-0 truncate pl-6 text-xs font-normal text-fg-faint opacity-50">{summaryLine}</span>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      key={task.id}
+      data-task-id={task.id}
+      // 一个文件夹里任务很多时，屏幕外的行跳过布局与绘制（行高由浏览器记住）；任务少时保持原样，行高始终精确
+      style={folderTasks.length > LARGE_FOLDER_TASKS ? { contentVisibility: 'auto', containIntrinsicSize: 'auto 40px' } : undefined}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        menuTriggerRef.current = taskButtons.current.get(task.id) ?? null;
+        setMenu({ x: e.clientX, y: e.clientY, kind: 'task', taskId: task.id });
+      }}
+      // 鼠标中键关闭任务；按下时阻止默认行为，避免出现自动滚动光标
+      onMouseDown={(e) => { if (e.button === 1) e.preventDefault(); }}
+      onAuxClick={(e) => { if (e.button === 1) onCloseTask(task.id, e); }}
+      draggable={Boolean(onReorderTask)}
+      onDragStart={(e) => {
+        e.stopPropagation();
+        e.dataTransfer.effectAllowed = 'move';
+        e.dataTransfer.setData('text/plain', task.id);
+        setDraggedTask({ id: task.id, folder: key });
+      }}
+      onDragEnd={() => { setDraggedTask(null); setTaskDropTargetId(null); }}
+      onDragOver={(e) => {
+        if (!draggedTask || draggedTask.id === task.id) return;
+        e.preventDefault();
+        e.stopPropagation();
+        if (draggedTask.folder !== key) {
+          e.dataTransfer.dropEffect = 'none';
+          return;
+        }
+        e.dataTransfer.dropEffect = 'move';
+        setTaskDropTargetId(task.id);
+      }}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node)) setTaskDropTargetId((current) => (current === task.id ? null : current));
+      }}
+      onDrop={(e) => {
+        if (!draggedTask || draggedTask.folder !== key) return;
+        e.preventDefault();
+        e.stopPropagation();
+        onReorderTask?.(draggedTask.id, task.id);
+        setDraggedTask(null);
+        setTaskDropTargetId(null);
+      }}
+      data-hud-active={isActive ? 'true' : undefined}
+      className={`hud-item group/task relative flex items-center rounded-lg text-ui transition-all duration-150 ${
+        isActive
+          ? 'bg-selected font-medium text-fg'
+          : isUnread
+            ? 'font-medium text-fg hover:bg-hover/80'
+            : 'text-fg-subtle hover:bg-hover/80 hover:text-fg'
+      } ${isRunning ? 'task-neon-running' : ''} ${draggedTask?.id === task.id ? 'opacity-50' : draggedTask && draggedTask.folder !== key ? 'opacity-45' : ''} ${
+        dropEdge === 'before' ? 'shadow-[inset_0_2px_0_rgb(var(--color-accent))]' : dropEdge === 'after' ? 'shadow-[inset_0_-2px_0_rgb(var(--color-accent))]' : ''
+      }`}
+    >
+      {isRunning && <span className="task-neon-ring task-neon-ring-connected" aria-hidden="true" data-task-neon="running" />}
+      {/* 选中态参照 macOS 侧栏：整行圆角填色，不加竖条、描边或角标 */}
+      <button
+        type="button"
+        data-keep-focus
+        ref={(node) => { if (node) taskButtons.current.set(task.id, node); else taskButtons.current.delete(task.id); }}
+        onClick={() => onSelectTask(task.id)}
+        onBlur={(e) => { delete e.currentTarget.dataset.renameFocused; }}
+        onDoubleClick={() => onRenameTask && setEditing({ id: task.id, draft: task.title })}
+        onKeyDown={(e) => {
+          delete e.currentTarget.dataset.renameFocused;
+          if (e.key === 'F2' && onRenameTask) setEditing({ id: task.id, draft: task.title });
+          if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown') && onReorderTask) {
+            e.preventDefault();
+            const index = folderTasks.findIndex((item) => item.id === task.id);
+            const neighbor = folderTasks[index + (e.key === 'ArrowUp' ? -1 : 1)];
+            if (neighbor) onReorderTask(task.id, neighbor.id);
+          }
+        }}
+        aria-current={isActive ? 'true' : undefined}
+        title={`${task.title}${task.errorMessage ? ` -- ${t('启动失败：{reason}', { reason: task.errorMessage })}` : ''}${onRenameTask ? t('（双击或按 F2 重命名）') : ''}`}
+        className={`flex min-w-0 flex-1 flex-col justify-center rounded-lg pl-2.5 pr-1 text-left ${hasSummary ? 'min-h-[2.75rem] gap-0.5 py-1' : 'h-8'}`}
+      >
+        <div className="flex w-full min-w-0 items-center gap-2">
+        <BrandIcon icon={cli?.icon ?? task.groupId} size={16} />
+        <span className="truncate">{task.title}</span>
+        <span className="sr-only">{t('，')}{cli?.name ?? task.groupId}</span>
+        {/* 任务状态：圆点 + 文字，紧跟在标题后 */}
+        <span className={`flex shrink-0 items-center gap-1 text-2xs font-normal ${task.status === 'error' ? 'text-danger' : 'text-fg-faint'}`} title={statusMeta.hint}>
+          <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${statusMeta.dot}`} aria-hidden="true" />
+          {statusMeta.label}
+        </span>
+        <span className="ml-auto flex shrink-0 items-center gap-1.5 pl-1">
+          {task.accountId && (
+            <span
+              className={`${isUnread || task.status === 'error' ? 'max-w-[4.5rem]' : 'max-w-[5.5rem]'} truncate rounded-md px-1 text-2xs font-normal ${account ? 'bg-muted text-fg-subtle' : 'bg-danger/10 text-danger'}`}
+              title={account ? t('账号：{name}', { name: account.name }) : t('该任务使用的账号配置已被删除')}
+            >{account?.name ?? t('账号已删除')}</span>
+          )}
+          {isUnread && (
+            <span className="rounded-full bg-accent/15 px-1.5 text-2xs font-medium text-accent" title={t('后台有新结果，点击查看')}>
+              {t('待查看')}
+            </span>
+          )}
+          {(taskOrder.get(task.id) ?? 99) <= 9 && (
+            <span className="font-mono text-2xs font-normal text-fg-faint" title={t('Ctrl+{n} 切换到此任务', { n: taskOrder.get(task.id) ?? '' })} aria-hidden="true">{taskOrder.get(task.id)}</span>
+          )}
+        </span>
+        </div>
+        {hasSummary && (
+          <span data-task-summary className="block w-full min-w-0 truncate pl-6 text-xs font-normal text-fg-faint" title={summaryLine.trim() ? summaryLine : undefined}>{summaryLine}</span>
+        )}
+      </button>
+
+      {/* 关闭任务按钮：当前任务常显，其余在悬停或聚焦时出现，平常不占用标题与摘要宽度 */}
+      <button
+        type="button"
+        onClick={(e) => onCloseTask(task.id, e)}
+        className={`icon-btn h-6 text-fg-faint transition-opacity enabled:hover:text-danger ${hasSummary ? 'self-start mt-1.5' : ''} ${
+          isActive
+            ? 'mr-1 w-6 opacity-100'
+            : 'mr-0 w-0 overflow-hidden opacity-0 pointer-events-none group-hover/task:mr-1 group-hover/task:w-6 group-hover/task:opacity-100 group-hover/task:pointer-events-auto group-focus-within/task:mr-1 group-focus-within/task:w-6 group-focus-within/task:opacity-100 group-focus-within/task:pointer-events-auto'
+        }`}
+        title={isTaskAlive(task.status) ? t('关闭并终止此终端') : t('移除此终端任务')}
+        aria-label={t('关闭 {title}', { title: task.title })}
+      >
+        <X size={13} />
+      </button>
+    </div>
+  );
+}

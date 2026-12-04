@@ -20,6 +20,18 @@ export const TASK_STATUS_META: Record<TaskStatus, { label: string; hint: string;
 const ANSI_SEQUENCE = /\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-?]*[ -/]*[@-~]|\x1b[@-Z\\-_]|\x1b[ -/]*[0-~]/g;
 export const hasVisibleOutput = (data: string) => data.replace(ANSI_SEQUENCE, '').replace(/[\x00-\x20\x7f]/g, '').length > 0;
 
+/** 去掉终端控制序列，得到可供匹配的纯文本；控制序列与控制字符替换成空格，避免光标移动把相邻单词粘在一起 */
+export const terminalPlainText = (data: string) => data.replace(ANSI_SEQUENCE, ' ').replace(/[\x00-\x1f\x7f]+/g, ' ').replace(/ {2,}/g, ' ');
+
+// CLI 启动后要求确认信任目录或登录的提示。此时自动投递提示词会把回车送进确认框，替用户选中默认选项
+const CLI_BLOCKING_PROMPT_RE = /do you trust|trust (?:the (?:files|contents|authors)|this (?:folder|directory|workspace|project))|是否信任|信任(?:此|该|这个)?(?:文件夹|目录|工作区)|select (?:a )?login method|sign in with|not logged in|please (?:log ?in|sign in)|run \/login|authentication required|请(?:先)?登录/i;
+export const isCliBlockingPrompt = (text: string) => CLI_BLOCKING_PROMPT_RE.test(text);
+
+// CLI 提示账号额度已用尽：Codex 的 You've hit / reached your usage limit、out of credits，
+// Claude Code 的 You've hit your (session / weekly) limit、Usage limit reached。临时限流（rate limit）不算
+const QUOTA_EXHAUSTED_RE = /you(?:'|\u2019)ve (?:hit|reached) your (?:[a-z-]+ ){0,2}limit|usage limit reached|(?:5-hour|session|weekly) limit reached|out of credits/i;
+export const isQuotaExhaustedOutput = (text: string) => QUOTA_EXHAUSTED_RE.test(text);
+
 // xterm.js 在收到 CLI 的终端能力 / 颜色 / 光标位置查询时会自动通过 onData 回传协议应答；
 // 这些自动应答不是用户的手动输入，不应递增 inputVersion 导致一键交接 / 审核或模型切换被误取消。
 const TERMINAL_PROTOCOL_REPLY_RE = /^(?:\x1b\[[IO]|\x1b\[\??\d+;\d+R|\x1b\[[?>=][\d;]*c|\x1b\[\??[\d;]*n|\x1b\[[?>=]?[\d;]*\$?[uy]|\x1b\]\d+;[^\x07\x1b]*(?:\x07|\x1b\\)|\x1bP[^\x1b]*\x1b\\)+$/;

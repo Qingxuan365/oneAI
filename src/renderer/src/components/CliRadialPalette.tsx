@@ -4,6 +4,7 @@ import { Account, CliDef } from '../types';
 import { folderName } from '../workspaceState';
 import { BrandIcon } from './BrandIcon';
 import { t } from '../i18n';
+import { createExitGhostRef } from '../exitGhost';
 
 interface CliRadialPaletteProps {
   /** 触发按钮的屏幕位置（用于计算圆盘初始锚点与可视区避让） */
@@ -45,7 +46,8 @@ export function computeRadialWheelGeometry(count: number): WheelGeometry {
   const rIn = Math.max(58, Math.round(rMid - ringThickness / 2));
   const rOut = Math.round(rMid + ringThickness / 2);
   const size = (rOut + WHEEL_PADDING) * 2;
-  const hubDiameter = Math.max(88, Math.min(116, Math.round((rIn - 8) * 2)));
+  // 中心圆与扇区内缘贴合，整个圆盘之间不留空隙
+  const hubDiameter = rIn * 2;
   return {
     size,
     cx: size / 2,
@@ -55,8 +57,9 @@ export function computeRadialWheelGeometry(count: number): WheelGeometry {
     rMid,
     hubDiameter,
     iconSize: n >= 11 ? 19 : 21,
-    gapPx: n >= 12 ? 3.5 : 4.5,
-    cornerRadius: n >= 12 ? 5 : 6.5,
+    // 扇区无缝拼成整块圆盘，只靠描边分隔
+    gapPx: 0,
+    cornerRadius: 0,
   };
 }
 
@@ -114,7 +117,7 @@ export function buildRoundedSectorPath(
 
   const innerSpan = Math.max(0.02, aInEnd - aInStart);
   const outerSpan = Math.max(0.02, aOutEnd - aOutStart);
-  const cr = Math.max(
+  const cr = cornerRadius <= 0 ? 0 : Math.max(
     1.5,
     Math.min(
       cornerRadius,
@@ -174,7 +177,9 @@ export const CliRadialPalette: React.FC<CliRadialPaletteProps> = ({
   onCustomNewTask,
   onClose,
 }) => {
-  const menuRef = useRef<HTMLDivElement>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+  // 关闭时留下残影播放收起动画；残影去掉进场类，避免扇区重放弹出
+  const menuGhostRef = useMemo(() => createExitGhostRef<HTMLDivElement>('radial-palette-exit', ['radial-palette-enter'], (node) => { menuRef.current = node; }), []);
   const [activeCliId, setActiveCliId] = useState<string | null>(null);
   const [accountCliId, setAccountCliId] = useState<string | null>(null);
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
@@ -236,9 +241,8 @@ export const CliRadialPalette: React.FC<CliRadialPaletteProps> = ({
 
   useLayoutEffect(() => {
     if (!menuRef.current) { setPos(null); return; }
-    const rect = menuRef.current.getBoundingClientRect();
-    const maxLeft = Math.max(8, window.innerWidth - rect.width - 8);
-    const maxTop = Math.max(48, window.innerHeight - rect.height - 8);
+    const maxLeft = Math.max(8, window.innerWidth - menuRef.current.offsetWidth - 8);
+    const maxTop = Math.max(48, window.innerHeight - menuRef.current.offsetHeight - 8);
     setPos({
       left: Math.max(8, Math.min(fallbackPos.left, maxLeft)),
       top: Math.max(48, Math.min(fallbackPos.top, maxTop)),
@@ -284,7 +288,7 @@ export const CliRadialPalette: React.FC<CliRadialPaletteProps> = ({
 
   return (
     <div
-      ref={menuRef}
+      ref={menuGhostRef}
       role="menu"
       aria-label={t('在 {name} 中新建任务', { name: folderShortName })}
       data-cli-radial-palette
@@ -316,7 +320,9 @@ export const CliRadialPalette: React.FC<CliRadialPaletteProps> = ({
             fill="transparent"
             className="pointer-events-auto"
           />
-          {sectors.map(({ cli, d, popX, popY }) => {
+          {/* 不透明灰色整盘底：扇区弹出或描边之间都不会透出底部内容 */}
+          <circle cx={geom.cx} cy={geom.cy} r={geom.rOut} className="radial-palette-disc" />
+          {sectors.map(({ cli, d, popX, popY }, index) => {
             const isActive = activeCliId === cli.id;
             const isPinned = pinnedCliSet.has(cli.id);
             return (
@@ -328,7 +334,8 @@ export const CliRadialPalette: React.FC<CliRadialPaletteProps> = ({
                 data-pinned={isPinned ? 'true' : undefined}
                 style={{
                   transform: isActive ? `translate(${fmt(popX)}px, ${fmt(popY)}px)` : 'translate(0px, 0px)',
-                }}
+                  '--i': index,
+                } as React.CSSProperties}
                 className="radial-palette-sector pointer-events-auto cursor-pointer"
                 onMouseEnter={() => {
                   setActiveCliId(cli.id);
@@ -342,9 +349,14 @@ export const CliRadialPalette: React.FC<CliRadialPaletteProps> = ({
             );
           })}
         </svg>
+        <span
+          aria-hidden="true"
+          className="radial-palette-scan pointer-events-none absolute rounded-full"
+          style={{ left: geom.cx - geom.rOut, top: geom.cy - geom.rOut, width: geom.rOut * 2, height: geom.rOut * 2 }}
+        />
 
         {/* 每个扇形块中心的 CLI 图标按钮与外缘置顶角标 */}
-        {sectors.map(({ cli, ix, iy, pinX, pinY, popX, popY }) => {
+        {sectors.map(({ cli, ix, iy, pinX, pinY, popX, popY }, index) => {
           const isActive = activeCliId === cli.id;
           const isPinned = pinnedCliSet.has(cli.id);
           const cliAccounts = accountsForCli(cli.id);
@@ -363,7 +375,10 @@ export const CliRadialPalette: React.FC<CliRadialPaletteProps> = ({
                   width: slotSize,
                   height: slotSize,
                   transform: isActive ? `translate(${fmt(popX)}px, ${fmt(popY)}px) scale(1.08)` : 'translate(0px, 0px) scale(1)',
-                }}
+                  '--i': index,
+                  '--fx': `${fmt(geom.cx - ix)}px`,
+                  '--fy': `${fmt(geom.cy - iy)}px`,
+                } as React.CSSProperties}
                 className="cli-menu-neon-item radial-palette-slot pointer-events-auto absolute flex items-center justify-center rounded-full text-fg outline-none transition-transform duration-150"
                 onMouseEnter={() => {
                   setActiveCliId(cli.id);
@@ -407,8 +422,8 @@ export const CliRadialPalette: React.FC<CliRadialPaletteProps> = ({
                     isPinned
                       ? 'border-accent/60 bg-elevated text-accent opacity-100 shadow-sm'
                       : isActive
-                        ? 'border-line-strong/80 bg-elevated/95 text-fg-faint opacity-100 hover:border-accent/60 hover:text-accent'
-                        : 'border-line-strong/70 bg-elevated/90 text-fg-faint opacity-0 hover:opacity-100'
+                        ? 'border-line-strong/80 bg-elevated text-fg-faint opacity-100 hover:border-accent/60 hover:text-accent'
+                        : 'border-line-strong/70 bg-elevated text-fg-faint opacity-0 hover:opacity-100'
                   }`}
                   onMouseEnter={() => setActiveCliId(cli.id)}
                   onFocus={() => setActiveCliId(cli.id)}
@@ -436,7 +451,7 @@ export const CliRadialPalette: React.FC<CliRadialPaletteProps> = ({
             width: geom.hubDiameter,
             height: geom.hubDiameter,
           }}
-          className="glass-popover pointer-events-auto absolute flex flex-col items-center justify-center rounded-full border border-line-strong/75 px-2 text-center shadow-lg"
+          className="radial-palette-hub bg-elevated pointer-events-auto absolute flex flex-col items-center justify-center rounded-full border border-line-strong/75 px-2 text-center"
           onMouseEnter={() => {
             setActiveCliId(null);
             setAccountCliId(null);
@@ -481,7 +496,7 @@ export const CliRadialPalette: React.FC<CliRadialPaletteProps> = ({
       {/* 多账号快速选择条：悬停或聚焦到配置了多账号的 CLI 时紧贴圆盘底部浮现 */}
       {shownAccountCli && shownAccounts.length > 0 && (
         <div
-          className="glass-popover pointer-events-auto mt-1.5 flex flex-wrap items-center justify-center gap-1 rounded-xl border border-line-strong/80 px-2 py-1.5 shadow-lg"
+          className="radial-palette-accounts bg-elevated pointer-events-auto mt-1.5 flex flex-wrap items-center justify-center gap-1 rounded-xl border border-line-strong/80 px-2 py-1.5 shadow-lg"
           onMouseEnter={() => {
             setActiveCliId(shownAccountCli.id);
             setAccountCliId(shownAccountCli.id);

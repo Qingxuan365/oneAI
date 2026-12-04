@@ -10,6 +10,7 @@ await build({ entryPoints: [path.join(root, 'src/main/pty-worker.ts')], bundle: 
 await fs.writeFile(path.join(dir, 'suite.mjs'), `
 import assert from 'node:assert/strict';
 import pty from 'node-pty';
+import { spawnSync } from 'node:child_process';
 import { spawnPty, shutdownPtyWorker } from './worker.mjs';
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const options = { cwd: process.cwd(), cols: 120, rows: 30, env: process.env, useConpty: true };
@@ -61,8 +62,33 @@ try {
   await done;
   assert.ok(tail.includes('ONEAI_END'), 'tail preserved after resume');
   assert.ok(count >= 4194304);
-  console.log(JSON.stringify({ direct, worker, pausedAt, consumed: count }, null, 2));
-} finally { shutdownPtyWorker(); }
+  // 退出收尾：多个存活会话（各带一个子进程）并行结束，等待期间主线程不被阻塞
+  const countPing = () => (spawnSync('tasklist.exe', ['/FI', 'IMAGENAME eq PING.EXE', '/NH'], { encoding: 'utf8', windowsHide: true }).stdout.match(/PING.EXE/gi) || []).length;
+  const pingBaseline = countPing();
+  const live = [];
+  for (let i = 0; i < 4; i++) {
+    const s = await spawnPty('cmd.exe', ['/k', 'ping -n 60 127.0.0.1 >nul'], options);
+    s.onData(d => s.acknowledge(d.length));
+    live.push(s);
+  }
+  const pingDeadline = Date.now() + 5000;
+  while (countPing() < pingBaseline + 4 && Date.now() < pingDeadline) await sleep(100);
+  assert.equal(countPing(), pingBaseline + 4, 'child processes started');
+  let last = performance.now(), shutdownLag = 0;
+  const lagTimer = setInterval(() => { const n = performance.now(); shutdownLag = Math.max(shutdownLag, n - last - 5); last = n; }, 5);
+  const shutdownStart = performance.now();
+  const pending = shutdownPtyWorker();
+  assert.equal(shutdownPtyWorker(), pending, 'repeated shutdown calls share one promise');
+  await pending;
+  const shutdownMs = Math.round(performance.now() - shutdownStart);
+  clearInterval(lagTimer);
+  const aliveRoots = live.filter(s => { try { process.kill(s.pid, 0); return true; } catch { return false; } });
+  assert.equal(aliveRoots.length, 0, 'all PTY root processes terminated');
+  assert.equal(countPing(), pingBaseline, 'child process trees terminated');
+  assert.ok(shutdownLag < 200, 'main thread stays responsive during shutdown, lag ' + shutdownLag);
+  assert.ok(shutdownMs >= 1400 && shutdownMs < 4000, 'shutdown waits for node-pty drain but kills in parallel, took ' + shutdownMs);
+  console.log(JSON.stringify({ direct, worker, pausedAt, consumed: count, shutdownMs, shutdownLagMs: Math.round(shutdownLag) }, null, 2));
+} finally { await shutdownPtyWorker(); }
 process.exit(0);
 `);
 const result = spawnSync(path.join(root, 'node_modules/electron/dist/electron.exe'), [path.join(dir, 'suite.mjs')], {
@@ -77,8 +103,13 @@ if (process.exitCode === 0) {
 const { app } = require('electron');
 const path = require('node:path');
 app.setPath('userData', path.join(__dirname, 'user-data'));
-let shutdown;
-app.on('before-quit', () => shutdown?.());
+let shutdown, shutdownComplete = false;
+// 与 src/main/index.ts 相同：推迟退出，等待异步收尾完成后再真正退出
+app.on('before-quit', (event) => {
+  if (shutdownComplete || !shutdown) return;
+  event.preventDefault();
+  shutdown().finally(() => { shutdownComplete = true; app.quit(); });
+});
 app.whenReady().then(async () => {
   const m = await import('./worker.mjs');
   shutdown = m.shutdownPtyWorker;

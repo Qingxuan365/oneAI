@@ -1,34 +1,45 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef, Suspense, lazy } from 'react';
 import { createPortal } from 'react-dom';
-import { Sidebar } from './components/Sidebar';
+import { Sidebar, SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_WIDTH } from './components/Sidebar';
 import { Topbar } from './components/Topbar';
 import { StatusBar } from './components/StatusBar';
-import { TerminalViewport, TerminalViewportRef } from './components/TerminalViewport';
+import { QueuedPromptBlockReason, TerminalViewport, TerminalViewportRef } from './components/TerminalViewport';
 import { Modal } from './components/Modal';
-import { ConfirmDialog, ConfirmOptions } from './components/ConfirmDialog';
-import { BrandIcon } from './components/BrandIcon';
-import { AppLogo } from './components/AppLogo';
-import { WorkspaceRain, clampRainIntensity } from './components/WorkspaceRain';
-import { WorkspaceSnow, clampSnowIntensity } from './components/WorkspaceSnow';
-import { clampWhiteNoiseVolume, isWhiteNoiseKind, resolveWhiteNoise, setWhiteNoise } from './whiteNoise';
+import { ConfirmDialog } from './components/ConfirmDialog';
+import { HomeStart } from './components/HomeStart';
+import { WorkspaceRain } from './components/WorkspaceRain';
+import { WorkspaceSnow } from './components/WorkspaceSnow';
 import { WorkspaceBackground } from './components/WorkspaceBackground';
-import { clampBackgroundBlur, clampBackgroundOpacity, findBuiltinWallpaper, isWorkspaceBackgroundPreset } from './workspaceBackgrounds';
-import { CliDef, CustomCli, FolderEntry, GitStatusResult, TaskSession, QuotaData, AppSettings, ThemeId, HistoryEntry, Account, TaskSummary, UpdateState, KnownCliInfo } from './types';
-import { version as appVersion } from '../../../package.json';
-import { BUILTIN_CLIS, MODEL_PICKER_COMMANDS, sortClisAlphabetically } from './clis';
-import { summaryFormatOf, formatAgo } from './taskSummary';
-import { ensureFolder, folderKey, folderName, groupRecent, historySessionKey, loadAppState, moveBefore, nextTaskTitle, orderedTasks, scheduleSaveAppState, suggestProjectParentDir, tasksInFolder } from './workspaceState';
-import { accountCli, homeDir, quotaKey, sanitizeAccounts, toSessionAccount } from './accounts';
-import { quotaCliOf, sanitizeCustomClis, toCliDef } from './customClis';
-import { sanitizeMusicStreams } from './musicStreams';
-import { isLanguage, setLanguage, systemLanguage, t } from './i18n';
+import { CustomCli, GitStatusResult, TaskSession, QuotaData, HistoryEntry, Account, KnownCliInfo } from './types';
+import { BUILTIN_CLIS, MODEL_PICKER_COMMANDS, mergeDetectedExtras, sortClisAlphabetically } from './clis';
+import { formatAgo } from './taskSummary';
+import { ensureFolder, folderKey, folderName, groupRecent, historySessionKey, nextTaskTitle, orderedTasks, suggestProjectParentDir, tasksInFolder } from './workspaceState';
+import { accountCli, homeDir, quotaKey, toSessionAccount } from './accounts';
+import { quotaCliOf, toCliDef } from './customClis';
+import { DEFAULT_SETTINGS } from './appSettings';
+import { t } from './i18n';
 import { quoteTerminalPath } from '../../shared/paths';
-import { THEME_MODE } from './themes';
-import { forgetUserActivity, getLastUserActivityAt, hasVisibleOutput, isTaskAlive, isUserEcho, startOutcome } from './taskStatus';
+import { isTaskAlive, startOutcome } from './taskStatus';
+import { isQuotaExhausted, isRelayCli, pickRelayAccount } from './quotaRelay';
 import { playTaskDoneSound } from './taskDoneSound';
-import { playRestReminderVoice, stopRestReminderVoice } from './restReminderVoice';
-import { buildHandoffPrompt, buildHandoffTaskTitle, buildReviewPrompt, buildReviewTaskTitle } from './reviewPrompt';
-import { DEFAULT_GREETING_MESSAGES, DEFAULT_WORK_END_TIME, DEFAULT_WORK_START_TIME, normalizeTimeString, sanitizeGreetingMessages } from './workGreeting';
+import { buildHandoffFilePath, buildHandoffNotePrompt, buildHandoffPrompt, buildHandoffTaskTitle, buildReviewPrompt, buildReviewTaskTitle } from './reviewPrompt';
+import { useAppSettings } from './hooks/useAppSettings';
+import { useConfirmDialog } from './hooks/useConfirmDialog';
+import { useCliUpdates } from './hooks/useCliUpdates';
+import { useScreenshot } from './hooks/useScreenshot';
+import { ScreenshotOverlay } from './components/ScreenshotOverlay';
+import { useAppUpdate } from './hooks/useAppUpdate';
+import { useWorkReminder } from './hooks/useWorkReminder';
+import { useAppearance } from './hooks/useAppearance';
+import { usePersistentState } from './hooks/usePersistentState';
+import { useWorkspace } from './hooks/useWorkspace';
+import { useQuotas } from './hooks/useQuotas';
+import { useSessionHistory } from './hooks/useSessionHistory';
+import { useGitBranches } from './hooks/useGitBranches';
+import { useTitleBarOverlay } from './hooks/useTitleBarOverlay';
+import { useTaskSummaries } from './hooks/useTaskSummaries';
+import { useShortcuts } from './hooks/useShortcuts';
+import { useSessions } from './hooks/useSessions';
 
 // 低频弹窗与代码预览面板（含 highlight.js 词法表）按需异步分包加载，大幅减小首屏主包解析开销
 const NewTaskModal = lazy(() => import('./components/NewTaskModal').then((m) => ({ default: m.NewTaskModal })));
@@ -44,172 +55,46 @@ const GitCommitModal = lazy(() => import('./components/GitCommitModal').then((m)
 const GitConflictDiffModal = lazy(() => import('./components/GitConflictDiffModal').then((m) => ({ default: m.GitConflictDiffModal })));
 const UpdateModal = lazy(() => import('./components/UpdateModal').then((m) => ({ default: m.UpdateModal })));
 
+// Antigravity CLI 的 id 与切换账号时发送的退出命令
+const AGY_CLI_ID = 'agy';
+const AGY_LOGOUT_COMMAND = '/logout';
 const canOpenModelPicker = (status?: TaskSession['status']) => status === 'idle' || status === 'waiting';
 
-const DEFAULT_SETTINGS: AppSettings = {
-  language: systemLanguage(),
-  onboardingDone: false,
-  theme: 'system',
-  glassMaterial: 'tinted',
-  rainIntensity: 0,
-  snowIntensity: 0,
-  whiteNoiseKind: 'off',
-  whiteNoiseVolume: 40,
-  workspaceBackgroundPreset: 'none',
-  workspaceBackgroundImage: '',
-  workspaceBackgroundOpacity: 32,
-  workspaceBackgroundBlur: 0,
-  voiceReminderEnabled: true,
-  taskDoneSoundEnabled: true,
-  taskDoneSoundVolume: 60,
-  taskDoneSoundBackgroundOnly: false,
-  workReminderHours: 1,
-  workStartTime: DEFAULT_WORK_START_TIME,
-  workEndTime: DEFAULT_WORK_END_TIME,
-  greetingMessages: DEFAULT_GREETING_MESSAGES,
-  terminalFontSize: 15,
-  terminalLineHeight: 1.3,
-  uiScale: 'comfortable',
-  closeToTray: false,
-  terminalCursorStyle: 'bar',
-  terminalCursorBlink: true,
-  terminalSmoothScroll: false,
-  terminalLinkClick: false,
-  previewMinimap: true,
-  musicDirectory: '',
-  musicPlayerVisible: false,
-  musicStreams: [],
-  clockOffsetHours: 0,
-  topbarDateVisible: true,
-  statusBarVisible: true,
-  autoCheckUpdates: true,
-  ignoredUpdateVersion: '',
-  accounts: [],
-  customClis: [],
-  pinnedCliIds: [],
-};
 
 const workReminderText = (hours: number) => t('主人，您已经工作 {n} 小时啦，稍微起身活动一下、喝口水、休息一下吧。', { n: hours });
-const appOpenedAt = Date.now();
-// 状态点较快回到「空闲」；未读标记与提示音用更长的静默时间确认，避免长推理、工具调用间隙误报
-const IDLE_AFTER_MS = 4_000;
-const DONE_NOTIFY_AFTER_MS = 10_000;
-const SHELL_POLL_INTERVAL_MS = 2_000;
-const HIDDEN_MUTED_SHELL_POLL_INTERVAL_MS = 15_000;
-const QUIET_SHELL_POLL_GRACE_MS = 12_000;
-const SHELL_ACTIVITY_TTL_MS = 6_000;
-const SHELL_ACTIVITY_CLIS = new Set(['claude', 'codex', 'agy', 'kimi', 'pi']);
-const STARTUP_GRACE_MS = 5_000;
 const DEFAULT_PREVIEW_WIDTH = 420;
 
-function sameHistoryEntries(a: HistoryEntry[], b: HistoryEntry[]): boolean {
-  return a.length === b.length && a.every((item, i) => {
-    const other = b[i];
-    return item.id === other.id
-      && item.cliId === other.cliId
-      && item.updatedAt === other.updatedAt
-      && item.title === other.title
-      && item.cwd === other.cwd
-      && item.command === other.command
-      && item.accountId === other.accountId
-      && item.accountName === other.accountName;
+
+
+// 一键交接：等原会话写好交接文件的最长时间，超时后新会话照常开始（提示词里注明文件不存在则跳过）
+const HANDOFF_FILE_WAIT_MS = 5 * 60_000;
+
+/** 轮询等待工作目录内的文件出现；复用文件预览的路径解析，越界或不存在都视为未出现 */
+function waitForProjectFile(cwd: string, relPath: string, timeoutMs: number): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  return new Promise((resolve) => {
+    const check = async () => {
+      const found = await window.electronAPI?.resolvePreviewPaths?.(cwd, [relPath]).then((list) => Boolean(list?.[0]), () => false) ?? false;
+      if (found) resolve(true);
+      else if (Date.now() >= deadline) resolve(false);
+      else window.setTimeout(() => { void check(); }, 2000);
+    };
+    void check();
   });
 }
-
-function loadSavedSettings(): AppSettings {
-  try {
-    const raw = localStorage.getItem('onedesktop_settings');
-    if (raw) {
-      const saved = JSON.parse(raw);
-      return {
-        ...DEFAULT_SETTINGS,
-        ...saved,
-        glassMaterial: saved?.glassMaterial === 'clear' || saved?.glassMaterial === 'tinted' || saved?.glassMaterial === 'solid'
-          ? saved.glassMaterial
-          : DEFAULT_SETTINGS.glassMaterial,
-        rainIntensity: clampRainIntensity(saved?.rainIntensity, DEFAULT_SETTINGS.rainIntensity),
-        snowIntensity: clampSnowIntensity(saved?.snowIntensity, DEFAULT_SETTINGS.snowIntensity),
-        whiteNoiseKind: isWhiteNoiseKind(saved?.whiteNoiseKind) ? saved.whiteNoiseKind : DEFAULT_SETTINGS.whiteNoiseKind,
-        whiteNoiseVolume: clampWhiteNoiseVolume(saved?.whiteNoiseVolume, DEFAULT_SETTINGS.whiteNoiseVolume),
-        workspaceBackgroundPreset: isWorkspaceBackgroundPreset(saved?.workspaceBackgroundPreset)
-          ? saved.workspaceBackgroundPreset
-          : DEFAULT_SETTINGS.workspaceBackgroundPreset,
-        workspaceBackgroundImage: typeof saved?.workspaceBackgroundImage === 'string' ? saved.workspaceBackgroundImage : '',
-        workspaceBackgroundOpacity: clampBackgroundOpacity(saved?.workspaceBackgroundOpacity, DEFAULT_SETTINGS.workspaceBackgroundOpacity),
-        workspaceBackgroundBlur: clampBackgroundBlur(saved?.workspaceBackgroundBlur, DEFAULT_SETTINGS.workspaceBackgroundBlur),
-        workStartTime: normalizeTimeString(saved?.workStartTime, DEFAULT_WORK_START_TIME),
-        workEndTime: normalizeTimeString(saved?.workEndTime, DEFAULT_WORK_END_TIME),
-        greetingMessages: sanitizeGreetingMessages(saved?.greetingMessages),
-        accounts: sanitizeAccounts(saved?.accounts),
-        customClis: sanitizeCustomClis(saved?.customClis),
-        pinnedCliIds: Array.isArray(saved?.pinnedCliIds)
-          ? [...new Set<string>(saved.pinnedCliIds.filter((id: unknown): id is string => typeof id === 'string' && id.length > 0))]
-          : [],
-        musicStreams: sanitizeMusicStreams(saved?.musicStreams),
-        language: isLanguage(saved?.language) ? saved.language : systemLanguage(),
-        onboardingDone: saved?.onboardingDone === true,
-      };
-    }
-  } catch {}
-  return DEFAULT_SETTINGS;
-}
-
-type DetectedCli = { id: string; name: string; command: string };
-
-// 已检测到、但不在内置列表里的 CLI（如 Antigravity、Pi），自动补成可新建任务的 CLI；已有条目的命令或名称随检测结果更新（如别名切换）
-// 用户自定义的 CLI 也会出现在检测结果里，但它们来自设置，不能当作自动检测到的 CLI 保存进状态
-function mergeDetectedExtras(current: CliDef[], detected: DetectedCli[], custom: CustomCli[]): CliDef[] {
-  const customIds = new Set(custom.map((item) => item.id));
-  const detectedById = new Map(
-    detected
-      .filter((cli) => !BUILTIN_CLIS.some((builtin) => builtin.id === cli.id) && !customIds.has(cli.id))
-      .map((cli) => [cli.id, cli] as const),
-  );
-  let changed = false;
-  const updated = current.map((item) => {
-    const hit = detectedById.get(item.id);
-    if (!hit) return item;
-    if (item.defaultCommand === hit.command && item.name === hit.name) return item;
-    changed = true;
-    return { ...item, name: hit.name, defaultCommand: hit.command };
-  });
-  const currentIds = new Set(current.map((item) => item.id));
-  const extras: CliDef[] = [];
-  for (const cli of detectedById.values()) {
-    if (!currentIds.has(cli.id)) {
-      extras.push({ id: cli.id, name: cli.name, icon: cli.id, defaultCommand: cli.command });
-    }
-  }
-  if (!changed && extras.length === 0) return current;
-  return extras.length ? [...updated, ...extras] : updated;
-}
-
-// 启动时读取已保存的状态（旧的各工作区数据在首次启动时迁移）
-const INITIAL_STATE = loadAppState();
 
 export const App: React.FC = () => {
-  const [tasks, setTasks] = useState<TaskSession[]>(INITIAL_STATE.tasks);
-  const [folders, setFolders] = useState<FolderEntry[]>(INITIAL_STATE.folders);
-  const [lastFolder, setLastFolder] = useState(INITIAL_STATE.lastFolder);
-  const [extraClis, setExtraClis] = useState<CliDef[]>(INITIAL_STATE.extraClis);
-  const reorderFolder = useCallback((sourcePath: string, targetPath: string) => {
-    setFolders((current) => moveBefore(current, (folder) => folderKey(folder.path), folderKey(sourcePath), folderKey(targetPath)));
-  }, []);
-  const [activeTaskId, setActiveTaskId] = useState<string | null>(INITIAL_STATE.activeTaskId);
-  // 任务只能在所属文件夹内调整顺序
-  const reorderTask = useCallback((sourceId: string, targetId: string) => {
-    setTasks((current) => {
-      const source = current.find((task) => task.id === sourceId);
-      const target = current.find((task) => task.id === targetId);
-      if (!source || !target || folderKey(source.cwd) !== folderKey(target.cwd)) return current;
-      return moveBefore(current, (task) => task.id, sourceId, targetId);
-    });
-  }, []);
+  const {
+    tasks, setTasks, tasksRef,
+    folders, setFolders,
+    lastFolder, setLastFolder,
+    extraClis, setExtraClis, extraClisRef,
+    activeTaskId, setActiveTaskId, activeTaskIdRef,
+    reorderFolder, reorderTask,
+  } = useWorkspace();
   // 待查看：后台任务输出停下或进程退出后，在侧栏标记，切换过去查看后清除（不持久化）
   const [unreadTaskIds, setUnreadTaskIds] = useState<ReadonlySet<string>>(() => new Set());
   const [isDashboardOpen, setIsDashboardOpen] = useState(false);
-  const activeTaskIdRef = useRef(activeTaskId);
-  activeTaskIdRef.current = activeTaskId;
   const isDashboardOpenRef = useRef(isDashboardOpen);
   isDashboardOpenRef.current = isDashboardOpen;
   const markUnread = useCallback((ids: string[]) => {
@@ -232,34 +117,11 @@ export const App: React.FC = () => {
       return next;
     });
   }, [activeTaskId, isDashboardOpen, unreadTaskIds]);
-  const [quotas, setQuotas] = useState<Record<string, QuotaData>>({});
-  const [workReminderVisible, setWorkReminderVisible] = useState(false);
-  const [isUpdateOpen, setIsUpdateOpen] = useState(false);
+  const { quotas, setQuotas, quotasRef } = useQuotas();
   const [isNewProjectOpen, setIsNewProjectOpen] = useState(false);
-  const [lastProjectParent, setLastProjectParent] = useState<string>(() => {
-    try { return localStorage.getItem('oneai_last_project_parent') || ''; } catch { return ''; }
-  });
-  const [updateState, setUpdateState] = useState<UpdateState>(() => ({
-    phase: 'idle',
-    currentVersion: appVersion,
-    releaseUrl: 'https://github.com/Qingxuan365/oneAI/releases',
-    canAutoUpdate: false,
-  }));
+  const [lastProjectParent, setLastProjectParent] = usePersistentState('oneai_last_project_parent', (raw) => raw || '', (value) => value || null);
   const terminalViewportRef = useRef<TerminalViewportRef>(null);
-  // 应用内确认 / 通知弹窗：askConfirm 返回用户的选择
-  const [confirmOptions, setConfirmOptions] = useState<ConfirmOptions | null>(null);
-  const confirmResolveRef = useRef<((confirmed: boolean) => void) | null>(null);
-  const askConfirm = useCallback((options: ConfirmOptions) => new Promise<boolean>((resolve) => {
-    confirmResolveRef.current?.(false);
-    confirmResolveRef.current = resolve;
-    setConfirmOptions(options);
-  }), []);
-  const resolveConfirm = (confirmed: boolean) => {
-    confirmResolveRef.current?.(confirmed);
-    confirmResolveRef.current = null;
-    setConfirmOptions(null);
-  };
-  const notify = useCallback((title: string, message: string) => askConfirm({ title, message, notice: true, confirmLabel: t('知道了') }), [askConfirm]);
+  const { confirmOptions, askConfirm, resolveConfirm, notify } = useConfirmDialog();
 
   // 退出时仍有终端进程在运行：先确认，再通知主进程关闭窗口
   useEffect(() => window.electronAPI?.onWindowCloseRequest?.(async (aliveCount) => {
@@ -271,119 +133,18 @@ export const App: React.FC = () => {
     })) window.electronAPI?.confirmWindowClose?.();
     else window.electronAPI?.cancelWindowClose?.();
   }), [askConfirm]);
-  // 字体与外观设置状态（自动持久化到 localStorage）
-  const [settings, setSettings] = useState<AppSettings>(loadSavedSettings);
-  useEffect(() => {
-    const { sound, level } = resolveWhiteNoise(settings.whiteNoiseKind, settings.whiteNoiseVolume, settings.rainIntensity, settings.snowIntensity);
-    setWhiteNoise(sound, level);
-  }, [settings.whiteNoiseKind, settings.whiteNoiseVolume, settings.rainIntensity, settings.snowIntensity]);
-  const closeToTray = settings.closeToTray === true;
-  useEffect(() => {
-    window.electronAPI?.setCloseToTray?.(closeToTray);
-  }, [closeToTray]);
-  // 先于子组件渲染切换界面语言，t() 才能在本次渲染里取到新语言的译文
-  setLanguage(settings.language);
-  // 状态栏关闭时让主进程停止整机资源采样并结束常驻 PowerShell，打开后恢复
-  const statusBarVisible = settings.statusBarVisible !== false;
-  useEffect(() => {
-    window.electronAPI?.setSystemStatsEnabled?.(statusBarVisible);
-  }, [statusBarVisible]);
-
-  // 软件更新：同步主进程状态；开启自动检查时延迟 6 秒在后台静默检查一次（避开冷启动与终端恢复）
-  useEffect(() => {
-    let active = true;
-    void window.electronAPI?.getUpdateState?.().then((state) => {
-      if (active && state) setUpdateState(state);
-    }).catch(() => {});
-    const unsub = window.electronAPI?.onUpdateState?.((state) => {
-      setUpdateState(state);
-    });
-    const timer = settingsRef.current.autoCheckUpdates !== false
-      ? window.setTimeout(() => {
-          void window.electronAPI?.checkForUpdates?.(false).catch(() => {});
-        }, 6_000)
-      : 0;
-    return () => {
-      active = false;
-      unsub?.();
-      if (timer) window.clearTimeout(timer);
-    };
-  }, []);
-
-  const handleOpenUpdate = useCallback(() => {
-    setIsSettingsOpen(false);
-    setIsUpdateOpen(true);
-  }, []);
-  const handleCheckForUpdates = useCallback(() => {
-    setIsSettingsOpen(false);
-    setIsUpdateOpen(true);
-    void window.electronAPI?.checkForUpdates?.(true).catch(() => {});
-  }, []);
-  const handleDownloadUpdate = useCallback(() => {
-    void window.electronAPI?.downloadUpdate?.().catch(() => {});
-  }, []);
-  const handleOpenUpdateRelease = useCallback(() => {
-    void window.electronAPI?.openUpdateRelease?.().catch(() => {});
-  }, []);
-  const handleIgnoreUpdateVersion = useCallback((ver: string) => {
-    setSettings((prev) => ({ ...prev, ignoredUpdateVersion: ver }));
-    setIsUpdateOpen(false);
-  }, []);
-  const handleInstallUpdate = useCallback(async () => {
-    const aliveCount = tasksRef.current.filter((task) => isTaskAlive(task.status)).length;
-    if (aliveCount > 0 && !await askConfirm({
-      title: t('重启并安装更新'),
-      message: t('还有 {n} 个终端进程在运行，重启安装更新会全部终止。', { n: aliveCount }),
-      confirmLabel: t('重启并安装'),
-      danger: true,
-    })) return;
-    await window.electronAPI?.installUpdate?.();
-  }, [askConfirm]);
-  // 任务启动：按任务绑定的账号注入配置目录；账号配置已被删除时拒绝启动，避免悄悄回落到默认账号
+  // 设置状态与设置驱动的全局副作用（语言、缩放、白噪音、写盘、终端字号快捷键）
+  const { settings, setSettings, settingsRef } = useAppSettings();
+  // 账号列表的最新值，供新建任务等回调读取
   const accountsRef = useRef(settings.accounts);
   accountsRef.current = settings.accounts;
-  const earlyExitedIdsRef = useRef<Map<string, number>>(new Map());
-  const lastOutputRef = useRef<Map<string, number>>(new Map());
-  const startedAtRef = useRef<Map<string, number>>(new Map());
-  const resolveTaskLaunch = useCallback((task: TaskSession, cli?: Pick<CliDef, 'defaultCommand' | 'custom'> | null) => {
-    const account = task.accountId ? accountsRef.current.find((item) => item.id === task.accountId) : undefined;
-    if (task.accountId && !account) {
-      return {
-        ok: false as const,
-        error: t('该任务使用的账号配置已被删除。请关闭任务后重新新建，或在「设置 → 账号」中重新添加该账号。'),
-      };
-    }
-    return {
-      ok: true as const,
-      options: {
-        command: task.command || cli?.defaultCommand,
-        cwd: task.cwd,
-        shell: cli?.custom,
-        account: account && toSessionAccount(account),
-      },
-    };
-  }, []);
-  const startSession = useCallback((task: TaskSession, cli: Pick<CliDef, 'defaultCommand' | 'custom'>) => {
-    const resolved = resolveTaskLaunch(task, cli);
-    if (!resolved.ok) {
-      return Promise.resolve({ success: false, error: resolved.error });
-    }
-    return window.electronAPI.createSession({
-      id: task.id,
-      ...resolved.options,
-    });
-  }, [resolveTaskLaunch]);
-  useEffect(() => {
-    void window.electronAPI?.setQuotaAccounts?.(settings.accounts.map((a) => ({ key: a.id, cliId: a.cliId, configDir: a.configDir })));
-  }, [settings.accounts]);
-  const tasksRef = useRef(tasks);
-  tasksRef.current = tasks;
-  const extraClisRef = useRef(extraClis);
-  extraClisRef.current = extraClis;
+  // 额度用尽一键接力：用户已忽略或已接力的任务
+  const [dismissedRelayTaskIds, setDismissedRelayTaskIds] = useState<ReadonlySet<string>>(() => new Set());
+  const [settingsInitialTab, setSettingsInitialTab] = useState<'accounts' | undefined>(undefined);
+  // 切换 Antigravity 账号的任务：自动发送 /logout 被拦下时给出专门说明
+  const agySwitchTaskIdsRef = useRef(new Set<string>());
   const customClisRef = useRef(settings.customClis);
   customClisRef.current = settings.customClis;
-  const settingsRef = useRef(settings);
-  settingsRef.current = settings;
   // 任务完成提示音：开关打开且至少有一个任务不在当前视窗（或窗口失焦）时响一声
   const notifyDoneSound = useCallback((ids: string[]) => {
     const sound = settingsRef.current;
@@ -392,91 +153,25 @@ export const App: React.FC = () => {
     const audible = sound.taskDoneSoundBackgroundOnly !== true ? ids : ids.filter((id) => id !== viewing);
     if (audible.length > 0) playTaskDoneSound(sound.taskDoneSoundVolume);
   }, []);
-  const voiceReminderEnabledRef = useRef(settings.voiceReminderEnabled);
-  voiceReminderEnabledRef.current = settings.voiceReminderEnabled;
-
-  const workReminderHours = Number.isFinite(settings.workReminderHours) ? Math.max(1, Math.min(12, Math.trunc(settings.workReminderHours))) : 1;
-
-  // 从应用启动起算，每满设定的小时数提醒一次（第 N 次提醒时已工作 N × 设定小时）；改动时长后按新间隔排到下一个整倍数时刻，不补弹
-  const [workedHours, setWorkedHours] = useState(workReminderHours);
-  useEffect(() => {
-    const interval = workReminderHours * 60 * 60 * 1000;
-    let timer = 0;
-    const schedule = () => {
-      const elapsed = Date.now() - appOpenedAt;
-      const nextCount = Math.floor(elapsed / interval) + 1;
-      timer = window.setTimeout(() => {
-        const hours = nextCount * workReminderHours;
-        setWorkedHours(hours);
-        setWorkReminderVisible(true);
-        if (voiceReminderEnabledRef.current) {
-          void playRestReminderVoice(hours);
-        }
-        schedule();
-      }, appOpenedAt + nextCount * interval - Date.now());
-    };
-    schedule();
-    return () => window.clearTimeout(timer);
-  }, [workReminderHours]);
-
-  const [systemPrefersDark, setSystemPrefersDark] = useState(() => window.matchMedia('(prefers-color-scheme: dark)').matches);
-  const resolvedTheme: ThemeId = settings.theme === 'system'
-    ? (systemPrefersDark ? 'dark' : 'light')
-    : (settings.theme in THEME_MODE ? settings.theme : 'dark');
-
-  useEffect(() => {
-    const media = window.matchMedia('(prefers-color-scheme: dark)');
-    const update = () => setSystemPrefersDark(media.matches);
-    media.addEventListener('change', update);
-    return () => media.removeEventListener('change', update);
-  }, []);
-
-  const resolvedGlass = settings.glassMaterial === 'clear' || settings.glassMaterial === 'solid'
-    ? settings.glassMaterial
-    : 'tinted';
-
-  // 自定义本地背景图片：启动或更换路径时由主进程读取为 data URL（绝不写入 localStorage）
-  const [customBgDataUrl, setCustomBgDataUrl] = useState<string | null>(null);
-  useEffect(() => {
-    if (settings.workspaceBackgroundPreset !== 'custom' || !settings.workspaceBackgroundImage) {
-      setCustomBgDataUrl(null);
-      return;
-    }
-    let cancelled = false;
-    window.electronAPI?.readWorkspaceBackgroundImage?.(settings.workspaceBackgroundImage)
-      .then((res) => {
-        if (!cancelled) setCustomBgDataUrl(res.ok ? res.dataUrl : null);
-      })
-      .catch(() => {
-        if (!cancelled) setCustomBgDataUrl(null);
-      });
-    return () => { cancelled = true; };
-  }, [settings.workspaceBackgroundPreset, settings.workspaceBackgroundImage]);
-
-  const hasWorkspaceBackground = settings.workspaceBackgroundPreset === 'custom'
-    ? Boolean(customBgDataUrl)
-    : Boolean(findBuiltinWallpaper(settings.workspaceBackgroundPreset));
-
-  useEffect(() => {
-    document.documentElement.dataset.theme = resolvedTheme;
-    document.documentElement.dataset.themeMode = THEME_MODE[resolvedTheme];
-    document.documentElement.dataset.glass = resolvedGlass;
-    if (hasWorkspaceBackground) document.documentElement.dataset.hasBg = 'true';
-    else delete document.documentElement.dataset.hasBg;
-    document.documentElement.style.colorScheme = THEME_MODE[resolvedTheme];
-  }, [resolvedTheme, resolvedGlass, hasWorkspaceBackground]);
-
-  useEffect(() => {
-    const syncHidden = () => {
-      document.documentElement.dataset.windowHidden = document.hidden ? 'true' : 'false';
-    };
-    syncHidden();
-    document.addEventListener('visibilitychange', syncHidden);
-    return () => {
-      document.removeEventListener('visibilitychange', syncHidden);
-    };
-  }, []);
+  const { earlyExitedIdsRef, lastOutputRef, startedAtRef, resolveTaskLaunch, startSession, quotaExhaustedTaskIds } = useSessions({
+    tasks, tasksRef, setTasks, accounts: settings.accounts, settingsRef, markUnread, notifyDoneSound,
+  });
+  const { workReminderVisible, workedHours, dismissWorkReminder } = useWorkReminder(settings.workReminderHours, settings.voiceReminderEnabled);
+  const { resolvedTheme, resolvedGlass, customBgDataUrl, hasWorkspaceBackground } = useAppearance(settings);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const closeSettings = useCallback(() => setIsSettingsOpen(false), []);
+  const ignoreUpdateVersion = useCallback((ver: string) => setSettings((prev) => ({ ...prev, ignoredUpdateVersion: ver })), [setSettings]);
+  const aliveTaskCount = useCallback(() => tasksRef.current.filter((task) => isTaskAlive(task.status)).length, []);
+  const {
+    updateState, isUpdateOpen, setIsUpdateOpen,
+    handleOpenUpdate, handleCheckForUpdates, handleDownloadUpdate, handleOpenUpdateRelease, handleIgnoreUpdateVersion, handleInstallUpdate,
+  } = useAppUpdate({
+    autoCheck: () => settingsRef.current.autoCheckUpdates !== false,
+    askConfirm,
+    aliveTaskCount,
+    onBeforeOpen: closeSettings,
+    onIgnoreVersion: ignoreUpdateVersion,
+  });
   const [isCliInstallerOpen, setIsCliInstallerOpen] = useState(false);
   const [knownClis, setKnownClis] = useState<KnownCliInfo[]>([]);
   const [isHistoryOpen, setIsHistoryOpen] = useState(false);
@@ -484,14 +179,16 @@ export const App: React.FC = () => {
   const fileTreeDirtyRef = useRef(false);
   const previewDirtyRef = useRef(false);
   const [isFileTreeOpen, setIsFileTreeOpen] = useState(false);
+  // 从侧栏文件夹打开目录树时的根目录；为空时跟随当前任务目录
+  const [fileTreeRoot, setFileTreeRoot] = useState<string | null>(null);
+  // 从侧栏文件夹打开时递增：目录树直接最大化占满右侧主区域，不弹抽屉
+  const [fileTreeMaximizeRequest, setFileTreeMaximizeRequest] = useState(0);
   const [gitCommitRoot, setGitCommitRoot] = useState<string | null>(null);
   const [gitConflictRoot, setGitConflictRoot] = useState<string | null>(null);
   const [filePreview, setFilePreview] = useState<{ cwd: string; path: string; line?: number; openedAt: number } | null>(null);
-  const [previewWidth, setPreviewWidth] = useState<number>(() => {
-    try {
-      const saved = Number(localStorage.getItem('oneai_preview_width'));
-      return Number.isFinite(saved) && saved >= 280 && saved <= 2400 ? saved : DEFAULT_PREVIEW_WIDTH;
-    } catch { return DEFAULT_PREVIEW_WIDTH; }
+  const [previewWidth, setPreviewWidth] = usePersistentState('oneai_preview_width', (raw) => {
+    const saved = Number(raw);
+    return Number.isFinite(saved) && saved >= 280 && saved <= 2400 ? saved : DEFAULT_PREVIEW_WIDTH;
   });
   // null 表示尚未检测完成（或非 Electron 预览），此时显示全部分组
   const [installed, setInstalled] = useState<Record<string, boolean> | null>(null);
@@ -501,101 +198,36 @@ export const App: React.FC = () => {
     () => installed ? allClis.filter((cli) => cli.id === 'terminal' || installed[cli.id]) : allClis,
     [allClis, installed],
   );
+  // 新建项目弹窗的「常用位置」：上次使用的存放位置在前，其后是侧栏各项目所在的父目录（去重，忽略大小写与斜杠方向）
+  const projectParentChoices = useMemo(() => {
+    const parents = [lastProjectParent, ...folders.map((folder) => {
+      const parent = folder.path.replace(/[\\/]+$/, '').replace(/[\\/][^\\/]*$/, '');
+      return /^[A-Za-z]:$/.test(parent) ? `${parent}\\` : parent;
+    })].filter(Boolean);
+    const seen = new Set<string>();
+    return parents.filter((dir) => {
+      const key = folderKey(dir);
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  }, [folders, lastProjectParent]);
   // 未安装 CLI 的任务不在侧栏显示，也不参与 Ctrl+Tab / Ctrl+数字
   const visibleTasks = useMemo(() => {
     const ids = new Set(visibleClis.map((cli) => cli.id));
     return tasks.filter((task) => ids.has(task.groupId));
   }, [tasks, visibleClis]);
-  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(() => {
-    try { return localStorage.getItem('oneai_sidebar_collapsed') === 'true'; } catch { return false; }
-  });
-  const [sidebarWidth, setSidebarWidth] = useState<number | null>(() => {
-    try {
-      const saved = Number(localStorage.getItem('oneai_sidebar_width'));
-      return Number.isFinite(saved) && saved >= 240 && saved <= 480 ? saved : null;
-    } catch { return null; }
-  });
+  const [isSidebarCollapsed, setIsSidebarCollapsed] = usePersistentState('oneai_sidebar_collapsed', (raw) => raw === 'true');
+  const [sidebarWidth, setSidebarWidth] = usePersistentState<number | null>('oneai_sidebar_width', (raw) => {
+    const saved = Number(raw);
+    // 旧版本允许拖到 480px，超过新上限的保存值收到上限，不丢掉用户的「加宽」偏好
+    return raw !== null && Number.isFinite(saved) && saved >= SIDEBAR_MIN_WIDTH ? Math.min(saved, SIDEBAR_MAX_WIDTH) : null;
+  }, (value) => (value === null ? null : String(value)));
 
   // 弹窗状态
   const [newTaskContext, setNewTaskContext] = useState<{ folderPath: string; cliId?: string; accountId?: string } | null>(null);
   const isNewTaskOpen = newTaskContext !== null;
 
-  // 动态应用全局 UI 界面缩放比例，并对设置写盘做 200ms 防抖（避免拖动滑块时高频同步序列化阻塞主线程）
-  useEffect(() => {
-    const scaleMap: Record<AppSettings['uiScale'], string> = {
-      compact: '14.5px',      // 90%
-      standard: '16px',       // 100%
-      comfortable: '17.5px',  // 110% (推荐默认)
-      large: '20px',          // 125%
-    };
-    document.documentElement.style.fontSize = scaleMap[settings.uiScale] || '17.5px';
-  }, [settings.uiScale]);
-
-  useEffect(() => {
-    const flush = () => {
-      try {
-        localStorage.setItem('onedesktop_settings', JSON.stringify(settingsRef.current));
-      } catch {}
-    };
-    const timer = window.setTimeout(flush, 200);
-    window.addEventListener('pagehide', flush);
-    window.addEventListener('beforeunload', flush);
-    return () => {
-      window.clearTimeout(timer);
-      window.removeEventListener('pagehide', flush);
-      window.removeEventListener('beforeunload', flush);
-    };
-  }, [settings]);
-
-  useEffect(() => {
-    scheduleSaveAppState({ tasks, folders, activeTaskId, lastFolder, extraClis });
-  }, [tasks, folders, activeTaskId, lastFolder, extraClis]);
-
-  useEffect(() => {
-    try { localStorage.setItem('oneai_sidebar_collapsed', String(isSidebarCollapsed)); } catch {}
-  }, [isSidebarCollapsed]);
-
-  useEffect(() => {
-    try {
-      if (sidebarWidth === null) localStorage.removeItem('oneai_sidebar_width');
-      else localStorage.setItem('oneai_sidebar_width', String(sidebarWidth));
-    } catch {}
-  }, [sidebarWidth]);
-
-  useEffect(() => {
-    try { localStorage.setItem('oneai_preview_width', String(previewWidth)); } catch {}
-  }, [previewWidth]);
-
-  // 全局快捷键缩放终端字体（Ctrl + / Ctrl - / Ctrl 0）。在捕获阶段处理并阻止继续传播：
-  // 冒泡阶段时 xterm 已把 Ctrl+- 转成 \x1f（Ctrl+_，多数 CLI 的「撤销」）发给 CLI。排除 Alt，避免 AltGr 组合被误判
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && !e.altKey && ['=', '+', '-', '0'].includes(e.key)) e.stopPropagation();
-      if ((e.ctrlKey || e.metaKey) && !e.altKey) {
-        if (e.key === '=' || e.key === '+') {
-          e.preventDefault();
-          setSettings((prev) => ({
-            ...prev,
-            terminalFontSize: Math.min(24, prev.terminalFontSize + 1),
-          }));
-        } else if (e.key === '-') {
-          e.preventDefault();
-          setSettings((prev) => ({
-            ...prev,
-            terminalFontSize: Math.max(12, prev.terminalFontSize - 1),
-          }));
-        } else if (e.key === '0') {
-          e.preventDefault();
-          setSettings((prev) => ({
-            ...prev,
-            terminalFontSize: 15,
-          }));
-        }
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown, true);
-    return () => window.removeEventListener('keydown', handleKeyDown, true);
-  }, []);
 
   const allTasks = tasks;
 
@@ -611,90 +243,6 @@ export const App: React.FC = () => {
 
   // 没有活动任务时，新建任务默认使用的文件夹
   const workspacePath = activeTask?.cwd ?? lastFolder;
-  useEffect(() => {
-    if (activeTask) setLastFolder(activeTask.cwd);
-  }, [activeTask?.cwd]);
-
-  // 初始化拉取各 CLI 真实配额与订阅后台推送
-  useEffect(() => {
-    if (window.electronAPI) {
-      window.electronAPI.getAllQuotas().then((all) => {
-        if (all) setQuotas(all);
-      });
-      // 主进程每次刷新都会推送（Claude statusLine 快照一更新就推），多数时候只有 lastUpdated 变化；
-      // 内容未变时保留原对象，避免整个界面重渲染
-      const contentKey = (all: Record<string, QuotaData>) => JSON.stringify(all, (key, value) => (key === 'lastUpdated' ? undefined : value));
-      const unsub = window.electronAPI.onQuotaUpdate((updatedQuotas) => {
-        if (!updatedQuotas) return;
-        setQuotas((prev) => (contentKey(prev) === contentKey(updatedQuotas) ? prev : updatedQuotas));
-      });
-      return () => unsub();
-    } else {
-      // 浏览器独立预览调试降级数据
-      setQuotas({
-        kimi: {
-          cliId: 'kimi',
-          cliName: 'Kimi Code',
-          model: 'Kimi Coding',
-          planType: 'Kimi Coding',
-          fiveHourPercent: 100,
-          fiveHourResetsIn: '4h 12m',
-          sevenDayPercent: 12,
-          sevenDayResetsOn: 'Resets Wed',
-          lastUpdated: Date.now(),
-          status: 'normal',
-        },
-        codex: {
-          cliId: 'codex',
-          cliName: 'Codex',
-          model: 'Codex',
-          planType: 'Plus',
-          fiveHourPercent: 100,
-          fiveHourResetsIn: '--',
-          sevenDayPercent: 100,
-          sevenDayResetsOn: '--',
-          lastUpdated: Date.now(),
-          status: 'normal',
-        },
-        claude: {
-          cliId: 'claude',
-          cliName: 'Claude Code',
-          model: 'Claude Code',
-          planType: 'Pro',
-          fiveHourPercent: 100,
-          fiveHourResetsIn: '--',
-          sevenDayPercent: 100,
-          sevenDayResetsOn: '--',
-          lastUpdated: Date.now(),
-          status: 'normal',
-        },
-        opencode: {
-          cliId: 'opencode',
-          cliName: 'OpenCode',
-          model: 'Auto',
-          fiveHourPercent: 0,
-          fiveHourResetsIn: '--',
-          sevenDayPercent: 0,
-          sevenDayResetsOn: '--',
-          lastUpdated: Date.now(),
-          status: 'offline',
-          message: t('未检测到本地配置'),
-        },
-        grok: {
-          cliId: 'grok',
-          cliName: 'Grok Build',
-          model: 'Grok',
-          planType: 'xAI Premium',
-          fiveHourPercent: 100,
-          fiveHourResetsIn: '--',
-          sevenDayPercent: 100,
-          sevenDayResetsOn: '--',
-          lastUpdated: Date.now(),
-          status: 'normal',
-        },
-      });
-    }
-  }, []);
 
   // 为初始化任务在 Electron 主进程创建真实 CLI 终端 PTY
   useEffect(() => {
@@ -733,221 +281,27 @@ export const App: React.FC = () => {
           setActiveTaskId(null);
         }
       });
-
-      // 监听终端进程退出事件，将对应任务状态翻转为 'stopped'
-      const unsub = window.electronAPI.onSessionExit(({ id, exitCode }) => {
-        const exited = tasksRef.current.find((t) => t.id === id);
-        startedAtRef.current.delete(id);
-        if (!exited) {
-          if (earlyExitedIdsRef.current.size >= 64) {
-            const oldest = earlyExitedIdsRef.current.keys().next().value;
-            if (oldest !== undefined) earlyExitedIdsRef.current.delete(oldest);
-          }
-          earlyExitedIdsRef.current.set(id, exitCode);
-        }
-        if (exited && isTaskAlive(exited.status)) markUnread([id]);
-        // 启动中的退出（重启时旧进程退出、启动即失败）不响
-        if (exited && (exited.status === 'running' || exited.status === 'idle' || exited.status === 'waiting')) notifyDoneSound([id]);
-        setTasks((prev) => prev.map((t) => (t.id === id ? { ...t, status: 'stopped' } : t)));
-      });
-      return () => { disposed = true; unsub(); };
+      return () => { disposed = true; };
     }
   }, []);
 
-  // 历史会话：启动后稍等再读（避开启动高峰），之后每 2 分钟刷新（窗口不可见时跳过），账号配置变化时同步更新；「最近任务」由它按文件夹归类
-  const [history, setHistory] = useState<HistoryEntry[]>([]);
-  const historySourceKey = JSON.stringify([settings.language, settings.accounts.map(({ id, cliId, name, configDir }) => [id, cliId, name, configDir])]);
-  const prevHistorySourceKeyRef = useRef(historySourceKey);
-  useEffect(() => {
-    const list = window.electronAPI?.listSessionHistory;
-    if (!list) return;
-    let disposed = false;
-    let lastAt = 0;
-    const refresh = (force = false) => {
-      if (!force && document.hidden) return;
-      lastAt = Date.now();
-      void list(accountsRef.current).then((entries) => {
-        if (!disposed && Array.isArray(entries)) {
-          setHistory((prev) => (sameHistoryEntries(prev, entries) ? prev : entries));
-        }
-      }).catch(() => {});
-    };
-    const onVisible = () => {
-      if (!document.hidden && Date.now() - lastAt >= 120_000) refresh(true);
-    };
-    const first = window.setTimeout(() => refresh(true), 1500);
-    const timer = window.setInterval(() => refresh(false), 120_000);
-    document.addEventListener('visibilitychange', onVisible);
-    return () => {
-      disposed = true;
-      window.clearTimeout(first);
-      window.clearInterval(timer);
-      document.removeEventListener('visibilitychange', onVisible);
-    };
-  }, []);
-  useEffect(() => {
-    if (prevHistorySourceKeyRef.current === historySourceKey) return;
-    prevHistorySourceKeyRef.current = historySourceKey;
-    const list = window.electronAPI?.listSessionHistory;
-    if (!list) return;
-    let disposed = false;
-    void list(settings.accounts).then((entries) => {
-      if (!disposed && Array.isArray(entries)) {
-        setHistory((prev) => (sameHistoryEntries(prev, entries) ? prev : entries));
-      }
-    }).catch(() => {});
-    return () => { disposed = true; };
-  }, [historySourceKey, settings.accounts]);
+  // 历史会话：「最近任务」由它按文件夹归类
+  const { history, applyHistoryEntries } = useSessionHistory(settings.accounts, settings.language);
   const recentFolders = useMemo(() => {
     const cliIds = new Set(visibleClis.map((cli) => cli.id));
     return groupRecent(history.filter((entry) => cliIds.has(entry.cliId)), new Set(folders.map((folder) => folderKey(folder.path))));
   }, [history, visibleClis, folders]);
 
-  // Git 分支：只读 .git/HEAD；文件夹列表变化、窗口获得焦点和每 30 秒刷新
-  const [gitBranches, setGitBranches] = useState<Record<string, string | null>>({});
-  const [gitBranchRevision, setGitBranchRevision] = useState(0);
-  const branchPathsKey = [...new Set([workspacePath, ...folders.map((folder) => folder.path), ...recentFolders.map((recent) => recent.path)])].join('\n');
+  // Git 分支徽标：当前工作目录、侧栏文件夹与最近任务的文件夹
+  const { gitBranches, applyGitBranch, refreshGitBranches } = useGitBranches([workspacePath, ...folders.map((folder) => folder.path), ...recentFolders.map((recent) => recent.path)]);
   const handleGitBranchChanged = useCallback((dir: string, branch: string) => {
-    const key = folderKey(dir);
-    setGitBranches((prev) => ({ ...prev, [key]: branch }));
-    setFilePreview((prev) => prev && folderKey(prev.cwd) === key ? null : prev);
-    setGitBranchRevision((revision) => revision + 1);
-  }, []);
-  useEffect(() => {
-    const read = window.electronAPI?.getGitBranches;
-    if (!read) return;
-    const paths = branchPathsKey ? branchPathsKey.split('\n') : [];
-    let disposed = false;
-    const refresh = () => {
-      void read(paths).then((result) => {
-        if (disposed) return;
-        const next: Record<string, string | null> = {};
-        for (const [dir, branch] of Object.entries(result)) next[folderKey(dir)] = branch;
-        setGitBranches((prev) => (Object.keys(next).length === Object.keys(prev).length && Object.entries(next).every(([key, value]) => prev[key] === value) ? prev : next));
-      }).catch(() => {});
-    };
-    refresh();
-    const timer = window.setInterval(refresh, 30_000);
-    window.addEventListener('focus', refresh);
-    return () => { disposed = true; window.clearInterval(timer); window.removeEventListener('focus', refresh); };
-  }, [branchPathsKey, gitBranchRevision]);
+    applyGitBranch(dir, branch);
+    setFilePreview((prev) => prev && folderKey(prev.cwd) === folderKey(dir) ? null : prev);
+  }, [applyGitBranch]);
 
-  // 原生标题栏已隐藏：把窗口控件覆盖层的底色、符号色、高度及窗口底色同步为当前主题与玻璃材质的实际样式，并持久化供下次启动使用
-  useEffect(() => {
-    const header = document.querySelector('header');
-    if (!header || !window.electronAPI?.setTitleBarOverlay) return;
-    {
-      const parseRgba = (css: string) => {
-        const m = css.match(/\d+(\.\d+)?/g);
-        if (!m || m.length < 3) return null;
-        return {
-          r: Number(m[0]),
-          g: Number(m[1]),
-          b: Number(m[2]),
-          a: m.length >= 4 ? Number(m[3]) : 1,
-        };
-      };
-      const toHex = (r: number, g: number, b: number) => `#${[r, g, b].map((n) => Math.max(0, Math.min(255, Math.round(n))).toString(16).padStart(2, '0')).join('')}`;
-      const headerBg = parseRgba(getComputedStyle(header).backgroundColor);
-      const bodyBg = parseRgba(getComputedStyle(document.body).backgroundColor);
-      const symbol = parseRgba(getComputedStyle(header).color);
-      const color = headerBg
-        ? (headerBg.a < 1 && bodyBg
-          ? toHex(
-            headerBg.r * headerBg.a + bodyBg.r * (1 - headerBg.a),
-            headerBg.g * headerBg.a + bodyBg.g * (1 - headerBg.a),
-            headerBg.b * headerBg.a + bodyBg.b * (1 - headerBg.a),
-          )
-          : toHex(headerBg.r, headerBg.g, headerBg.b))
-        : null;
-      const symbolColor = symbol ? toHex(symbol.r, symbol.g, symbol.b) : null;
-      const backgroundColor = bodyBg ? toHex(bodyBg.r, bodyBg.g, bodyBg.b) : undefined;
-      if (color && symbolColor) {
-        window.electronAPI.setTitleBarOverlay({ color, symbolColor, height: Math.max(24, Math.floor(header.getBoundingClientRect().height) - 1), backgroundColor });
-      }
-    }
-  }, [resolvedTheme, resolvedGlass, settings.uiScale]);
+  useTitleBarOverlay([resolvedTheme, resolvedGlass, settings.uiScale]);
 
-  // 任务行第二行：任务对应会话里最近一条用户消息（仅 Claude / Codex / Kimi），每 5 秒与窗口获得焦点时刷新。
-  // 使用账号的任务读该账号的配置目录；任务进入停止态后再补读最后一次摘要，收敛后不再每 5 秒重扫
-  const [summaries, setSummaries] = useState<Record<string, TaskSummary>>({});
-  const summariesRef = useRef(summaries);
-  summariesRef.current = summaries;
-  const settledStoppedIdsRef = useRef(new Set<string>());
-  const summaryCandidates = useMemo(() => {
-    const cliById = new Map(allClis.map((cli) => [cli.id, cli]));
-    return tasks.flatMap((task) => {
-      const format = summaryFormatOf(task.groupId, cliById.get(task.groupId));
-      if (!format) return [];
-      const account = task.accountId ? settings.accounts.find((item) => item.id === task.accountId) : undefined;
-      if (task.accountId && !account) return [];
-      return [{ id: task.id, alive: isTaskAlive(task.status), cliId: format, cwd: task.cwd, createdAt: task.createdAt, historyId: task.historyId, configDir: account?.configDir }];
-    });
-  }, [tasks, settings.accounts, allClis]);
-  const summaryKey = JSON.stringify([summaryCandidates, activeTaskId]);
-  useEffect(() => {
-    const read = window.electronAPI?.getTaskSummaries;
-    if (!read || summaryCandidates.length === 0) return;
-    let disposed = false;
-    let pending = false;
-    const validIds = new Set(summaryCandidates.map((item) => item.id));
-    for (const id of [...settledStoppedIdsRef.current]) {
-      if (!validIds.has(id)) settledStoppedIdsRef.current.delete(id);
-    }
-    for (const item of summaryCandidates) {
-      if (item.alive) settledStoppedIdsRef.current.delete(item.id);
-    }
-    const refresh = () => {
-      if (document.hidden || pending) return;
-      const stoppedFetchIds: string[] = [];
-      const activeCandidate = summaryCandidates.find((item) => item.id === activeTaskId);
-      const toFetch = summaryCandidates
-        .filter((item) => {
-          if (item.alive) return true;
-          // Include peers in the active task's folder when deciding whether its log can be attributed.
-          if ((activeCandidate?.cliId === 'codex' || activeCandidate?.cliId === 'claude')
-            && item.cliId === activeCandidate.cliId && item.configDir === activeCandidate.configDir
-            && folderKey(item.cwd) === folderKey(activeCandidate.cwd)) return true;
-          if (settledStoppedIdsRef.current.has(item.id)) return false;
-          stoppedFetchIds.push(item.id);
-          return true;
-        })
-        .map(({ alive: _alive, ...rest }) => ({ ...rest, includeUsage: rest.id === activeTaskId && rest.cliId === 'codex' }));
-      if (toFetch.length === 0) return;
-      pending = true;
-      void read(toFetch).then((fetched) => {
-        if (disposed) return;
-        for (const id of stoppedFetchIds) {
-          if (Object.prototype.hasOwnProperty.call(fetched, id)) settledStoppedIdsRef.current.add(id);
-        }
-        setSummaries((prev) => {
-          const next: Record<string, TaskSummary> = {};
-          let changed = false;
-          for (const id of validIds) {
-            if (Object.prototype.hasOwnProperty.call(fetched, id)) {
-              next[id] = fetched[id];
-              if (JSON.stringify(prev[id]) !== JSON.stringify(fetched[id])) changed = true;
-            } else if (Object.prototype.hasOwnProperty.call(prev, id)) {
-              next[id] = prev[id];
-            }
-          }
-          if (!changed && Object.keys(prev).length === Object.keys(next).length) return prev;
-          return next;
-        });
-      }).catch(() => {}).finally(() => { pending = false; });
-    };
-    refresh();
-    const onVisible = () => { if (!document.hidden) refresh(); };
-    const timer = window.setInterval(refresh, 5_000);
-    window.addEventListener('focus', refresh);
-    document.addEventListener('visibilitychange', onVisible);
-    return () => {
-      disposed = true;
-      window.clearInterval(timer);
-      window.removeEventListener('focus', refresh);
-      document.removeEventListener('visibilitychange', onVisible);
-    };
-  }, [summaryKey]);
+  const { summaries, summariesRef } = useTaskSummaries(tasks, settings.accounts, allClis, activeTaskId);
 
   const currentQuota = useMemo((): QuotaData | null => {
     if (!currentGroup || !activeTask) return null;
@@ -973,148 +327,6 @@ export const App: React.FC = () => {
     return quota;
   }, [quotas, currentGroup, activeTask, summaries]);
 
-  // 任务有可见输出或检测到命令 Shell 时显示运行中。两种活动都结束后开始计时，
-  // 转为等待输入时响提示音，静默满 DONE_NOTIFY_AFTER_MS 才标记未读。
-  useEffect(() => {
-    if (!window.electronAPI?.onSessionData) return;
-    const lastOutput = lastOutputRef.current;
-    const pendingDone = new Map<string, number>();
-    const activeShells = new Map<string, { startedAt: number; checkedAt: number }>();
-    const readShellActivity = window.electronAPI.getSessionShellActivity;
-    let lastShellPoll = 0;
-    let pollingStarts: Map<string, number | undefined> | null = null;
-    let hadShellCandidates = false;
-    let disposed = false;
-    const setRunning = (ids: string[], starts: ReadonlyMap<string, number | undefined>) => {
-      if (ids.length === 0) return;
-      setTasks((prev) => prev.map((t) => ids.includes(t.id) &&
-        starts.get(t.id) === startedAtRef.current.get(t.id) &&
-        (t.status === 'idle' || t.status === 'waiting') ? { ...t, status: 'running' } : t));
-    };
-    const unsub = window.electronAPI.onSessionData(({ id, data }) => {
-      if (!hasVisibleOutput(data)) return;
-      const now = Date.now();
-      lastOutput.set(id, now);
-      const startedAt = startedAtRef.current.get(id);
-      // 启动阶段（欢迎横幅、会话恢复等）的输出、键盘输入的回显与改尺寸后的整屏重绘都不算运行中
-      if (startedAt === undefined || now - startedAt < STARTUP_GRACE_MS || isUserEcho(id, now)) return;
-      const task = tasksRef.current.find((t) => t.id === id);
-      if (task?.status === 'idle' || task?.status === 'waiting') setRunning([id], new Map([[id, startedAt]]));
-      if (task && (task.status === 'idle' || task.status === 'waiting' || task.status === 'running')) pendingDone.set(id, startedAt);
-    });
-    const pollShells = async (now: number) => {
-      if (!readShellActivity || pollingStarts) return;
-      const candidates = tasksRef.current.filter((task) => SHELL_ACTIVITY_CLIS.has(task.groupId) && task.status !== 'starting' && isTaskAlive(task.status));
-      if (!hadShellCandidates && candidates.length === 0) return;
-      // 所有候选任务均已稳定静默（无运行态、无已知活跃子 Shell，且距最近输入/输出/启动均超过 12s）时，跳过全机 Win32_Process 枚举；
-      // 若候选刚从非空变为 0，仍放行一次空调用让主进程关闭常驻 PowerShell。
-      const hasActiveOrRecent = candidates.length === 0 || activeShells.size > 0 || candidates.some((task) => {
-        if (task.status === 'running') return true;
-        const lastAct = Math.max(
-          lastOutput.get(task.id) ?? -Infinity,
-          getLastUserActivityAt(task.id),
-          startedAtRef.current.get(task.id) ?? -Infinity,
-        );
-        return now - lastAct <= QUIET_SHELL_POLL_GRACE_MS;
-      });
-      if (!hasActiveOrRecent) return;
-      const interval = document.hidden && candidates.length > 0 && settingsRef.current.taskDoneSoundEnabled === false
-        ? HIDDEN_MUTED_SHELL_POLL_INTERVAL_MS
-        : SHELL_POLL_INTERVAL_MS;
-      if (now - lastShellPoll < interval) return;
-      hadShellCandidates = candidates.length > 0;
-      const starts = new Map(candidates.map(({ id }) => [id, startedAtRef.current.get(id)]));
-      pollingStarts = starts;
-      try {
-        const ids = await readShellActivity([...starts.keys()]).catch(() => null);
-        if (disposed) return;
-        const checkedAt = Date.now();
-        if (ids === null) {
-          // On a missed sample, keep a recent positive result. After a longer
-          // loss of the sampler, let terminal output determine the status.
-          for (const [id, info] of activeShells) {
-            if (checkedAt - info.checkedAt > SHELL_ACTIVITY_TTL_MS) activeShells.delete(id);
-          }
-          return;
-        }
-        const active = new Set(ids);
-        const runningIds: string[] = [];
-        for (const task of tasksRef.current) {
-          const { id, status } = task;
-          const startedAt = startedAtRef.current.get(id);
-          if (startedAt === undefined || startedAt !== starts.get(id) || status === 'starting' || !isTaskAlive(status)) continue;
-          if (active.has(id)) {
-            activeShells.set(id, { startedAt, checkedAt });
-            lastOutput.set(id, checkedAt);
-            pendingDone.set(id, startedAt);
-            if (status === 'idle' || status === 'waiting') runningIds.push(id);
-          } else if (activeShells.get(id)?.startedAt === startedAt) {
-            activeShells.delete(id);
-            lastOutput.set(id, checkedAt);
-          }
-        }
-        setRunning(runningIds, starts);
-      } finally {
-        lastShellPoll = Date.now();
-        pollingStarts = null;
-        if (!disposed) settleQuietTasks(lastShellPoll);
-      }
-    };
-    const quietFor = (id: string, now: number) => {
-      const startedAt = startedAtRef.current.get(id);
-      // A completion decision must wait for an in-flight sample of this PTY.
-      if (startedAt === undefined || activeShells.get(id)?.startedAt === startedAt || pollingStarts?.get(id) === startedAt) return 0;
-      return now - (lastOutput.get(id) ?? now);
-    };
-    const settleQuietTasks = (now: number) => {
-      const waiting = new Map(tasksRef.current
-        .filter((t) => t.status === 'running' && quietFor(t.id, now) > IDLE_AFTER_MS)
-        .map(({ id }) => [id, startedAtRef.current.get(id)]));
-      if (waiting.size > 0) {
-        setTasks((prev) => prev.map((t) => t.status === 'running' && waiting.has(t.id) &&
-          waiting.get(t.id) === startedAtRef.current.get(t.id) &&
-          quietFor(t.id, now) > IDLE_AFTER_MS ? { ...t, status: 'waiting' } : t));
-      }
-      const doneIds = [...pendingDone].filter(([id, startedAt]) =>
-        startedAt === startedAtRef.current.get(id) && quietFor(id, now) > DONE_NOTIFY_AFTER_MS).map(([id]) => id);
-      doneIds.forEach((id) => pendingDone.delete(id));
-      markUnread(doneIds);
-    };
-    const timer = window.setInterval(() => {
-      const now = Date.now();
-      const current = new Map(tasksRef.current.map((t) => [t.id, t]));
-      for (const id of [...lastOutput.keys()]) {
-        if (!current.has(id)) { lastOutput.delete(id); startedAtRef.current.delete(id); forgetUserActivity(id); }
-      }
-      for (const [id, startedAt] of pendingDone) {
-        const task = current.get(id);
-        if (!task || task.status === 'starting' || !isTaskAlive(task.status) || startedAt !== startedAtRef.current.get(id)) pendingDone.delete(id);
-      }
-      for (const [id, info] of activeShells) {
-        const task = current.get(id);
-        if (!task || task.status === 'starting' || !isTaskAlive(task.status) ||
-            info.startedAt !== startedAtRef.current.get(id)) {
-          activeShells.delete(id);
-        }
-      }
-      // 尚无输出记录的任务从现在开始计时
-      tasksRef.current.forEach((t) => { if (!lastOutput.has(t.id)) lastOutput.set(t.id, now); });
-      void pollShells(now);
-      settleQuietTasks(now);
-    }, 1000);
-    return () => { disposed = true; unsub?.(); window.clearInterval(timer); };
-  }, [markUnread]);
-
-  const previousTasksForChime = useRef(tasks);
-  useEffect(() => {
-    const previous = previousTasksForChime.current;
-    previousTasksForChime.current = tasks;
-    if (!tasks.some((task) => task.status === 'waiting')) return;
-    const wasRunning = new Set(previous.filter((task) => task.status === 'running').map((task) => task.id));
-    // 只为实际提交的运行中 → 等待输入转换响铃，终端退出由退出事件处理。
-    notifyDoneSound(tasks.filter((task) => task.status === 'waiting' && wasRunning.has(task.id) &&
-      startedAtRef.current.has(task.id)).map((task) => task.id));
-  }, [tasks, notifyDoneSound]);
 
   const foldersRef = useRef(folders);
   foldersRef.current = folders;
@@ -1126,12 +338,22 @@ export const App: React.FC = () => {
   visibleTasksRef.current = visibleTasks;
   const workspacePathRef = useRef(workspacePath);
   workspacePathRef.current = workspacePath;
+  const fileTreeRootPath = fileTreeRoot ?? workspacePath;
+  const fileTreeRootPathRef = useRef(fileTreeRootPath);
+  fileTreeRootPathRef.current = fileTreeRootPath;
+  const isFileTreeOpenRef = useRef(isFileTreeOpen);
+  isFileTreeOpenRef.current = isFileTreeOpen;
 
   const handleResetSidebarWidth = useCallback(() => setSidebarWidth(null), []);
   const handleResetPreviewWidth = useCallback(() => setPreviewWidth(DEFAULT_PREVIEW_WIDTH), []);
   const handleToggleSidebar = useCallback(() => setIsSidebarCollapsed((collapsed) => !collapsed), []);
   const handleOpenSettings = useCallback(() => setIsSettingsOpen(true), []);
-  const handleOpenHistory = useCallback(() => setIsHistoryOpen(true), []);
+  // 历史会话与项目目录树都是右侧抽屉，同一时间只开一个；目录树里有未保存的编辑时不切换
+  const handleOpenHistory = useCallback(() => {
+    if (fileTreeDirtyRef.current) return;
+    setIsFileTreeOpen(false);
+    setIsHistoryOpen(true);
+  }, []);
   const handleOpenDashboard = useCallback(() => setIsDashboardOpen(true), []);
   const handleCloseDashboard = useCallback(() => setIsDashboardOpen(false), []);
   const handleOpenHome = useCallback(() => {
@@ -1139,7 +361,41 @@ export const App: React.FC = () => {
     setActiveTaskId(null);
     setIsDashboardOpen(false);
     setFilePreview(null);
+    // 目录树铺满主区域时也要回到启动页；目录树里有未保存的编辑时保留，与新建任务、打开历史一致
+    if (isFileTreeOpenRef.current && !fileTreeDirtyRef.current) setIsFileTreeOpen(false);
   }, []);
+
+  // CLI 新版本：启动后检查一次。有更新且用户还没开始操作时打开主页列出；已经在操作就不抢焦点，只在侧栏「主页」卡片上提示
+  const cliUpdates = useCliUpdates(settings.checkCliUpdates !== false);
+  const { runUpdates: runCliUpdates } = cliUpdates;
+  const userActedRef = useRef(false);
+  useEffect(() => {
+    if (cliUpdates.checked) return;
+    const mark = () => { userActedRef.current = true; };
+    window.addEventListener('keydown', mark, true);
+    window.addEventListener('pointerdown', mark, true);
+    return () => {
+      window.removeEventListener('keydown', mark, true);
+      window.removeEventListener('pointerdown', mark, true);
+    };
+  }, [cliUpdates.checked]);
+  const cliUpdateJumpDoneRef = useRef(false);
+  useEffect(() => {
+    if (!cliUpdates.checked || cliUpdateJumpDoneRef.current) return;
+    cliUpdateJumpDoneRef.current = true;
+    if (cliUpdates.updates.length > 0 && !userActedRef.current) handleOpenHome();
+  }, [cliUpdates.checked, cliUpdates.updates.length, handleOpenHome]);
+
+  // 更新前确认：正在运行的同名 CLI 会占用程序文件，Windows 上更新可能失败或打断它们
+  const handleUpdateClis = useCallback(async (cliIds: string[]) => {
+    const inUse = tasksRef.current.filter((task) => cliIds.includes(task.groupId) && (task.status === 'starting' || task.status === 'running' || task.status === 'idle' || task.status === 'waiting'));
+    if (inUse.length > 0 && !(await askConfirm({
+      title: t('更新 CLI'),
+      message: t('有 {n} 个任务正在使用要更新的 CLI。更新时程序文件可能被占用而失败，建议先关闭这些任务。仍要更新吗？', { n: inUse.length }),
+      confirmLabel: t('仍要更新'),
+    }))) return;
+    await runCliUpdates(cliIds);
+  }, [askConfirm, tasksRef, runCliUpdates]);
 
   // 折叠 / 展开文件夹
   const handleToggleFolder = useCallback((folderPath: string) => {
@@ -1175,6 +431,8 @@ export const App: React.FC = () => {
   const handleSelectTask = useCallback((taskId: string, startIfStopped = true) => {
     const task = tasksRef.current.find((item) => item.id === taskId);
     setIsDashboardOpen(false);
+    // 目录树占满主区域时，点任务回到该任务的终端；有未保存的编辑时保留目录树
+    if (isFileTreeOpenRef.current && !fileTreeDirtyRef.current) setIsFileTreeOpen(false);
     setActiveTaskId(taskId);
     // 保证该任务所在的文件夹处于展开状态
     if (task) setFolders((prev) => ensureFolder(prev, task.cwd, true));
@@ -1280,10 +538,9 @@ export const App: React.FC = () => {
   const handleProjectAdded = useCallback((folder: string, options?: { gitWarning?: string; rememberParentDir?: string }) => {
     setFolders((prev) => ensureFolder(prev, folder, true));
     setLastFolder(folder);
-    setGitBranchRevision((revision) => revision + 1);
+    refreshGitBranches();
     if (options?.rememberParentDir) {
       setLastProjectParent(options.rememberParentDir);
-      try { localStorage.setItem('oneai_last_project_parent', options.rememberParentDir); } catch {}
     }
     if (options?.gitWarning) {
       void notify(t('项目已创建'), options.gitWarning);
@@ -1351,6 +608,8 @@ export const App: React.FC = () => {
     setTasks((prev) => [...prev, newTask]);
     setFolders((prev) => ensureFolder(prev, resolvedCwd, true));
     setIsDashboardOpen(false);
+    // 与选中任务一致：目录树占满主区域时切回新任务的终端；有未保存的编辑时保留目录树
+    if (isFileTreeOpenRef.current && !fileTreeDirtyRef.current) setIsFileTreeOpen(false);
     setActiveTaskId(newTaskId);
 
     return { success: true, taskId: newTaskId };
@@ -1392,6 +651,7 @@ export const App: React.FC = () => {
       const gitStatus = prefetchedGitStatus !== undefined
         ? prefetchedGitStatus
         : await window.electronAPI?.readGitStatus?.(sourceTask.cwd).catch(() => null);
+      const isGitRepo = Boolean(gitStatus && gitStatus.ok);
       const branch = gitStatus && gitStatus.ok ? gitStatus.branch : null;
       const changedFiles = gitStatus && gitStatus.ok ? gitStatus.entries.map((entry) => entry.path) : [];
       const prompt = buildReviewPrompt({
@@ -1400,6 +660,7 @@ export const App: React.FC = () => {
         summary,
         branch,
         changedFiles,
+        isGitRepo,
       });
       const reviewTitle = buildReviewTaskTitle(sourceTask.title);
       const result = await handleCreateTask(targetCli.id, reviewTitle, targetCli.defaultCommand, sourceTask.cwd, undefined, targetAccountId);
@@ -1421,7 +682,7 @@ export const App: React.FC = () => {
   }, [handleReviewTask]);
 
   // 一键交接：上下文较长时，在同一工作目录新建一个任务窗口，并在就绪后投递交接提示词继续推进未完成功能
-  const handleHandoffTask = useCallback(async (sourceTaskId: string, targetCliId: string, targetAccountId?: string, prefetchedGitStatus?: GitStatusResult | null) => {
+  const handleHandoffTask = useCallback(async (sourceTaskId: string, targetCliId: string, targetAccountId?: string, prefetchedGitStatus?: GitStatusResult | null, reason: 'context' | 'quota' = 'context') => {
     const sourceTask = tasksRef.current.find((item) => item.id === sourceTaskId);
     const targetCli = allClisRef.current.find((item) => item.id === targetCliId);
     if (!sourceTask || !targetCli) return;
@@ -1434,6 +695,18 @@ export const App: React.FC = () => {
       const gitStatus = prefetchedGitStatus !== undefined
         ? prefetchedGitStatus
         : await window.electronAPI?.readGitStatus?.(sourceTask.cwd).catch(() => null);
+      const isGitRepo = Boolean(gitStatus && gitStatus.ok);
+      // 原会话里的进度与计划只在它自己的上下文中：先让它写进交接文件，新会话等文件出现后再读取
+      let handoffFile: string | null = null;
+      let gate: Promise<boolean> | undefined;
+      // 额度用尽接力时原会话已无法回复，不再让它写交接文件
+      if (reason === 'context' && isTaskAlive(sourceTask.status) && sourceTask.status !== 'starting' && terminalViewportRef.current) {
+        const file = buildHandoffFilePath(sourceTask.title);
+        if (await terminalViewportRef.current.sendPromptToTask(sourceTask.id, buildHandoffNotePrompt(file))) {
+          handoffFile = file;
+          gate = waitForProjectFile(sourceTask.cwd, file, HANDOFF_FILE_WAIT_MS);
+        }
+      }
       const branch = gitStatus && gitStatus.ok ? gitStatus.branch : null;
       const changedFiles = gitStatus && gitStatus.ok ? gitStatus.entries.map((entry) => entry.path) : [];
       const prompt = buildHandoffPrompt({
@@ -1442,6 +715,9 @@ export const App: React.FC = () => {
         summary,
         branch,
         changedFiles,
+        isGitRepo,
+        handoffFile,
+        handoffReason: reason,
       });
       const handoffTitle = buildHandoffTaskTitle(sourceTask.title);
       const result = await handleCreateTask(targetCli.id, handoffTitle, targetCli.defaultCommand, sourceTask.cwd, undefined, targetAccountId);
@@ -1451,12 +727,27 @@ export const App: React.FC = () => {
         return;
       }
       if (result.taskId) {
-        terminalViewportRef.current?.queuePromptOnReady(result.taskId, prompt);
+        terminalViewportRef.current?.queuePromptOnReady(result.taskId, prompt, gate ? { gate } : undefined);
       }
     } finally {
       quickCreatingRef.current.delete(lockKey);
     }
   }, [handleCreateTask, handleOpenNewTask, notify]);
+
+  // 排队的提示词没能自动发送：复制到剪贴板并说明原因，用户处理完终端里的提示后粘贴即可
+  const handleQueuedPromptBlocked = useCallback(async (taskId: string, prompt: string, reason: QueuedPromptBlockReason) => {
+    const title = tasksRef.current.find((item) => item.id === taskId)?.title ?? '';
+    const isAgySwitch = agySwitchTaskIdsRef.current.delete(taskId);
+    const copied = await window.electronAPI?.writeClipboardText?.(prompt).then(() => true, () => false) ?? false;
+    const message = isAgySwitch && reason === 'auth'
+      ? t('如果终端显示登录方式选择，说明当前已退出登录，直接选择「Google OAuth」登录要使用的账号即可；如果是信任目录提示，确认后粘贴已复制的 /logout 发送。')
+      : !copied
+      ? t('「{title}」的终端未就绪，提示词未自动发送，请处理终端中的提示后重新执行该操作。', { title })
+      : reason === 'auth'
+        ? t('「{title}」的终端在等待确认信任目录或登录，为避免误操作已暂停自动发送。提示词已复制到剪贴板，处理完后粘贴发送即可。', { title })
+        : t('「{title}」的终端 15 秒内没有输出，提示词未自动发送，已复制到剪贴板，终端就绪后粘贴发送即可。', { title });
+    await notify(t('提示词未自动发送'), message);
+  }, [notify]);
 
   const [dismissedHandoffTaskIds, setDismissedHandoffTaskIds] = useState<ReadonlySet<string>>(() => new Set());
   const handleDismissCurrentHandoffHint = useCallback(() => {
@@ -1479,6 +770,28 @@ export const App: React.FC = () => {
     const targetAccountId = sameCli ? task.accountId : undefined;
     void handleHandoffTask(task.id, targetCli.id, targetAccountId);
   }, [handleHandoffTask]);
+
+  // 额度用尽一键接力：用同一 CLI 的另一个账号交接继续；没有可用账号时打开「设置 → 账号」
+  const relayTask = activeTask && !isDashboardOpen && isRelayCli(activeTask.groupId) && !dismissedRelayTaskIds.has(activeTask.id)
+    && (quotaExhaustedTaskIds.has(activeTask.id) || isQuotaExhausted(quotas[quotaKey(activeTask.groupId, activeTask.accountId)]))
+    ? activeTask
+    : null;
+  const relayTarget = relayTask ? pickRelayAccount(relayTask.groupId, relayTask.accountId, settings.accounts, quotas) : null;
+  const dismissRelay = useCallback((taskId: string) => {
+    setDismissedRelayTaskIds((prev) => (prev.has(taskId) ? prev : new Set(prev).add(taskId)));
+  }, []);
+  const handleRelayCurrentTask = useCallback(() => {
+    const task = tasksRef.current.find((item) => item.id === activeTaskIdRef.current);
+    if (!task) return;
+    const target = pickRelayAccount(task.groupId, task.accountId, settingsRef.current.accounts, quotasRef.current);
+    if (!target) {
+      setSettingsInitialTab('accounts');
+      setIsSettingsOpen(true);
+      return;
+    }
+    dismissRelay(task.id);
+    void handleHandoffTask(task.id, task.groupId, target.accountId, undefined, 'quota');
+  }, [dismissRelay, handleHandoffTask]);
 
   const handleHandoffTaskVoid = useCallback((sourceTaskId: string, targetCliId: string, targetAccountId?: string, prefetchedGitStatus?: GitStatusResult | null) => {
     void handleHandoffTask(sourceTaskId, targetCliId, targetAccountId, prefetchedGitStatus);
@@ -1526,12 +839,8 @@ export const App: React.FC = () => {
   }, []);
 
   // 设置 → 账号 → 登录：在该账号环境下新开一个终端任务运行 CLI 自带的登录命令，凭据由 CLI 自己写入账号目录
-  const handleLoginAccount = useCallback(async (account: Account) => {
-    const cli = accountCli(account.cliId);
-    if (!cli || !visibleClisRef.current.some((item) => item.id === account.cliId)) {
-      void notify(t('无法登录'), t('本机未检测到 {name} 命令。', { name: cli?.name ?? account.cliId }));
-      return;
-    }
+  // 登录类任务的工作目录：当前工作区，不存在时退回用户主目录
+  const resolveLoginCwd = useCallback(async () => {
     let loginCwd = workspacePathRef.current;
     if (window.electronAPI?.inspectAccountDir) {
       const info = await window.electronAPI.inspectAccountDir(loginCwd).catch(() => null);
@@ -1540,10 +849,50 @@ export const App: React.FC = () => {
         if (fallback && fallback !== '~') loginCwd = fallback;
       }
     }
+    return loginCwd;
+  }, []);
+
+  const handleLoginAccount = useCallback(async (account: Account) => {
+    const cli = accountCli(account.cliId);
+    if (!cli || !visibleClisRef.current.some((item) => item.id === account.cliId)) {
+      void notify(t('无法登录'), t('本机未检测到 {name} 命令。', { name: cli?.name ?? account.cliId }));
+      return;
+    }
+    const loginCwd = await resolveLoginCwd();
     const result = await handleCreateTask(account.cliId, t('登录 {name}', { name: account.name }), cli.loginCommand, loginCwd, undefined, account.id);
     if (result.success) setIsSettingsOpen(false);
     else void notify(t('登录任务启动失败'), result.error || t('终端启动失败'));
-  }, [handleCreateTask, notify]);
+  }, [handleCreateTask, notify, resolveLoginCwd]);
+
+  // Antigravity 的登录在系统凭据库里、全局唯一，无法按目录隔离：切换账号 = 在终端里 /logout 后重新用浏览器登录。
+  // OneAI 不读写凭据，只启动 agy 并发送 /logout，登录方式与授权由 agy 自己完成
+  const handleSwitchAgyAccount = useCallback(async () => {
+    const cli = visibleClisRef.current.find((item) => item.id === AGY_CLI_ID);
+    if (!cli) {
+      void notify(t('无法切换账号'), t('本机未检测到 {name} 命令。', { name: 'Antigravity' }));
+      return;
+    }
+    const running = tasksRef.current.filter((task) => task.groupId === AGY_CLI_ID && isTaskAlive(task.status)).length;
+    if (running > 0) {
+      void notify(t('无法切换账号'), t('Antigravity 同一时间只能登录一个账号。请先关闭正在运行的 {n} 个 Antigravity 任务，再切换账号。', { n: running }));
+      return;
+    }
+    if (!await askConfirm({
+      title: t('切换 Antigravity 账号'),
+      message: t('将新开终端任务退出当前 Antigravity 登录，然后选择「Google OAuth」在浏览器中登录要使用的账号；页面没有自动跳回时，把页面上的授权码粘贴到终端。Antigravity IDE 使用同一个登录，也会随之切换。'),
+      confirmLabel: t('切换'),
+    })) return;
+    const result = await handleCreateTask(AGY_CLI_ID, t('切换 Antigravity 账号'), cli.defaultCommand, await resolveLoginCwd());
+    if (!result.success) {
+      void notify(t('登录任务启动失败'), result.error || t('终端启动失败'));
+      return;
+    }
+    if (result.taskId) {
+      agySwitchTaskIdsRef.current.add(result.taskId);
+      terminalViewportRef.current?.queuePromptOnReady(result.taskId, AGY_LOGOUT_COMMAND, { raw: true });
+    }
+    setIsSettingsOpen(false);
+  }, [askConfirm, handleCreateTask, notify, resolveLoginCwd]);
 
   // 手动刷新当前选中 CLI 的真实配额
   const currentGroupRef = useRef(currentGroup);
@@ -1626,34 +975,56 @@ export const App: React.FC = () => {
     setFilePreview({ cwd, path, line, openedAt: Date.now() });
   }, []);
   const handleClosePreview = useCallback(() => { previewDirtyRef.current = false; setFilePreview(null); }, []);
-  const handleToggleFileTree = useCallback(() => { if (!fileTreeDirtyRef.current) setIsFileTreeOpen((v) => !v); }, []);
+  const handleToggleFileTree = useCallback(() => {
+    if (fileTreeDirtyRef.current) return;
+    setIsHistoryOpen(false);
+    setFileTreeRoot(null);
+    // 快捷键打开时同样直接最大化占满右侧主区域
+    if (!isFileTreeOpenRef.current) {
+      setIsDashboardOpen(false);
+      setFileTreeMaximizeRequest((n) => n + 1);
+    }
+    setIsFileTreeOpen((v) => !v);
+  }, []);
+  const handleOpenFolderTree = useCallback((folderPath: string) => {
+    if (fileTreeDirtyRef.current) return;
+    const sameFolder = isFileTreeOpenRef.current && folderKey(fileTreeRootPathRef.current) === folderKey(folderPath);
+    setIsHistoryOpen(false);
+    setFileTreeRoot(folderPath);
+    if (!sameFolder) {
+      setIsDashboardOpen(false);
+      setFileTreeMaximizeRequest((n) => n + 1);
+    }
+    setIsFileTreeOpen(!sameFolder);
+  }, []);
   const handleCloseFileTree = useCallback(() => setIsFileTreeOpen(false), []);
   const handleOpenGitCommit = useCallback(() => {
     if (fileTreeDirtyRef.current) return;
     setIsFileTreeOpen(false);
-    setGitCommitRoot(workspacePathRef.current);
+    setGitCommitRoot(fileTreeRootPathRef.current);
   }, []);
   const handleCloseGitCommit = useCallback(() => {
     setGitCommitRoot(null);
     setIsFileTreeOpen(true);
   }, []);
   const handleSwitchCommitToConflicts = useCallback(() => {
-    const target = gitCommitRoot || workspacePathRef.current;
+    const target = gitCommitRoot || fileTreeRootPathRef.current;
     setGitCommitRoot(null);
     setGitConflictRoot(target);
   }, [gitCommitRoot]);
   const handleGitCommitted = useCallback(() => {
-    setGitBranchRevision((revision) => revision + 1);
+    refreshGitBranches();
   }, []);
   const handleOpenGitConflicts = useCallback(() => {
     if (fileTreeDirtyRef.current) return;
     setIsFileTreeOpen(false);
-    setGitConflictRoot(workspacePathRef.current);
+    setGitConflictRoot(fileTreeRootPathRef.current);
   }, []);
   const handleCloseGitConflicts = useCallback(() => {
     setGitConflictRoot(null);
     setIsFileTreeOpen(true);
   }, []);
+  const { screenshotOpen, openScreenshot, closeScreenshot } = useScreenshot();
   const handleInsertPathToTerminal = useCallback((relPath: string) => {
     if (!activeTaskIdRef.current) return;
     setIsDashboardOpen(false);
@@ -1691,69 +1062,39 @@ export const App: React.FC = () => {
   }, [handleCreateTask, handleSelectTask, notify]);
 
   const handleResumeHistoryVoid = useCallback((entry: HistoryEntry) => { void handleResumeHistory(entry); }, [handleResumeHistory]);
-  const handleHistoryEntriesChange = useCallback((entries: HistoryEntry[]) => {
-    setHistory((prev) => (sameHistoryEntries(prev, entries) ? prev : entries));
-  }, []);
+  const handleHistoryEntriesChange = applyHistoryEntries;
 
-  // 全局快捷键。在捕获阶段处理并阻止继续传播，避免同一按键再被 xterm 发往 CLI；
-  // 只占用终端程序基本不用的组合（Ctrl+Tab、Ctrl+数字、Ctrl+Shift+字母、Ctrl+,）。
-  const shortcutRef = useRef<(e: KeyboardEvent) => boolean>(() => false);
-  shortcutRef.current = (e) => {
-    if (!e.ctrlKey || e.altKey || e.metaKey) return false;
-    if (isNewTaskOpen || isSettingsOpen || isHistoryOpen || isUsageOpen || isUpdateOpen || gitCommitRoot || gitConflictRoot || workReminderVisible || confirmOptions) return false;
-    const key = e.key.toLowerCase();
-    if (e.shiftKey && key === 'e') { handleToggleFileTree(); return true; }
-    if (isFileTreeOpen) return false;
-    const ordered = orderedTasks(folders, visibleTasks);
-    if (key === 'tab') {
-      if (ordered.length < 2) return true;
-      const index = ordered.findIndex((task) => task.id === activeTaskId);
-      const next = index < 0
-        ? ordered[e.shiftKey ? ordered.length - 1 : 0]
-        : ordered[(index + (e.shiftKey ? -1 : 1) + ordered.length) % ordered.length];
-      handleSelectTask(next.id, false);
-      return true;
-    }
-    if (!e.shiftKey && e.code.startsWith('Digit') && e.code !== 'Digit0') {
-      const target = ordered[Number(e.code.slice(5)) - 1];
-      if (target) handleSelectTask(target.id, false);
-      return true;
-    }
-    if (!e.shiftKey && key === ',') { setIsSettingsOpen(true); return true; }
-    if (!e.shiftKey) return false;
-    if (key === 't' || key === 'n') {
-      // 沿用当前任务的 CLI（以及仍有效的账号），在当前文件夹新建
-      const cli = currentGroup && visibleClis.some((item) => item.id === currentGroup.id) ? currentGroup : visibleClis[0];
-      if (cli) {
+  // 全局快捷键：按键判定在 shortcuts.ts，这里只给出界面状态与对应操作
+  useShortcuts(() => ({
+    blocked: Boolean(isNewTaskOpen || isSettingsOpen || isHistoryOpen || isUsageOpen || isUpdateOpen || gitCommitRoot || gitConflictRoot || workReminderVisible || confirmOptions),
+    fileTreeOpen: isFileTreeOpen,
+    orderedTaskIds: () => orderedTasks(folders, visibleTasks).map((task) => task.id),
+    activeTaskId,
+  }), (action) => {
+    switch (action.type) {
+      case 'toggle-file-tree': handleToggleFileTree(); break;
+      case 'select-task': handleSelectTask(action.id, false); break;
+      case 'open-settings': setIsSettingsOpen(true); break;
+      case 'new-task': {
+        // 沿用当前任务的 CLI（以及仍有效的账号），在当前文件夹新建
+        const cli = currentGroup && visibleClis.some((item) => item.id === currentGroup.id) ? currentGroup : visibleClis[0];
+        if (!cli) break;
         const inheritedAccountId = activeTask && cli.id === activeTask.groupId && activeTask.accountId && settings.accounts.some((a) => a.id === activeTask.accountId && a.cliId === cli.id)
           ? activeTask.accountId
           : undefined;
-        if (key === 't') void handleQuickNewTask(workspacePath, cli.id, inheritedAccountId);
+        if (action.quick) void handleQuickNewTask(workspacePath, cli.id, inheritedAccountId);
         else handleOpenNewTask(workspacePath, cli.id, inheritedAccountId);
+        break;
       }
-      return true;
+      case 'close-task':
+        if (!isDashboardOpen && activeTask && visibleClis.some((cli) => cli.id === activeTask.groupId)) void handleCloseTask(activeTask.id);
+        break;
+      case 'toggle-sidebar': setIsSidebarCollapsed((collapsed) => !collapsed); break;
+      case 'toggle-dashboard': setIsDashboardOpen((v) => !v); break;
+      case 'open-history': handleOpenHistory(); break;
+      case 'open-usage': setIsUsageOpen(true); break;
     }
-    if (key === 'w') {
-      if (!isDashboardOpen && activeTask && visibleClis.some((cli) => cli.id === activeTask.groupId)) void handleCloseTask(activeTask.id);
-      return true;
-    }
-    if (key === 'b') { setIsSidebarCollapsed((collapsed) => !collapsed); return true; }
-    if (key === 'd') { setIsDashboardOpen((v) => !v); return true; }
-    if (key === 'h') { setIsHistoryOpen(true); return true; }
-    if (key === 'u') { setIsUsageOpen(true); return true; }
-    return false;
-  };
-
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (shortcutRef.current(e)) {
-        e.preventDefault();
-        e.stopPropagation();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown, true);
-    return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, []);
+  });
 
   const emptyFolder = useMemo(
     () => ({ name: folderName(workspacePath), branch: gitBranches[folderKey(workspacePath)] }),
@@ -1771,74 +1112,33 @@ export const App: React.FC = () => {
     if (hasActiveTask) return undefined;
     const recentForEmpty = [...history].filter((entry) => visibleClis.some((cli) => cli.id === entry.cliId)).sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 3);
     return (
-      <div className={`w-full text-center ${visibleClis.length <= 4 ? 'max-w-md' : 'max-w-lg'}`}>
-        <AppLogo size={44} className="mx-auto" />
-        <h2 className="mt-4 text-lg font-semibold text-fg">{t('开始一个任务')}</h2>
-        <div className="mt-2 flex items-center justify-center gap-2 text-ui text-fg-subtle" data-empty-folder-line>
-          <span>{t('在「{name}」', { name: folderName(workspacePath) })}</span>
-          {workspaceBranch && <span className="rounded-full border border-violet/30 bg-violet/10 px-1.5 text-2xs text-violet">{workspaceBranch}</span>}
-          <button type="button" onClick={handleOpenNewProject} className="rounded px-1 text-xs text-accent hover:underline" data-empty-new-project>{t('新建项目')}</button>
-        </div>
-        {recentForEmpty.length > 0 && (
-          <div className="mt-5 text-left" data-empty-recent>
-            <p className="mb-1.5 px-1 text-xs font-medium text-fg-faint">{t('继续上次')}</p>
-            <div className="space-y-1">
-              {recentForEmpty.map((entry) => (
-                <button
-                  key={`${entry.cliId}:${entry.accountId ?? 'default'}:${entry.id}`}
-                  type="button"
-                  onClick={() => void handleResumeHistory(entry)}
-                  title={`${entry.title}
-${entry.cwd}`}
-                  className="flex w-full items-center gap-2.5 rounded-lg border border-line bg-surface px-3 py-2 text-left text-ui text-fg-muted transition-colors hover:border-accent/60 hover:bg-hover hover:text-fg"
-                >
-                  <BrandIcon icon={entry.cliId} size={16} />
-                  <span className="min-w-0 flex-1 truncate">{entry.title}</span>
-                  {entry.accountName && <span className="shrink-0 rounded border border-line px-1 text-2xs text-fg-subtle">{entry.accountName}</span>}
-                  <span className="shrink-0 text-xs text-fg-faint">{folderName(entry.cwd)} · {formatAgo(entry.updatedAt)}</span>
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
-        <div className="mt-5 flex items-center justify-between px-1">
-          <p className="text-left text-xs font-medium text-fg-faint">{t('新建任务')}</p>
-          {hasMissingRecommendedCli && (
-            <button
-              type="button"
-              onClick={handleOpenCliInstaller}
-              className="rounded px-1 text-xs text-accent hover:underline"
-              data-empty-install-cli
-            >
-              {t('安装更多 CLI')}
-            </button>
-          )}
-        </div>
-        <div className={`mt-1.5 grid grid-cols-2 gap-2.5 ${visibleClis.length <= 4 ? '' : 'sm:grid-cols-3'}`}>
-          {visibleClis.map((group) => (
-            <button
-              key={group.id}
-              type="button"
-              onClick={() => void handleQuickNewTask(workspacePath, group.id)}
-              onContextMenu={(e) => { e.preventDefault(); handleOpenNewTask(workspacePath, group.id); }}
-              title={t('启动 {name}（右键可自定义命令与目录）', { name: group.name })}
-              className="flex items-center gap-2.5 rounded-lg border border-line bg-surface px-3.5 py-3 text-left text-ui font-medium text-fg-muted transition-colors hover:border-accent/60 hover:bg-hover hover:text-fg"
-            >
-              <BrandIcon icon={group.icon} size={18} />
-              <span className="truncate">{group.name}</span>
-            </button>
-          ))}
-        </div>
-        <p className="relative left-1/2 mt-6 w-max -translate-x-1/2 whitespace-nowrap text-xs text-fg-faint">
-          <kbd className="rounded border border-line-strong bg-muted px-1.5 py-0.5 font-mono">Ctrl + Shift + T</kbd> {t('新建任务')}
-          <span className="mx-2">·</span>
-          <kbd className="rounded border border-line-strong bg-muted px-1.5 py-0.5 font-mono">Ctrl + Shift + N</kbd> {t('自定义新建')}
-          <span className="mx-2">·</span>
-          <kbd className="rounded border border-line-strong bg-muted px-1.5 py-0.5 font-mono">Ctrl + Shift + H</kbd> {t('全部历史会话')}
-        </p>
-      </div>
+      <HomeStart
+        folderName={folderName(workspacePath)}
+        branch={workspaceBranch}
+        recent={recentForEmpty.map((entry) => ({
+          key: `${entry.cliId}:${entry.accountId ?? 'default'}:${entry.id}`,
+          cliId: entry.cliId,
+          title: entry.title,
+          tooltip: `${entry.title}
+${entry.cwd}`,
+          accountName: entry.accountName,
+          meta: `${folderName(entry.cwd)} · ${formatAgo(entry.updatedAt)}`,
+          onOpen: () => void handleResumeHistory(entry),
+        }))}
+        clis={visibleClis.map((group) => ({
+          id: group.id,
+          name: group.name,
+          icon: group.icon,
+          command: group.defaultCommand,
+          onStart: () => void handleQuickNewTask(workspacePath, group.id),
+          onCustomize: () => handleOpenNewTask(workspacePath, group.id),
+        }))}
+        onNewProject={handleOpenNewProject}
+        onInstallCli={hasMissingRecommendedCli ? handleOpenCliInstaller : undefined}
+        cliUpdates={{ updates: cliUpdates.updates, statuses: cliUpdates.statuses, busy: cliUpdates.busy, onUpdate: (cliIds) => void handleUpdateClis(cliIds) }}
+      />
     );
-  }, [hasActiveTask, history, visibleClis, workspacePath, workspaceBranch, hasMissingRecommendedCli, settings.language, handleOpenNewProject, handleOpenCliInstaller, handleResumeHistory, handleQuickNewTask, handleOpenNewTask]);
+  }, [hasActiveTask, history, visibleClis, workspacePath, workspaceBranch, hasMissingRecommendedCli, settings.language, handleOpenNewProject, handleOpenCliInstaller, handleResumeHistory, handleQuickNewTask, handleOpenNewTask, cliUpdates.updates, cliUpdates.statuses, cliUpdates.busy, handleUpdateClis]);
 
   // 低频弹窗与 Dashboard 首次打开前不加载分包、不挂载；首次打开后保持挂载交由显隐控制，保留内部状态
   const everOpenedModalsRef = useRef({ newTask: false, newProject: false, history: false, usage: false, settings: false, fileTree: false, dashboard: false, update: false });
@@ -1903,8 +1203,10 @@ ${entry.cwd}`}
         onAddFolder={handleOpenNewProject}
         onOpenDashboard={handleOpenDashboard}
         onOpenHome={handleOpenHome}
+        homeBadge={cliUpdates.updates.length}
         onSelectTask={handleSelectTask}
         onToggleFolder={handleToggleFolder}
+        onOpenFolderTree={handleOpenFolderTree}
         onReorderFolder={reorderFolder}
         onNewTask={handleSidebarNewTask}
         onCustomNewTask={handleOpenNewTask}
@@ -1920,6 +1222,7 @@ ${entry.cwd}`}
         onOpenHistory={handleOpenHistory}
         unreadTaskIds={unreadTaskIds}
         onOpenSettings={handleOpenSettings}
+        onStartScreenshot={openScreenshot}
         updateState={updateState}
         ignoredUpdateVersion={settings.ignoredUpdateVersion}
         onOpenUpdate={handleOpenUpdate}
@@ -1941,15 +1244,12 @@ ${entry.cwd}`}
           onOpenSearch={handleOpenSearch}
           onClearScreen={handleClearScreen}
           onRestartSession={handleRestartActive}
-          onOpenHistory={handleOpenHistory}
           isDashboardOpen={isDashboardOpen}
-          isFileTreeOpen={isFileTreeOpen}
-          onToggleFileTree={handleToggleFileTree}
           onExportLogs={handleExportLogs}
         />
 
         {/* 多实例保活终端容器（切换任务或打开 Dashboard 时不销毁，display: none 保活） */}
-        <div className="flex min-h-0 flex-1 overflow-hidden" style={isDashboardOpen ? { display: 'none' } : undefined}>
+        <div className="relative flex min-h-0 flex-1 overflow-hidden" style={isDashboardOpen ? { display: 'none' } : undefined}>
           <TerminalViewport
             theme={resolvedTheme}
             transparentBackground={hasWorkspaceBackground}
@@ -1965,6 +1265,7 @@ ${entry.cwd}`}
             linkClick={settings.terminalLinkClick === true}
             emptyState={emptyState}
             onPreviewFile={handlePreviewFile}
+            onQueuedPromptBlocked={handleQueuedPromptBlocked}
             language={settings.language}
           />
           {filePreview && (
@@ -1984,6 +1285,8 @@ ${entry.cwd}`}
               />
             </Suspense>
           )}
+          {/* 目录树最大化时以 portal 嵌入此处，盖住终端区域但不卸载终端 */}
+          <div id="workspace-file-slot" className="contents" />
         </div>
 
         {everOpenedModalsRef.current.dashboard && (
@@ -2021,11 +1324,13 @@ ${entry.cwd}`}
               && activeTask
               && activeTask.groupId !== 'terminal'
               && !dismissedHandoffTaskIds.has(activeTask.id)
+              && !relayTask
               && visibleClis.some((cli) => cli.id !== 'terminal')
                 ? handleHandoffCurrentTask
                 : undefined
             }
             onDismissHandoffHint={handleDismissCurrentHandoffHint}
+            relayHint={relayTask ? { accountName: relayTarget?.name ?? null, onRelay: handleRelayCurrentTask, onDismiss: () => dismissRelay(relayTask.id) } : undefined}
             language={settings.language}
           />
         )}
@@ -2061,7 +1366,13 @@ ${entry.cwd}`}
             onClose={() => setIsNewProjectOpen(false)}
             defaultParentDir={suggestProjectParentDir(workspacePath, folders, lastProjectParent)}
             defaultExistingDir={workspacePath}
-            onProjectAdded={handleProjectAdded}
+            recentParents={projectParentChoices}
+            clis={visibleClis.map((group) => ({ id: group.id, name: group.name, icon: group.icon }))}
+            onProjectAdded={(folder, options) => {
+              handleProjectAdded(folder, options);
+              // 选择了「完成后启动」：在新项目里直接用默认命令启动该 CLI
+              if (options?.startCliId) void handleQuickNewTask(folder, options.startCliId);
+            }}
           />
         </Suspense>
       )}
@@ -2076,6 +1387,7 @@ ${entry.cwd}`}
             onEntriesChange={handleHistoryEntriesChange}
             openHistoryIds={openHistoryIds}
             accounts={settings.accounts}
+            currentFolder={workspacePath}
           />
         </Suspense>
       )}
@@ -2093,8 +1405,10 @@ ${entry.cwd}`}
             onDirtyChange={(dirty) => { fileTreeDirtyRef.current = dirty; }}
             isOpen={isFileTreeOpen}
             onClose={handleCloseFileTree}
-            rootPath={workspacePath}
-            gitBranch={workspaceBranch}
+            rootPath={fileTreeRootPath}
+            maximizeRequest={fileTreeMaximizeRequest}
+            // 用目录树当前打开的文件夹自己的分支；不是 Git 仓库时为空，不显示分支、不读取分支列表
+            gitBranch={gitBranches[folderKey(fileTreeRootPath)]}
             onGitBranchChanged={handleGitBranchChanged}
             onOpenGitCommit={handleOpenGitCommit}
             onOpenGitConflicts={handleOpenGitConflicts}
@@ -2106,6 +1420,14 @@ ${entry.cwd}`}
             language={settings.language}
           />
         </Suspense>
+      )}
+
+      {screenshotOpen && (
+        <ScreenshotOverlay
+          canSendToTask={Boolean(activeTaskId)}
+          onSendToTask={handleInsertPathToTerminal}
+          onClose={closeScreenshot}
+        />
       )}
 
       {gitCommitRoot && (
@@ -2151,7 +1473,8 @@ ${entry.cwd}`}
         <Suspense fallback={null}>
           <SettingsModal
             isOpen={isSettingsOpen}
-            onClose={() => setIsSettingsOpen(false)}
+            initialTab={settingsInitialTab}
+            onClose={() => { setIsSettingsOpen(false); setSettingsInitialTab(undefined); }}
             settings={settings}
             onUpdateSettings={setSettings}
             onResetDefault={async () => {
@@ -2164,6 +1487,7 @@ ${entry.cwd}`}
               setSettings((prev) => ({ ...DEFAULT_SETTINGS, accounts: prev.accounts, customClis: prev.customClis, pinnedCliIds: prev.pinnedCliIds, musicStreams: prev.musicStreams, language: prev.language, onboardingDone: prev.onboardingDone }));
             }}
             onLoginAccount={(account) => void handleLoginAccount(account)}
+            onSwitchAgyAccount={() => void handleSwitchAgyAccount()}
             fallbackKnownClis={fallbackKnownClis}
             installed={installed}
             onCustomClisChange={handleCustomClisChange}
@@ -2195,11 +1519,11 @@ ${entry.cwd}`}
         <div className="workbench-ui">
           <Modal
             isOpen
-            onClose={() => { stopRestReminderVoice(); setWorkReminderVisible(false); }}
+            onClose={dismissWorkReminder}
             titleId="work-reminder-title"
             title={t('休息提醒')}
             widthClass="max-w-sm"
-            footer={<button type="button" autoFocus onClick={() => { stopRestReminderVoice(); setWorkReminderVisible(false); }} className="btn-primary">{t('知道了')}</button>}
+            footer={<button type="button" autoFocus onClick={dismissWorkReminder} className="btn-primary">{t('知道了')}</button>}
           >
             <p className="text-ui leading-relaxed text-fg-muted">{workReminderText(workedHours)}</p>
           </Modal>

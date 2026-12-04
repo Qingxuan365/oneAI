@@ -1,9 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { FolderOpen, LogIn, Pencil, Plus, RotateCw, Trash2 } from 'lucide-react';
+import { ArrowLeftRight, FolderCog, FolderOpen, LogIn, Pencil, Plus, RotateCw, Trash2 } from 'lucide-react';
 import { Account, LoginStatus } from '../types';
 import { getLanguage, t } from '../i18n';
-import { ACCOUNT_CLIS, accountCli, countEnvLines, defaultConfigDir, parseEnvLines, suggestConfigDir, toSessionAccount, validateAccount } from '../accounts';
+import { ACCOUNT_CLIS, accountCli, countEnvLines, defaultConfigDir, nextAccountName, parseEnvLines, suggestConfigDir, toSessionAccount, validateAccount } from '../accounts';
 import { Modal } from './Modal';
 
 interface AccountsSettingsProps {
@@ -11,6 +11,10 @@ interface AccountsSettingsProps {
   accounts: Account[];
   onChange: (accounts: Account[]) => void;
   onLogin: (account: Account) => void;
+  /** 切换 Antigravity 账号；未提供时不显示该区域 */
+  /** 各 CLI 是否已安装（null 表示尚在检测）：未安装时不新建账号、不自动启动登录 */
+  installed?: Record<string, boolean> | null;
+  onSwitchAgyAccount?: () => void;
   /** 各账号当前的任务数，删除确认时提示 */
   taskCounts?: Record<string, number>;
 }
@@ -55,13 +59,19 @@ interface DirNotice {
 }
 
 /** 设置 → 账号：为支持的 CLI 维护多个账号，登录由 CLI 自己完成。 */
-export const AccountsSettings: React.FC<AccountsSettingsProps> = ({ isActive, accounts, onChange, onLogin, taskCounts = {} }) => {
+export const AccountsSettings: React.FC<AccountsSettingsProps> = ({ isActive, accounts, onChange, onLogin, onSwitchAgyAccount, installed = null, taskCounts = {} }) => {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [error, setError] = useState('');
   const [envOpen, setEnvOpen] = useState(false);
   const [dirNotice, setDirNotice] = useState<DirNotice | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [addedAccountId, setAddedAccountId] = useState<string | null>(null);
+  // 新账号保存后等它出现在 accounts 里（App 的账号引用随渲染更新）再启动登录任务
+  const [pendingLoginId, setPendingLoginId] = useState<string | null>(null);
+  const [addingCli, setAddingCli] = useState<Account['cliId'] | null>(null);
+  // 未安装 CLI 时在对应区域给出的提示
+  const [missingCli, setMissingCli] = useState<Account['cliId'] | null>(null);
+  const isCliMissing = (cliId: Account['cliId']) => installed?.[cliId] === false;
   const nameRef = useRef<HTMLInputElement>(null);
   const errorRef = useRef<HTMLDivElement>(null);
   const loginRef = useRef<HTMLButtonElement>(null);
@@ -138,6 +148,15 @@ export const AccountsSettings: React.FC<AccountsSettingsProps> = ({ isActive, ac
   }, [isActive]);
 
   useEffect(() => {
+    if (!pendingLoginId) return;
+    const account = accounts.find((item) => item.id === pendingLoginId);
+    if (!account) return;
+    setPendingLoginId(null);
+    loginStatusCache.delete(account.id);
+    onLogin(account);
+  }, [accounts, pendingLoginId, onLogin]);
+
+  useEffect(() => {
     if (!addedAccountId) return;
     const button = loginRef.current;
     button?.closest('li')?.scrollIntoView({ block: 'nearest' });
@@ -191,6 +210,40 @@ export const AccountsSettings: React.FC<AccountsSettingsProps> = ({ isActive, ac
       if (!mountedRef.current || suggestTokenRef.current !== token || dirTouchedRef.current || !suggested) return;
       setDraft((current) => (current && !current.id && current.cliId === cliId ? { ...current, configDir: suggested } : current));
     }).catch(() => {});
+  };
+
+  /** 一键添加：自动取未使用的配置目录与默认名称，保存后立即在该账号环境下运行登录命令，由 CLI 打开浏览器授权页 */
+  const quickAdd = async (cliId: Account['cliId']) => {
+    if (addingCli) return;
+    // 本机没有该 CLI 时登录必然失败，不新建账号
+    if (isCliMissing(cliId)) {
+      setMissingCli(cliId);
+      return;
+    }
+    setMissingCli(null);
+    setAddingCli(cliId);
+    try {
+      const usedDirs = accounts.filter((a) => a.cliId === cliId).map((a) => a.configDir);
+      let configDir = suggestConfigDir(cliId, accounts);
+      try {
+        const suggested = await window.electronAPI?.suggestAccountDir?.(cliId, usedDirs);
+        if (suggested) configDir = suggested;
+      } catch {}
+      if (!mountedRef.current) return;
+      const candidate = { cliId, name: nextAccountName(cliId, accounts), configDir, env: '' };
+      if (validateAccount(candidate, accounts)) {
+        // 自动生成的目录不可用时退回表单，让用户自己指定
+        openAdd(cliId);
+        return;
+      }
+      const saved: Account = { id: newAccountId(), cliId, name: candidate.name, configDir };
+      latestSigRef.current.set(saved.id, accountSig(saved));
+      onChange([...accounts, saved]);
+      setAddedAccountId(saved.id);
+      setPendingLoginId(saved.id);
+    } finally {
+      if (mountedRef.current) setAddingCli(null);
+    }
   };
 
   const openEdit = (account: Account) => {
@@ -247,7 +300,12 @@ export const AccountsSettings: React.FC<AccountsSettingsProps> = ({ isActive, ac
     latestSigRef.current.set(saved.id, accountSig(saved));
     onChange(draft.id ? accounts.map((a) => (a.id === saved.id ? saved : a)) : [...accounts, saved]);
     closeEditor();
-    if (!draft.id) setAddedAccountId(saved.id);
+    if (!draft.id) {
+      setAddedAccountId(saved.id);
+      // CLI 未安装时只保存账号，装好后再点「登录」
+      if (isCliMissing(saved.cliId)) setMissingCli(saved.cliId);
+      else setPendingLoginId(saved.id);
+    }
     void checkStatus(saved, true);
   };
 
@@ -270,13 +328,16 @@ export const AccountsSettings: React.FC<AccountsSettingsProps> = ({ isActive, ac
       <details className="rounded-md border border-line bg-muted px-3 py-2" data-account-guide>
         <summary className="cursor-pointer text-ui text-fg-muted hover:text-fg">{t('添加账号步骤')}</summary>
         <ol className="mt-2 list-decimal space-y-1.5 pl-5 text-xs leading-relaxed text-fg-muted">
-          <li>{t('在对应 CLI 下点「添加账号」，填写名称，采用建议目录或指定其他目录，然后保存。')}</li>
-          <li>{t('点该账号右侧的「登录」，会新开一个终端任务运行登录命令，按终端里的提示在浏览器中登录这个账号。')}</li>
+          <li>{t('在对应 CLI 下点「添加账号」，OneAI 会自动创建独立的配置目录，并新开一个终端任务运行登录命令。')}</li>
+          <li>{t('CLI 会打开浏览器授权页面，在浏览器中登录要添加的账号并授权；没有自动打开时按终端里的提示操作。')}</li>
           <li>{t('登录完成后回到这里，点账号右侧的刷新图标，状态变为「已登录」即可使用。')}</li>
           <li>{t('打开侧栏文件夹的「+」菜单，在对应 CLI 下用该账号新建任务。也可在新建任务弹窗中选择账号。')}</li>
         </ol>
         <p className="mt-2 text-xs leading-relaxed text-fg-faint">
           {t('默认账号（原来就登录的那个）不用添加。每个账号的凭据和会话记录只保存在自己的配置目录里；OneAI 只在启动任务时设置环境变量，不复制、不读取凭据。')}
+        </p>
+        <p className="mt-1.5 text-xs leading-relaxed text-fg-faint">
+          {t('需要自定义配置目录或附加环境变量时，点「添加账号」旁边的文件夹图标。')}
         </p>
       </details>
 
@@ -289,10 +350,23 @@ export const AccountsSettings: React.FC<AccountsSettingsProps> = ({ isActive, ac
                 {cli.name}
                 <span className="ml-2 text-xs font-normal text-fg-faint">{t('环境变量 {name}', { name: cli.envVar })}</span>
               </h3>
-              <button type="button" onClick={() => openAdd(cli.id)} className="btn-secondary shrink-0 px-2.5 py-1 text-xs">
-                <Plus size={12} />{t('添加账号')}
-              </button>
+              <span className="flex shrink-0 items-center gap-1">
+                <button type="button" onClick={() => void quickAdd(cli.id)} disabled={addingCli !== null} data-account-quick-add
+                  className="btn-secondary shrink-0 px-2.5 py-1 text-xs"
+                  title={t('自动创建独立配置目录，并新开终端运行 {command} 打开授权页面', { command: cli.loginCommand })}>
+                  <Plus size={12} />{t('添加账号')}
+                </button>
+                <button type="button" onClick={() => openAdd(cli.id)} className="icon-btn" data-account-custom-add
+                  title={t('自定义目录添加')} aria-label={t('自定义目录添加 {name} 账号', { name: cli.name })}>
+                  <FolderCog size={13} />
+                </button>
+              </span>
             </div>
+            {missingCli === cli.id && (
+              <p role="status" data-account-cli-missing className="rounded-md border border-warning/35 bg-warning/10 px-3 py-2 text-xs leading-relaxed text-warning">
+                {t('本机未检测到 {name} 命令，无法登录。请先在「设置 → CLI」安装后再添加或登录账号。', { name: cli.name })}
+              </p>
+            )}
 
             <ul className="divide-y divide-line overflow-hidden rounded-md border border-line">
               <li className="flex items-center justify-between gap-3 bg-muted px-3 py-2 text-ui text-fg-muted">
@@ -347,6 +421,23 @@ export const AccountsSettings: React.FC<AccountsSettingsProps> = ({ isActive, ac
           </section>
         );
       })}
+      {onSwitchAgyAccount && (
+        <section className="space-y-2.5" aria-label={t('{name} 账号', { name: 'Antigravity' })} data-agy-account>
+          <div className="flex items-center justify-between gap-3">
+            <h3 className="text-ui font-semibold text-fg">
+              Antigravity
+              <span className="ml-2 text-xs font-normal text-fg-faint">{t('同一时间只能登录一个账号')}</span>
+            </h3>
+            <button type="button" onClick={onSwitchAgyAccount} className="btn-secondary shrink-0 px-2.5 py-1 text-xs" data-agy-switch
+              title={t('新开终端退出当前登录，再在浏览器中登录要使用的账号')}>
+              <ArrowLeftRight size={12} />{t('切换账号')}
+            </button>
+          </div>
+          <p className="rounded-md border border-line bg-muted px-3 py-2 text-xs leading-relaxed text-fg-muted">
+            {t('Antigravity 的登录保存在系统凭据管理器中，不随配置目录变化，因此不能多个账号同时登录，只能切换。切换前需关闭正在运行的 Antigravity 任务；Antigravity IDE 使用同一个登录，会一起切换。')}
+          </p>
+        </section>
+      )}
       {draft && draftCli && createPortal(
         <div className="workbench-ui">
           <Modal

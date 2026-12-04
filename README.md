@@ -19,11 +19,12 @@ Working with several AI coding CLIs usually means a pile of terminal windows. It
 - **Folder tree with many tasks**: tasks are grouped under project folders, each with a status light, a Git branch badge and the latest message of its session. On Windows, detected shell commands keep Claude Code, Codex, Antigravity, Kimi Code and Pi tasks marked as running even when the terminal is quiet.
 - **Persistent terminals**: built on xterm.js and Windows ConPTY (`node-pty`). Switching tasks or folders keeps terminals running. An optional close-to-tray setting keeps them running with the window hidden.
 - **Two-line status bar**: the top row shows task status, the active model, remaining 5-hour and weekly quota, and the clock. The bottom row shows session tokens, cache hit rate, cost, context usage, CPU, GPU, memory, and network speed.
-- **Multiple accounts**: run several Codex, Claude Code and Kimi Code accounts in parallel. An account is only a config directory plus environment variables, and OneAI never reads or copies your credentials.
+- **Multiple accounts**: run several Codex, Claude Code, Kimi Code and Grok Build accounts in parallel. "Add account" creates the directory and opens browser sign-in for you. An account is only a config directory plus environment variables, and OneAI never reads or copies your credentials.
 - **Analytics Dashboard**: sidebar Dashboard (`Ctrl + Shift + D`) with multi-range KPI cards, a rolling 12-month activity heatmap, token / cost / session trends, Top 5 drill-downs, token composition, multi-group live account quotas and a sortable model table (plus the legacy weekly usage panel via `Ctrl + Shift + U`), all read from local session records.
 - **Session history**: browse and resume past Claude Code, Codex, Kimi Code, Antigravity, Pi and OpenCode sessions.
-- **Project tree & file preview**: open the right-side project directory tree drawer (`Ctrl + Shift + E`) to browse, filter and insert relative paths into the terminal, or Ctrl + click a path for a preview with syntax highlighting and a code minimap. Maximize the drawer to browse files beside their contents; UTF-8 Markdown and TXT files support source editing and saving with external-change conflict checks.
-- **Any CLI**: installed CLIs are detected from your `PATH`, and any other command can be added as a custom CLI.
+- **Project tree & file preview**: open the right-side project directory tree drawer (`Ctrl + Shift + E`) to browse, filter and insert relative paths into the terminal, or Ctrl + click a path for a preview with syntax highlighting and a code minimap. Beyond code and images, the preview plays video and audio, renders Markdown, HTML pages and CSV tables, opens PDF, Excel, PowerPoint and Word (.docx) files, and lists archive contents without extracting; files beyond the preview limits get a hint and an “Open with default app” button. Maximize the drawer to browse files beside their contents; UTF-8 Markdown and TXT files support source editing and saving with external-change conflict checks.
+- **Area and scrolling screenshots**: **Screenshot** in the sidebar footer selects an area of the OneAI window to copy, save as PNG or send straight to the current task; for a scrolling screenshot, scroll with the mouse wheel and the frames are stitched into one tall image.
+- **Any CLI**: installed CLIs are detected from your `PATH`, and any other command can be added as a custom CLI. At startup OneAI can check installed CLIs for new versions and update them in one click from Home.
 - **Appearance & ambiance**: macOS Liquid Glass visual design with three glass materials, 25 themes (light, dark, eye-care and editor palettes), 6 built-in macOS-style wallpapers or custom local backgrounds, and toggleable workspace rain & snow ambient effects.
 - **English, Simplified Chinese and Traditional Chinese**, plus a short first-run guide with one-click installation for common CLIs.
 
@@ -31,7 +32,7 @@ See [docs/features.md](docs/features.md) for the detailed behavior of every feat
 
 ## Supported CLIs
 
-OneAI looks up these commands on your `PATH` at startup and offers the ones it finds. The list lives in [`src/main/known-clis.json`](src/main/known-clis.json), and Settings → CLI shows the detection state of each.
+OneAI looks up these commands on your `PATH` at startup and offers the ones it finds. The list lives in [`src/main/known-clis.json`](src/main/known-clis.json), and Settings → CLI lists the ones installed on this computer.
 
 Aider, Amp, Antigravity, Auggie, Claude Code, Cline, CodeBuddy, Codex, Continue, Crush, Cursor Agent, Droid, Gemini CLI, GitHub Copilot, Goose, Grok Build, iFlow CLI, Junie CLI, Kilo Code, Kimi Code, Kiro CLI, Mistral Vibe, OpenCode, OpenHands, Pi and Qwen Code.
 
@@ -42,7 +43,8 @@ A CLI that is not listed can be added under Settings → CLI with a name and a s
 | Codex | yes | yes | yes | yes | yes |
 | Claude Code | yes | yes | yes | yes | yes |
 | Kimi Code | yes | yes | yes | not yet | yes |
-| Antigravity | yes | | yes | yes | |
+| Antigravity | yes | | yes | yes | switch only |
+| Grok Build | | | | | yes |
 | Pi | | | yes | yes | |
 | OpenCode | | | yes | | |
 | Other CLIs and custom CLIs | | | | | |

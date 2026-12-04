@@ -9,22 +9,34 @@ const { parentPort, workerData } = require('node:worker_threads');
 const pty = require(workerData.modulePath);
 const sessions = new Map();
 const outstanding = new Map();
+// 最近一次结束会话的时间：node-pty 在 kill / 退出后约 1 秒内仍在排空内部 conout worker
+let lastSessionEndAt = 0;
+const DRAIN_MS = 1500;
 parentPort.on('message', ({ key, op, args }) => {
   try {
     if (op === 'shutdown') {
+      const kills = [];
+      if (sessions.size > 0) lastSessionEndAt = Date.now();
       for (const p of sessions.values()) {
         try { p.kill(); } catch {}
         if (process.platform === 'win32') {
-          try { require('node:child_process').execFileSync('taskkill.exe', ['/T', '/F', '/PID', String(p.pid)], { windowsHide: true, timeout: 2000, stdio: 'ignore' }); } catch {}
+          // Kill every process tree in parallel instead of one blocking taskkill per session.
+          kills.push(new Promise((resolve) => {
+            try {
+              require('node:child_process').execFile('taskkill.exe', ['/T', '/F', '/PID', String(p.pid)], { windowsHide: true, timeout: 2000 }, () => resolve());
+            } catch { resolve(); }
+          }));
         }
       }
       // node-pty drains its nested conout worker for 1000 ms after kill.
       // Terminating this owner before that cleanup deadlocks Electron shutdown.
-      setTimeout(() => {
+      // 没有活跃会话、且最近一次结束已超过排空时长时立即完成
+      const drainLeft = Math.max(0, DRAIN_MS - (Date.now() - lastSessionEndAt));
+      const drained = new Promise((resolve) => setTimeout(resolve, drainLeft));
+      Promise.all([drained, ...kills]).then(() => {
+        parentPort.postMessage({ event: 'shutdown-done' });
         parentPort.close();
-        Atomics.store(new Int32Array(args[0]), 0, 1);
-        Atomics.notify(new Int32Array(args[0]), 0);
-      }, 1500);
+      });
       return;
     }
     if (op === 'spawn') {
@@ -38,6 +50,7 @@ parentPort.on('message', ({ key, op, args }) => {
         parentPort.postMessage({ key, event: 'data', value });
       });
       p.onExit(value => {
+        lastSessionEndAt = Date.now();
         sessions.delete(key);
         outstanding.delete(key);
         parentPort.postMessage({ key, event: 'exit', value });
@@ -48,7 +61,10 @@ parentPort.on('message', ({ key, op, args }) => {
         const size = Math.max(0, (outstanding.get(key) || 0) - args[0]);
         outstanding.set(key, size);
         if (size < 262144) p.resume();
-      } else if (p) p[op](...args);
+      } else if (p) {
+        if (op === 'kill') lastSessionEndAt = Date.now();
+        p[op](...args);
+      }
     }
   } catch (error) {
     parentPort.postMessage({ key, event: op === 'spawn' ? 'failure' : 'warning', value: error.message });
@@ -62,14 +78,33 @@ let worker: Worker | undefined;
 let nextKey = 0;
 const clients = new Map<number, EventEmitter>();
 
-export function shutdownPtyWorker(): void {
-  if (!worker) return;
-  const signal = new Int32Array(new SharedArrayBuffer(4));
-  worker.postMessage({ op: 'shutdown', args: [signal.buffer] });
-  Atomics.wait(signal, 0, 0, 10_000);
-  void worker.terminate();
+let shuttingDown: Promise<void> | undefined;
+
+/**
+ * Asynchronously stops every PTY and the shared worker without blocking the main thread.
+ * Repeated calls during shutdown share one Promise; the app should call quit again after it resolves.
+ */
+export function shutdownPtyWorker(): Promise<void> {
+  if (shuttingDown) return shuttingDown;
+  const current = worker;
+  if (!current) return Promise.resolve();
   worker = undefined;
   clients.clear();
+  shuttingDown = new Promise<void>((resolve) => {
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      void current.terminate();
+      resolve();
+    };
+    const timer = setTimeout(finish, 10_000);
+    current.on('message', (message) => { if (message?.event === 'shutdown-done') finish(); });
+    current.once('exit', finish);
+    current.postMessage({ op: 'shutdown', args: [] });
+  }).finally(() => { shuttingDown = undefined; });
+  return shuttingDown;
 }
 
 export async function spawnPty(file: string, args: string[], options: IWindowsPtyForkOptions): Promise<PtyProcess> {

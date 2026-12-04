@@ -59,7 +59,11 @@ export const CliSettings: React.FC<CliSettingsProps> = ({ fallbackKnownClis, cus
     window.electronAPI?.listKnownClis?.().then((list) => { if (active && Array.isArray(list) && list.length > 0) setKnownClis(list); }).catch(() => {});
     return () => { active = false; };
   }, []);
-  const sortedKnownClis = useMemo(() => sortClisAlphabetically(knownClis), [knownClis]);
+  // 只列出本机已安装的已知 CLI，与欢迎页一致；检测结果出来之前先列出全部，避免一打开是空白
+  const sortedKnownClis = useMemo(
+    () => sortClisAlphabetically(installed ? knownClis.filter((cli) => installed[cli.id]) : knownClis),
+    [knownClis, installed],
+  );
   const sortedCustomClis = useMemo(() => sortClisAlphabetically(customClis), [customClis]);
 
   // 检测本身是瞬间完成的同步查找，结果没变时界面毫无变化；用旋转图标和完成提示让点击有反馈
@@ -115,7 +119,12 @@ export const CliSettings: React.FC<CliSettingsProps> = ({ fallbackKnownClis, cus
             </button>
           </div>
         </div>
-        <ul className="divide-y divide-line overflow-hidden rounded-md border border-line">
+        {sortedKnownClis.length === 0 && (
+          <p data-cli-list-empty className="rounded-md border border-dashed border-line-strong px-3 py-3 text-xs text-fg-faint">
+            {t('还没有检测到已安装的 CLI，可以点上方「安装常用 CLI」一键安装。')}
+          </p>
+        )}
+        {sortedKnownClis.length > 0 && <ul className="divide-y divide-line overflow-hidden rounded-md border border-line">
           {sortedKnownClis.map((cli) => (
             <li key={cli.id} data-cli-id={cli.id} className="flex items-center justify-between gap-3 bg-muted px-3 py-2 text-ui text-fg-muted">
               <span className="flex min-w-0 items-center gap-2.5">
@@ -130,9 +139,9 @@ export const CliSettings: React.FC<CliSettingsProps> = ({ fallbackKnownClis, cus
               <InstalledBadge installed={installed} id={cli.id} />
             </li>
           ))}
-        </ul>
+        </ul>}
         <p className="text-xs leading-relaxed text-fg-faint">
-          {t('以上是 OneAI 已知的 CLI，安装后会自动出现在新建菜单里。不在其中的 CLI，请在下方添加。')}
+          {t('这里只列出本机已安装的 CLI，新装的 CLI 重新检测后会自动出现。OneAI 不认识的 CLI，请在下方添加。')}
         </p>
       </section>
 

@@ -1,4 +1,4 @@
-import { CliDef } from './types';
+import { CliDef, CustomCli } from './types';
 import { t } from './i18n';
 
 /** 没有活动任务、也没有保存过文件夹时，新任务默认使用的文件夹：本机用户主目录（由主进程提供） */
@@ -34,3 +34,33 @@ export const MODEL_PICKER_COMMANDS: ReadonlyMap<string, string> = new Map([
   ['agy', '/model'],
   ['pi', '/model'],
 ]);
+
+export type DetectedCli = { id: string; name: string; command: string };
+
+// 已检测到、但不在内置列表里的 CLI（如 Antigravity、Pi），自动补成可新建任务的 CLI；已有条目的命令或名称随检测结果更新（如别名切换）
+// 用户自定义的 CLI 也会出现在检测结果里，但它们来自设置，不能当作自动检测到的 CLI 保存进状态
+export function mergeDetectedExtras(current: CliDef[], detected: DetectedCli[], custom: CustomCli[]): CliDef[] {
+  const customIds = new Set(custom.map((item) => item.id));
+  const detectedById = new Map(
+    detected
+      .filter((cli) => !BUILTIN_CLIS.some((builtin) => builtin.id === cli.id) && !customIds.has(cli.id))
+      .map((cli) => [cli.id, cli] as const),
+  );
+  let changed = false;
+  const updated = current.map((item) => {
+    const hit = detectedById.get(item.id);
+    if (!hit) return item;
+    if (item.defaultCommand === hit.command && item.name === hit.name) return item;
+    changed = true;
+    return { ...item, name: hit.name, defaultCommand: hit.command };
+  });
+  const currentIds = new Set(current.map((item) => item.id));
+  const extras: CliDef[] = [];
+  for (const cli of detectedById.values()) {
+    if (!currentIds.has(cli.id)) {
+      extras.push({ id: cli.id, name: cli.name, icon: cli.id, defaultCommand: cli.command });
+    }
+  }
+  if (!changed && extras.length === 0) return current;
+  return extras.length ? [...updated, ...extras] : updated;
+}

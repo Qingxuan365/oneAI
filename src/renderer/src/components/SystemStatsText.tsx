@@ -38,30 +38,30 @@ export const SystemStatsText: React.FC<SystemStatsTextProps> = React.memo(() => 
   if (!stats) return null;
   const memGiB = (stats.memUsedBytes / 1024 ** 3).toFixed(1);
   const gpu = stats.gpuPercent === null ? '--' : `${stats.gpuPercent}%`;
-  const label = (text: string) => <span className="text-fg-subtle">{text} </span>;
+  const label = (text: string) => <span className="text-fg-faint">{text} </span>;
 
   return (
     <div
       id="oneai-statusbar-sys"
-      className="statusbar-sys flex shrink-0 items-center gap-5 whitespace-nowrap font-mono text-ui text-fg-muted"
+      className="statusbar-sys flex shrink-0 items-center gap-5 whitespace-nowrap text-ui tabular-nums text-fg-subtle"
       title={t('整机 CPU {cpu}%，GPU {gpu}，内存已用 {used} / {total} GiB，网络上行 {up}、下行 {down}', { cpu: stats.cpuPercent, gpu, used: memGiB, total: (stats.memTotalBytes / 1024 ** 3).toFixed(1), up: formatRate(stats.netUpBytesPerSec), down: formatRate(stats.netDownBytesPerSec) })}
     >
       <span className="statusbar-sys-cpu">
         {label('CPU:')}
-        <span className="inline-block min-w-[3ch] text-right text-fg tabular-nums">{stats.cpuPercent}%</span>
+        <span className="inline-block min-w-[3ch] text-right text-fg-muted tabular-nums">{stats.cpuPercent}%</span>
       </span>
       <span className="statusbar-sys-gpu">
         {label('GPU:')}
-        <span className="inline-block min-w-[4ch] text-right text-fg tabular-nums">{gpu}</span>
+        <span className="inline-block min-w-[4ch] text-right text-fg-muted tabular-nums">{gpu}</span>
       </span>
       <span className="statusbar-sys-mem">
         {label('Memory:')}
-        <span className="inline-block min-w-[8ch] text-right text-fg tabular-nums">{memGiB} GiB</span>
+        <span className="inline-block min-w-[8ch] text-right text-fg-muted tabular-nums">{memGiB} GiB</span>
       </span>
       <span className="statusbar-sys-net">
         {label('Net:')}
-        <span className="inline-block min-w-[7ch] text-right text-accent tabular-nums">↑{formatRate(stats.netUpBytesPerSec)}</span>
-        <span className="ml-1.5 inline-block min-w-[7ch] text-right text-violet tabular-nums">↓{formatRate(stats.netDownBytesPerSec)}</span>
+        <span className="inline-block min-w-[7ch] text-right text-fg-muted tabular-nums"><span className="text-accent">↑</span>{formatRate(stats.netUpBytesPerSec)}</span>
+        <span className="ml-1.5 inline-block min-w-[7ch] text-right text-fg-muted tabular-nums"><span className="text-violet">↓</span>{formatRate(stats.netDownBytesPerSec)}</span>
       </span>
     </div>
   );

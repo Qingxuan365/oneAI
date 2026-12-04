@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process';
+import { execFile } from './exec-worker';
 import fs from 'node:fs';
 import path from 'node:path';
 import { buildAccountEnv, mergeProcessEnv, SessionAccount } from './account-env';
@@ -7,7 +7,7 @@ import { t } from './i18n';
 
 export type { LoginStatus };
 
-// 用各 CLI 自带的状态命令判断登录状态，不读取任何凭据文件；Kimi Code 没有状态命令，只检查凭据文件是否存在
+// 用各 CLI 自带的状态命令判断登录状态，不读取任何凭据文件；Kimi Code 与 Grok Build 没有状态命令，只检查凭据文件是否存在
 const STATUS_COMMANDS: Partial<Record<SessionAccount['cliId'], string>> = {
   codex: 'codex login status',
   claude: 'claude auth status',
@@ -36,9 +36,12 @@ export function checkAccountLogin(account: unknown): Promise<LoginStatus | { err
   const { cliId } = account as SessionAccount;
   const command = STATUS_COMMANDS[cliId];
   if (!command) {
-    // 只看文件是否存在、是否非空，不读取内容；凭据是否已过期要等 Kimi 实际请求时才知道
+    // 只看文件是否存在、是否非空，不读取内容；凭据是否已过期要等 CLI 实际请求时才知道
+    const credentialFile = cliId === 'grok'
+      ? path.join(built.env.GROK_HOME, 'auth.json')
+      : path.join(built.env.KIMI_CODE_HOME, 'credentials', 'kimi-code.json');
     try {
-      const stat = fs.statSync(path.join(built.env.KIMI_CODE_HOME, 'credentials', 'kimi-code.json'));
+      const stat = fs.statSync(credentialFile);
       return Promise.resolve(stat.isFile() && stat.size > 0 ? { loggedIn: true, detail: t('有凭据文件') } : { loggedIn: false });
     } catch {
       return Promise.resolve({ loggedIn: false });
@@ -48,7 +51,7 @@ export function checkAccountLogin(account: unknown): Promise<LoginStatus | { err
     ? ['powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `[Console]::OutputEncoding = [Text.Encoding]::UTF8; ${command}`]]
     : ['/bin/sh', ['-c', command]];
   return new Promise((resolve) => {
-    execFile(file, args, { env: mergeProcessEnv(process.env, built.env), windowsHide: true, timeout: 30000, encoding: 'utf8' }, (_error, stdout, stderr) => {
+    execFile(file, args, { env: mergeProcessEnv(process.env, built.env, undefined, built.unset), windowsHide: true, timeout: 30000, encoding: 'utf8' }, (_error, stdout, stderr) => {
       // 未登录时 CLI 可能以非零状态退出，仍要解析输出
       resolve(parseStatus(cliId, `${stdout}\n${stderr}`));
     });

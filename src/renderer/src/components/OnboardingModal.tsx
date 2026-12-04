@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { LANGUAGES, Language, t } from '../i18n';
 import { sortClisAlphabetically } from '../clis';
+import { planCliPrerequisites } from '../../../shared/cliPrerequisites';
 import type { CliEnvironmentInfo, CliInstallPhase, KnownCliInfo } from '../types';
 import { AppLogo } from './AppLogo';
 import { BrandIcon } from './BrandIcon';
@@ -61,19 +62,6 @@ function isVersionAtLeast(current: string | undefined, minimum: string | undefin
     if (a[i] !== b[i]) return a[i] > b[i];
   }
   return true;
-}
-
-function compareSemverAsc(a: string, b: string): number {
-  const parse = (ver: string) => {
-    const m = ver.trim().match(/^v?(\d+)\.(\d+)\.(\d+)/i);
-    return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : [0, 0, 0];
-  };
-  const pa = parse(a);
-  const pb = parse(b);
-  for (let i = 0; i < 3; i++) {
-    if (pa[i] !== pb[i]) return pa[i] - pb[i];
-  }
-  return 0;
 }
 
 function cliDescription(id: string): string {
@@ -146,6 +134,17 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
       .catch(() => {});
     return () => { active = false; };
   }, [isOpen, propKnownClis]);
+
+  // 重新检测 Git / Node.js：装完一批后、以及用户在外面装好依赖切回窗口时，让提示及时消失
+  const refreshEnvInfo = () => {
+    window.electronAPI?.getCliEnvInfo?.().then((info) => { if (info) setEnvInfo(info); }).catch(() => {});
+  };
+  useEffect(() => {
+    if (!isOpen) return;
+    const onFocus = () => refreshEnvInfo();
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, [isOpen]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -306,6 +305,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
       markQueuedAsError(message);
     } finally {
       setIsInstalling(false);
+      refreshEnvInfo();
     }
   };
 
@@ -325,47 +325,36 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
     } catch {}
   };
 
-  const gitWarning = useMemo(() => {
-    if (!envInfo || envInfo.hasGit || envInfo.platform !== 'win32') return null;
-    const needed = selectedIds
+  // 所选 CLI 依赖的 Git / Node.js：缺少或版本过低时，安装会先用 winget 自动装好；这里提示会发生什么并显示进度
+  const prerequisiteNotices = useMemo(() => {
+    const selected = selectedIds
       .map((id) => installableClis.find((cli) => cli.id === id))
-      .filter((cli): cli is KnownCliInfo & { installer: NonNullable<KnownCliInfo['installer']> } => Boolean(cli?.installer.requiresGit));
-    if (needed.length === 0) return null;
-    return t('{names} 在 Windows 上运行依赖 Git for Windows，当前未检测到 Git，建议一并安装。', {
-      names: needed.map((cli) => cli.name).join(' / '),
+      .filter((cli): cli is KnownCliInfo & { installer: NonNullable<KnownCliInfo['installer']> } => Boolean(cli));
+    return planCliPrerequisites(selected, envInfo).map((plan) => {
+      const names = plan.neededBy.join(' / ');
+      let text: string;
+      if (plan.id === 'git') {
+        text = t('{names} 在 Windows 上运行依赖 Git for Windows，当前未检测到 Git。安装时会先用 winget 自动安装 Git，期间可能弹出管理员权限确认。', { names });
+      } else if (plan.outdated) {
+        text = t('{names} 需要 Node.js {version} 或更高版本，当前为 v{current}。安装时会先用 winget 升级到 Node.js LTS，期间可能弹出管理员权限确认。', { names, version: plan.minVersion ?? '', current: envInfo?.nodeVersion ?? '' });
+      } else if (plan.minVersion) {
+        text = t('{names} 需要 Node.js {version} 或更高版本，当前未检测到 Node.js。安装时会先用 winget 自动安装 Node.js LTS，期间可能弹出管理员权限确认。', { names, version: plan.minVersion });
+      } else {
+        text = t('{names} 运行依赖 Node.js，当前未检测到 Node.js。安装时会先用 winget 自动安装 Node.js LTS，期间可能弹出管理员权限确认。', { names });
+      }
+      return { id: plan.id, text, url: plan.id === 'git' ? GIT_DOWNLOAD_URL : NODE_DOWNLOAD_URL, linkLabel: plan.id === 'git' ? t('下载 Git') : t('下载 Node.js') };
     });
   }, [envInfo, selectedIds, installableClis]);
 
-  const nodeWarning = useMemo(() => {
-    if (!envInfo) return null;
-    const needed = selectedIds
-      .map((id) => installableClis.find((cli) => cli.id === id))
-      .filter((cli): cli is KnownCliInfo & { installer: NonNullable<KnownCliInfo['installer']> } => Boolean(cli?.installer.requiresNode));
-    if (needed.length === 0) return null;
-    const minVersions = needed.map((cli) => cli.installer.minNodeVersion).filter((v): v is string => Boolean(v));
-    const requiredVersion = minVersions.sort(compareSemverAsc).at(-1);
-    const missingNode = envInfo.hasNode === false;
-    const outdatedClis = envInfo.hasNode === true && envInfo.nodeVersion
-      ? needed.filter((cli) => cli.installer.minNodeVersion && !isVersionAtLeast(envInfo.nodeVersion, cli.installer.minNodeVersion))
-      : [];
-    if (!missingNode && outdatedClis.length === 0) return null;
-    if (missingNode) {
-      const names = needed.map((cli) => cli.name).join(' / ');
-      return requiredVersion
-        ? t('{names} 需要 Node.js {version} 或更高版本，当前未检测到 Node.js，请先安装后再继续。', { names, version: requiredVersion })
-        : t('{names} 运行依赖 Node.js，当前未检测到 Node.js，请先安装后再继续。', { names });
-    }
-    const outdatedMinVersion = outdatedClis
-      .map((cli) => cli.installer.minNodeVersion)
-      .filter((v): v is string => Boolean(v))
-      .sort(compareSemverAsc)
-      .at(-1)!;
-    return t('{names} 需要 Node.js {version} 或更高版本，当前版本为 v{current}，建议先升级后再继续。', {
-      names: outdatedClis.map((cli) => cli.name).join(' / '),
-      version: outdatedMinVersion,
-      current: envInfo.nodeVersion!,
-    });
-  }, [envInfo, selectedIds, installableClis]);
+  const prerequisiteStatusText = (id: string): string | null => {
+    const status = installStatuses[id];
+    if (status === 'queued') return t('排队中');
+    if (status === 'installing') return t('正在安装…');
+    if (status === 'done') return t('已安装');
+    if (status === 'error') return t('自动安装失败，可手动下载安装后重试：{error}', { error: installErrors[id] ?? '' });
+    if (status === 'canceled') return t('已取消');
+    return null;
+  };
 
   const isWelcomeStep = step === 2;
   const isInstallOnly = mode === 'install';
@@ -456,21 +445,26 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
           data-onboarding-step="welcome"
         >
           {/* 左栏：OneAI 简介、常见 CLI 图标墙与工作目录 */}
-          <aside className="flex min-h-0 flex-col gap-4 bg-surface p-5 md:col-span-5 md:overflow-y-auto" data-welcome-cli-showcase>
-            <div className="flex items-center gap-3">
-              <AppLogo size={34} className="shrink-0" />
-              <div className="min-w-0">
-                <h3 className="text-sm font-semibold text-fg">OneAI</h3>
-                <p className="text-xs leading-relaxed text-fg-muted">{t('在一个工作台里并行驱动多款 AI 编程 CLI')}</p>
+          <aside className="welcome-aside relative isolate flex min-h-0 flex-col gap-5 p-5 md:col-span-5 md:overflow-y-auto" data-welcome-cli-showcase>
+            <div className="welcome-aside-backdrop" aria-hidden="true" />
+            <div className="flex flex-col items-center pt-1 text-center">
+              <div className="home-emblem welcome-emblem">
+                <span className="home-emblem-glow" aria-hidden="true" />
+                <span className="home-emblem-orbit" aria-hidden="true" />
+                <span className="home-emblem-orbit home-emblem-orbit-inner" aria-hidden="true" />
+                <AppLogo size={38} className="relative" />
               </div>
+              <h3 className="home-title welcome-title mt-3">OneAI</h3>
+              <p className="mt-1 max-w-[16rem] text-xs leading-relaxed text-fg-muted">{t('在一个工作台里并行驱动多款 AI 编程 CLI')}</p>
             </div>
 
             {showcaseClis.length > 0 && (
               <section className="space-y-2" aria-label={t('常见 CLI')}>
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-medium text-fg-subtle">{t('常见 CLI')}</span>
+                <div className="home-section-head">
+                  <span className="home-section-label">{t('常见 CLI')}</span>
+                  <span className="home-rule" aria-hidden="true" />
                   {detectedClis !== null && (
-                    <span className="text-2xs text-fg-faint">{t('已检测 {n} 个', { n: detectedClis.length })}</span>
+                    <span className="shrink-0 font-mono text-2xs text-fg-faint">{t('已检测 {n} 个', { n: detectedClis.length })}</span>
                   )}
                 </div>
                 <div className="grid grid-cols-3 gap-2">
@@ -481,17 +475,12 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                         key={cli.id}
                         data-showcase-cli={cli.id}
                         title={ready ? `${cli.name} · ${t('已安装')}` : cli.name}
-                        className={`relative flex min-w-0 flex-col items-center gap-1.5 rounded-lg border px-2 py-2.5 text-center transition-colors ${
-                          ready
-                            ? 'border-success/40 bg-elevated text-fg'
-                            : 'border-line bg-canvas/50 text-fg-faint opacity-75'
+                        className={`hud-item welcome-cli flex min-w-0 flex-col items-center gap-1.5 px-2 py-2.5 text-center ${
+                          ready ? 'welcome-cli-ready text-fg' : 'text-fg-faint'
                         }`}
                       >
                         {ready && (
-                          <span
-                            className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-success"
-                            aria-hidden="true"
-                          />
+                          <span className="welcome-cli-dot" aria-hidden="true" />
                         )}
                         <BrandIcon icon={cli.id} size={22} />
                         <span className="w-full truncate text-2xs font-medium">{cli.name}</span>
@@ -503,12 +492,15 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
             )}
 
             <section className="space-y-1.5" aria-label={t('检测到的 CLI')}>
-              <h4 className="text-xs font-semibold text-fg">{t('检测到的 CLI')}</h4>
+              <div className="home-section-head">
+                <h4 className="home-section-label">{t('检测到的 CLI')}</h4>
+                <span className="home-rule" aria-hidden="true" />
+              </div>
               {detectedClis === null && <p className="text-xs text-fg-faint">{t('检测中…')}</p>}
               {sortedDetectedClis !== null && sortedDetectedClis.length > 0 && (
                 <ul className="flex flex-wrap gap-1.5" data-onboarding-clis>
                   {sortedDetectedClis.map((cli) => (
-                    <li key={cli.id} className="flex items-center gap-1.5 rounded-md border border-line bg-elevated px-2 py-0.5 text-xs text-fg-muted">
+                    <li key={cli.id} className="home-chip">
                       <BrandIcon icon={cli.icon} size={13} />
                       <span>{cli.name}</span>
                     </li>
@@ -523,14 +515,16 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
             </section>
 
             {!isInstallOnly && (
-              <section className="mt-auto space-y-1.5 border-t border-line pt-3" aria-label={t('工作文件夹')}>
-                <div className="flex items-center justify-between gap-2">
-                  <h4 className="text-xs font-semibold text-fg">{t('工作文件夹')}</h4>
-                  <button type="button" onClick={onAddFolder} className="btn-secondary px-2 py-1 text-xs">
+              <section className="mt-auto space-y-2" aria-label={t('工作文件夹')}>
+                <div className="home-section-head">
+                  <h4 className="home-section-label">{t('工作文件夹')}</h4>
+                  <span className="home-rule" aria-hidden="true" />
+                  <button type="button" onClick={onAddFolder} className="home-chip home-chip-action">
                     <FolderPlus size={12} />{t('添加文件夹…')}
                   </button>
                 </div>
-                <p className="break-all font-mono text-2xs text-fg-faint" title={defaultFolder || '~'}>
+                <p className="welcome-path" title={defaultFolder || '~'}>
+                  <span className="home-prompt" aria-hidden="true">›</span>{' '}
                   {t('默认位置：{folder}', { folder: defaultFolder || '~' })}
                 </p>
               </section>
@@ -541,7 +535,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
           <section className="flex min-h-0 flex-col gap-3 p-5 md:col-span-7 md:overflow-y-auto" aria-label={t('一键安装常用 CLI')}>
             <div className="flex shrink-0 flex-wrap items-start justify-between gap-2">
               <div className="min-w-0 flex-1">
-                <h3 className="text-ui font-semibold text-fg">{t('一键安装常用 CLI')}</h3>
+                <h3 className="welcome-panel-title">{t('一键安装常用 CLI')}</h3>
                 <p className="mt-0.5 text-xs leading-relaxed text-fg-muted">
                   {t('已自动过滤本机已安装的工具；勾选后点击下方安装，将按队列运行官方安装脚本。')}
                 </p>
@@ -559,39 +553,26 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
               )}
             </div>
 
-            {gitWarning && (
-              <div className="flex shrink-0 items-start gap-2 rounded-lg border border-warning/35 bg-warning/10 px-3 py-2 text-xs text-warning" role="note" data-cli-git-warning>
-                <AlertTriangle size={14} className="mt-0.5 shrink-0" />
-                <div className="min-w-0 flex-1 leading-relaxed">
-                  <span>{gitWarning}</span>
-                  <button
-                    type="button"
-                    onClick={() => void window.electronAPI?.openExternal?.(GIT_DOWNLOAD_URL)}
-                    className="ml-1.5 inline-flex items-center gap-0.5 font-medium underline hover:opacity-80"
-                  >
-                    {t('下载 Git')}
-                    <ExternalLink size={11} />
-                  </button>
+            {prerequisiteNotices.map((notice) => {
+              const statusText = prerequisiteStatusText(notice.id);
+              return (
+                <div key={notice.id} className="flex shrink-0 items-start gap-2 rounded-lg border border-warning/35 bg-warning/10 px-3 py-2 text-xs text-warning" role="note" data-cli-prereq={notice.id} data-phase={installStatuses[notice.id]}>
+                  <AlertTriangle size={14} className="mt-0.5 shrink-0" />
+                  <div className="min-w-0 flex-1 leading-relaxed">
+                    <span>{notice.text}</span>
+                    <button
+                      type="button"
+                      onClick={() => void window.electronAPI?.openExternal?.(notice.url)}
+                      className="ml-1.5 inline-flex items-center gap-0.5 font-medium underline hover:opacity-80"
+                    >
+                      {notice.linkLabel}
+                      <ExternalLink size={11} />
+                    </button>
+                    {statusText && <span data-cli-prereq-status className="mt-1 block font-medium">{statusText}</span>}
+                  </div>
                 </div>
-              </div>
-            )}
-
-            {nodeWarning && (
-              <div className="flex shrink-0 items-start gap-2 rounded-lg border border-warning/35 bg-warning/10 px-3 py-2 text-xs text-warning" role="note" data-cli-node-warning>
-                <AlertTriangle size={14} className="mt-0.5 shrink-0" />
-                <div className="min-w-0 flex-1 leading-relaxed">
-                  <span>{nodeWarning}</span>
-                  <button
-                    type="button"
-                    onClick={() => void window.electronAPI?.openExternal?.(NODE_DOWNLOAD_URL)}
-                    className="ml-1.5 inline-flex items-center gap-0.5 font-medium underline hover:opacity-80"
-                  >
-                    {t('下载 Node.js')}
-                    <ExternalLink size={11} />
-                  </button>
-                </div>
-              </div>
-            )}
+              );
+            })}
 
             {detectedClis === null ? (
               <div className="flex flex-1 items-center justify-center gap-2 rounded-lg border border-dashed border-line py-10 text-xs text-fg-faint">

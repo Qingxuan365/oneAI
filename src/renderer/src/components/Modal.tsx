@@ -2,6 +2,9 @@ import React, { useEffect, useRef } from 'react';
 import { X } from 'lucide-react';
 import { t } from '../i18n';
 
+/** 右侧抽屉（历史会话、目录树）共用宽度，保持两者打开时尺寸一致 */
+export const DRAWER_WIDTH_CLASS = 'max-w-lg';
+
 interface ModalProps {
   isOpen: boolean;
   onClose: () => void;
@@ -19,7 +22,8 @@ interface ModalProps {
   /** drawer：靠右的侧边抽屉，从顶栏下沿（44px）开始，避开右上角的窗口控件；默认居中弹窗 */
   variant?: 'center' | 'drawer';
   headerActions?: React.ReactNode;
-  drawerLeft?: number;
+  /** 附加到面板容器上的类名（如 hud-surface） */
+  panelClassName?: string;
   children: React.ReactNode;
 }
 
@@ -34,12 +38,11 @@ const FOCUSABLE_SELECTOR = [
 
 /** 所有弹窗共用的外壳：统一遮罩、标题栏、Esc 关闭、焦点陷阱（Tab 循环），并在关闭后把焦点还给触发元素。 */
 export const Modal: React.FC<ModalProps> = ({
-  isOpen, onClose, title, titleId, icon, widthClass = 'max-w-md', closeDisabled = false, initialFocusRef, footer, bare = false, variant = 'center', headerActions, drawerLeft, children,
+  isOpen, onClose, title, titleId, icon, widthClass = 'max-w-md', closeDisabled = false, initialFocusRef, footer, bare = false, variant = 'center', headerActions, panelClassName = '', children,
 }) => {
   const panelRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef({ onClose, closeDisabled });
   closeRef.current = { onClose, closeDisabled };
-  const workspaceDrawer = variant === 'drawer' && drawerLeft !== undefined;
 
   useEffect(() => {
     if (!isOpen) return;
@@ -53,7 +56,6 @@ export const Modal: React.FC<ModalProps> = ({
       const dialogs = modalDialogs.length ? modalDialogs : document.querySelectorAll('[role="dialog"]');
       if (dialogs.length > 0 && dialogs[dialogs.length - 1] !== panel) return;
       if (e.key === 'Tab') {
-        if (workspaceDrawer) return;
         const nodes = Array.from(panel.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR))
           .filter((el) => el.tabIndex >= 0 && !el.hasAttribute('disabled') && el.getAttribute('aria-hidden') !== 'true' && el.getClientRects().length > 0);
         if (nodes.length === 0) {
@@ -84,24 +86,23 @@ export const Modal: React.FC<ModalProps> = ({
       window.removeEventListener('keydown', onKeyDown, true);
       if (previous?.isConnected) previous.focus();
     };
-  }, [isOpen, workspaceDrawer, initialFocusRef]);
+  }, [isOpen, initialFocusRef]);
 
   if (!isOpen) return null;
   const drawer = variant === 'drawer';
 
   return (
     <div
-      className={`${workspaceDrawer ? 'fixed inset-x-0 bottom-0 top-11 z-40 flex justify-end bg-canvas' : `modal-overlay fixed z-50 flex bg-black/40 backdrop-blur-[6px] ${drawer ? 'inset-x-0 bottom-0 top-11 justify-end' : 'inset-0 items-center justify-center p-4'}`}`}
-      style={workspaceDrawer ? { left: drawerLeft } : undefined}
+      className={`modal-overlay fixed z-50 flex bg-black/40 backdrop-blur-[6px] ${drawer ? 'inset-x-0 bottom-0 top-11 justify-end' : 'inset-0 items-center justify-center p-4'}`}
       onMouseDown={(e) => { if (e.target === e.currentTarget && !closeDisabled) onClose(); }}
     >
       <div
         ref={panelRef}
         role="dialog"
-        aria-modal={workspaceDrawer ? undefined : true}
+        aria-modal
         aria-labelledby={titleId}
         tabIndex={-1}
-        className={`${workspaceDrawer ? 'drawer-panel glass-surface h-full rounded-none border-0' : `${drawer ? 'drawer-panel h-full rounded-none border-y-0 border-r-0' : 'modal-panel max-h-[86vh] rounded-2xl border'} glass-popover border-line-strong/80`} flex w-full ${widthClass} flex-col overflow-hidden text-fg outline-none`}
+        className={`${drawer ? 'hud-surface drawer-panel h-full rounded-none border-y-0 border-r-0' : 'modal-panel max-h-[86vh] rounded-sheet border'} glass-popover border-line-strong/80 flex w-full ${widthClass} flex-col overflow-hidden text-fg outline-none ${panelClassName}`}
       >
         <div className="flex h-12 shrink-0 items-center justify-between border-b border-line/70 pl-5 pr-3">
           <h2 id={titleId} className="flex min-w-0 items-center gap-2 text-sm font-semibold tracking-tight text-fg">

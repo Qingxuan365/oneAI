@@ -27,7 +27,8 @@ const stubPlugin = {
             },
           },
           ipcMain: { handle() {}, on() {} },
-          shell: { openExternal: async () => {} },
+          net: { fetch: async () => { throw new Error('network disabled in tests'); } },
+          shell: { openExternal: async () => {}, openPath: async () => '' },
           protocol: { handle() {}, registerSchemesAsPrivileged() {} },
           dialog: { showOpenDialog: async () => ({ canceled: true, filePaths: [] }) },
           BrowserWindow: class {},
@@ -79,6 +80,7 @@ try {
         import assert from 'node:assert/strict';
         import fs from 'node:fs';
         import fsp from 'node:fs/promises';
+        import os from 'node:os';
         import path from 'node:path';
         import { execFileSync, fork } from 'node:child_process';
         import { once } from 'node:events';
@@ -100,14 +102,36 @@ try {
         import { computeSessionUsage, parseAgyUsage, parseAgyUsageGroups, parseTomlStrings, readCodexRateWindows } from './src/main/quota-service';
         import { estimateModelCostUsd } from './src/main/model-pricing';
         import { buildDashboardStats, readDiskCache, scheduleSaveDiskCache } from './src/main/usage-stats';
-        import { computeDashboardView } from './src/renderer/src/dashboardMetrics';
-        import { startOutcome, isTerminalProtocolReply } from './src/renderer/src/taskStatus';
+        import { computeDashboardView, dashboardFilterOptions, reconcileDashboardFilter } from './src/renderer/src/dashboardMetrics';
+        import { startOutcome, isTerminalProtocolReply, isCliBlockingPrompt, isQuotaExhaustedOutput, terminalPlainText } from './src/renderer/src/taskStatus';
+        import { isQuotaExhausted, isRelayCli, pickRelayAccount } from './src/renderer/src/quotaRelay';
+        import { StallProfiler, formatStallSummary, summarizeStallProfile } from './src/main/stall-profiler';
         import { detectLanguage, isLanguage, translate } from './src/shared/i18n';
         import { getLanguage, setLanguage, t } from './src/main/i18n';
         import { isLocalOrLinkLocalHost, listTracks, parsePlaylist, readBodyTextCapped, resolveAllowedTrack, serveMusicTrack } from './src/main/music-library';
         import { readTaskSummaries, readSessionDirectory } from './src/main/task-summary';
-        import { allowPreviewFilePaths, parseDiffChangeHunks, readPreview, resolveInside, savePreview } from './src/main/file-preview';
+        import { allowPreviewFilePaths, openPreviewExternally, parseDiffChangeHunks, readPreview, resolveInside, savePreview } from './src/main/file-preview';
+        import { classifyNumberFormat, columnIndex, decodeXmlText, formatExcelDate, previewWorkbook, readDeckImage } from './src/main/office-preview';
+        import { parseDocumentXml, parseNumbering, parseStyles } from './src/main/docx-preview';
+        import { docxListLabels } from './src/renderer/src/docxModel';
+        import { parseXml } from './src/main/ooxml';
+        import { parseCustomGeometry } from './src/main/pptx-geometry';
+        import { cssGradient, slideUnit, svgGradient } from './src/renderer/src/slideLayout';
+        import { externalAppKindOf } from './src/shared/external-apps';
+        import { columnName, delimiterOf, parseDelimited } from './src/renderer/src/delimitedText';
+        import { resolveShortcut } from './src/renderer/src/shortcuts';
+        import { buildFlatRows, buildGitMarks } from './src/renderer/src/projectTreeModel';
+        import { sanitizeTerminalData } from './src/renderer/src/terminalBuffer';
+        import { resolveXtermTheme } from './src/renderer/src/terminalThemes';
+        import { THEME_IDS } from './src/shared/types';
+        import { buildTaskLeadPath, clampSidebarWidth, describeUpdateBadge, groupTasksByFolder, orderHandoffClis, orderReviewClis, SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_WIDTH } from './src/renderer/src/sidebarModel';
         import { copyProjectFile, listProjectDirectory } from './src/main/project-tree';
+        import { createProjectEntry, renameProjectEntry, trashProjectEntry, validateEntryName } from './src/main/project-entry-ops';
+        import { createProjectSearch, searchProjectFiles } from './src/main/project-search';
+        import { resolveMediaGrant } from './src/main/media-preview';
+        import { normalizeEntryPath, parseTarListLine } from './src/main/archive-preview';
+        import { resolveHtmlRequest } from './src/main/html-preview';
+        import { serveFileRange } from './src/main/music-library';
         import { createProjectDirectory, validateProjectName, validateWorkspaceDirectory } from './src/main/project-create';
         import { suggestProjectParentDir } from './src/renderer/src/workspaceState';
         import { listLocalGitBranches, readGitBranch, switchLocalGitBranch } from './src/main/git-branch';
@@ -117,19 +141,25 @@ try {
         import { folderKey, quoteTerminalPath, extractPathMatches } from './src/shared/paths';
         import { buildReleaseUrl, canUseAutoUpdater, compareSemver, extractVersionFromReleaseUrl, normalizeReleaseNotes, selectLocalizedReleaseNotes } from './src/main/updater';
         import { detectInstalledClis, isNodeVersionAtLeast, listKnownClis, mergePathStrings, parseNodeVersion } from './src/main/cli-detect';
-        import { cleanInstallLogChunk, selectInstallableClis } from './src/main/cli-installer';
-        import { buildHandoffPrompt, buildHandoffTaskTitle, buildReviewPrompt, buildReviewTaskTitle } from './src/renderer/src/reviewPrompt';
+        import { buildInstallQueue, cleanInstallLogChunk, CliInstallerService, selectInstallableClis } from './src/main/cli-installer';
+        import { checkCliUpdates, compareVersions, LATEST_CACHE_TTL_MS, parseCliVersion, selectUpdatableClis } from './src/main/cli-updates';
+        import { CLI_PREREQUISITES, planCliPrerequisites } from './src/shared/cliPrerequisites';
+        import { buildHandoffFilePath, buildHandoffNotePrompt, buildHandoffPrompt, buildHandoffTaskTitle, buildReviewPrompt, buildReviewTaskTitle } from './src/renderer/src/reviewPrompt';
         import { describeGreetingSlotRanges, normalizeTimeString, resolveWorkGreeting } from './src/renderer/src/workGreeting';
         import { readWorkspaceBackgroundImage } from './src/main/workspace-background';
         import { BUILTIN_MACOS_WALLPAPERS, clampBackgroundBlur, clampBackgroundOpacity } from './src/renderer/src/workspaceBackgrounds';
         import { clampRainIntensity } from './src/renderer/src/components/WorkspaceRain';
         import { clampSnowIntensity } from './src/renderer/src/components/WorkspaceSnow';
         import { buildAccountEnv, inspectAccountDir, mergeProcessEnv, suggestUnusedAccountDir } from './src/main/account-env';
-        import { countEnvLines, normalizeAccountDirPath, validateAccount } from './src/renderer/src/accounts';
+        import { countEnvLines, nextAccountName, normalizeAccountDirPath, validateAccount } from './src/renderer/src/accounts';
+        import { checkAccountLogin } from './src/main/account-login';
         import { setLanguage as setRendererLanguage } from './src/renderer/src/i18n';
         import { quotaCliOf, sanitizeCustomClis, toCliDef } from './src/renderer/src/customClis';
         import { summaryFormatOf } from './src/renderer/src/taskSummary';
         import { parseCreateTableColumns, readSqliteTable } from './src/main/sqlite-reader';
+        import { execFile as execFileOffThread } from './src/main/exec-worker';
+        import { LongScreenshotStitcher } from './src/main/screenshot-stitch';
+        import { promisify } from 'node:util';
         import { deleteSessionHistory, listAgySessions, listOpencodeSessions, listPiSessions } from './src/main/session-history';
         import { playRestReminderVoice, resolveRestReminderAudioPath, stopRestReminderVoice } from './src/renderer/src/restReminderVoice';
 
@@ -274,6 +304,8 @@ try {
           assert.ok(missingRestart.error);
 
           // Quoted executable path gets PowerShell call operator (&) and account env
+          const prevOpenAiKey = process.env.OPENAI_API_KEY;
+          process.env.OPENAI_API_KEY = 'global-test-value';
           const createRes = await mgr.createSession({
             id: 'task-1',
             command: '"C:\\\\Program Files\\\\Tool\\\\cli.cmd" --flag',
@@ -287,6 +319,10 @@ try {
           assert.match(spawned[0].args.at(-1)!, /& "C:\\\\Program Files\\\\Tool\\\\cli\.cmd" --flag/);
           assert.equal(spawned[0].options.env.CODEX_HOME, accDir1);
           assert.equal(spawned[0].options.env.CUSTOM_VAR, 'v1');
+          // Account sessions skip the PowerShell profile and drop inherited global API keys
+          assert.equal(spawned[0].args[0], '-NoProfile');
+          assert.equal(Object.keys(spawned[0].options.env).some((key) => key.toUpperCase() === 'OPENAI_API_KEY'), false);
+          if (prevOpenAiKey === undefined) delete process.env.OPENAI_API_KEY; else process.env.OPENAI_API_KEY = prevOpenAiKey;
 
           spawned[0].emitData('boot-line\\r\\n');
           const liveSnap = mgr.getSessionSnapshot('task-1');
@@ -712,6 +748,528 @@ try {
           assert.deepEqual(await fsp.readFile(path.join(cwd, 'legacy.txt')), Buffer.from([0xff, 0xfe, 0x61]));
           assert.equal((await savePreview(cwd, 'notes.md', 'x'.repeat(1024 * 1024 + 1), 'first')).ok, false);
           assert.equal((await savePreview(cwd, 'notes.md', '', 'first')).ok, true);
+          // 1 MB 以上、10 MB 以内的文本可只读预览，超过 10 MB 仍提示过大；保存仍限 1 MB
+          const bigJs = 'var a = 1;\\n'.repeat(Math.ceil((1.5 * 1024 * 1024) / 11));
+          await fsp.writeFile(path.join(cwd, 'bundle.js'), bigJs);
+          const bigPreview = await readPreview(cwd, 'bundle.js');
+          assert.equal(bigPreview.kind, 'text');
+          assert.equal(bigPreview.content.length, bigJs.length);
+          assert.equal((await savePreview(cwd, 'bundle.js', bigJs + 'x', bigJs)).ok, false);
+          const hugeFile = path.join(cwd, 'huge.js');
+          await fsp.writeFile(hugeFile, Buffer.alloc(10 * 1024 * 1024 + 1, 0x61));
+          assert.equal((await readPreview(cwd, 'huge.js')).kind, 'too-large');
+          await fsp.writeFile(path.join(cwd, 'edge.js'), Buffer.alloc(10 * 1024 * 1024, 0x61));
+          assert.equal((await readPreview(cwd, 'edge.js')).kind, 'text');
+          // 音视频不受 10 MB 文本上限限制：经流式协议按需读取，URL 只含随机令牌
+          const clip = Buffer.alloc(12 * 1024 * 1024, 7);
+          clip.write('ftypisom', 4);
+          await fsp.writeFile(path.join(cwd, 'clip.MP4'), clip);
+          const videoPreview = await readPreview(cwd, 'clip.MP4');
+          assert.equal(videoPreview.kind, 'video');
+          assert.equal(videoPreview.mime, 'video/mp4');
+          assert.ok(videoPreview.url.startsWith('oneai-media://file/') && videoPreview.url.split('/').pop().length === 36);
+          assert.ok(!videoPreview.url.includes('clip'));
+          await fsp.writeFile(path.join(cwd, 'voice.wav'), Buffer.from('RIFF0000WAVEfmt '));
+          const audioPreview = await readPreview(cwd, 'voice.wav');
+          assert.equal(audioPreview.kind, 'audio');
+          assert.equal(audioPreview.mime, 'audio/wav');
+          assert.equal((await readPreview(cwd, 'voice.wav')).url, audioPreview.url, 'the same file reuses its grant');
+          const grant = resolveMediaGrant(videoPreview.url);
+          assert.equal(grant.path, await fsp.realpath(path.join(cwd, 'clip.MP4')));
+          assert.equal(resolveMediaGrant('oneai-media://file/00000000-0000-0000-0000-000000000000'), null);
+          assert.equal(resolveMediaGrant('oneai-music://file/' + videoPreview.url.split('/').pop()), null);
+          const ranged = serveFileRange(new Request(videoPreview.url, { headers: { range: 'bytes=4-11' } }), { ...grant, size: clip.length });
+          assert.equal(ranged.status, 206);
+          assert.equal(ranged.headers.get('content-range'), 'bytes 4-11/' + clip.length);
+          assert.equal(Buffer.from(await ranged.arrayBuffer()).toString(), 'ftypisom');
+          assert.equal(serveFileRange(new Request(videoPreview.url, { headers: { range: 'bytes=' + clip.length + '-' } }), { ...grant, size: clip.length }).status, 416);
+          const outside = await readPreview(cwd, '../outside.mp4');
+          assert.equal(outside.kind, 'error');
+
+          // 压缩包：只列目录不解压；zip 解析中央目录（含中文文件名），tar 系走系统 tar.exe
+          if (process.platform === 'win32') {
+            const { execFileSync } = await import('node:child_process');
+            const tarExe = path.join(process.env.SystemRoot || 'C:/Windows', 'System32', 'tar.exe');
+            const pack = path.join(cwd, 'pack-src');
+            await fsp.mkdir(path.join(pack, '资料', 'deep'), { recursive: true });
+            await fsp.writeFile(path.join(pack, '资料', '说明.txt'), 'x'.repeat(5000));
+            await fsp.writeFile(path.join(pack, '资料', 'deep', 'a.bin'), Buffer.alloc(300, 1));
+            await fsp.writeFile(path.join(pack, 'readme.md'), '# hi');
+            execFileSync(tarExe, ['-a', '-cf', path.join(cwd, 'bundle.zip'), '-C', pack, '.'], { windowsHide: true });
+            execFileSync(tarExe, ['-czf', path.join(cwd, 'bundle.tar.gz'), '-C', pack, '.'], { windowsHide: true });
+            const zipPreview = await readPreview(cwd, 'bundle.zip');
+            assert.equal(zipPreview.kind, 'archive');
+            assert.equal(zipPreview.archive.format, 'zip');
+            assert.equal(zipPreview.archive.error, undefined);
+            const zipFiles = zipPreview.archive.entries.filter((entry) => !entry.isDir).map((entry) => (entry.path.startsWith('./') ? entry.path.slice(2) : entry.path)).sort();
+            assert.deepEqual(zipFiles, ['readme.md', '资料/deep/a.bin', '资料/说明.txt']);
+            const zipText = zipPreview.archive.entries.find((entry) => entry.path.endsWith('说明.txt'));
+            assert.equal(zipText.size, 5000);
+            assert.ok(zipText.compressedSize > 0 && zipText.compressedSize < 5000, 'zip reports the compressed size');
+            assert.ok(zipPreview.archive.total >= 3 && !zipPreview.archive.truncated);
+            const tgzPreview = await readPreview(cwd, 'bundle.tar.gz');
+            assert.equal(tgzPreview.kind, 'archive');
+            assert.equal(tgzPreview.archive.format, 'tar.gz');
+            assert.equal(tgzPreview.archive.error, undefined);
+            const tgzFiles = tgzPreview.archive.entries.filter((entry) => !entry.isDir).map((entry) => entry.path).sort();
+            assert.deepEqual(tgzFiles, ['readme.md', '资料/deep/a.bin', '资料/说明.txt']);
+            assert.equal(tgzPreview.archive.entries.find((entry) => entry.path === '资料/deep/a.bin').size, 300);
+            assert.equal((await readPreview(cwd, 'bundle.tar.gz')).archive, tgzPreview.archive, 'unchanged archives are served from the cache');
+            await fsp.writeFile(path.join(cwd, 'broken.zip'), 'not a zip at all');
+            const broken = await readPreview(cwd, 'broken.zip');
+            assert.equal(broken.kind, 'archive');
+            assert.ok(broken.archive.error && broken.archive.entries.length === 0);
+            await fsp.writeFile(path.join(cwd, 'broken.rar'), 'not a rar');
+            const brokenRar = await readPreview(cwd, 'broken.rar');
+            assert.ok(brokenRar.archive.error, 'an unreadable rar reports an error instead of hanging');
+
+            // Excel / PPT：由 XML 部件打包成真实的 xlsx / pptx（tar.exe 生成 deflate 压缩的 zip）
+            const writeParts = async (dir, parts) => {
+              for (const [name, body] of Object.entries(parts)) {
+                await fsp.mkdir(path.dirname(path.join(dir, name)), { recursive: true });
+                await fsp.writeFile(path.join(dir, name), body);
+              }
+            };
+            const relsXml = (items) => '<?xml version="1.0"?><Relationships>' + items.map(([id, type, target]) => '<Relationship Id="' + id + '" Type="http://x/' + type + '" Target="' + target + '"/>').join('') + '</Relationships>';
+            const bookSrc = path.join(cwd, 'book-src');
+            const sheetRows = ['<row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c><c r="C1" t="inlineStr"><is><t>备注</t></is></c></row>'];
+            for (let r = 2; r <= 1500; r++) sheetRows.push('<row r="' + r + '"><c r="A' + r + '" s="1"><v>' + (46022 + r) + '</v></c><c r="B' + r + '"><v>0.30000000000000004</v></c><c r="C' + r + '" t="str"><v>a &amp; &lt;b&gt;</v></c><c r="D' + r + '"><f>SUM(B2:B3)</f><v></v></c></row>');
+            await writeParts(bookSrc, {
+              'xl/workbook.xml': '<workbook><sheets><sheet name="销售" sheetId="1" r:id="rId1"/><sheet name="空表" sheetId="2" r:id="rId2"/></sheets></workbook>',
+              'xl/_rels/workbook.xml.rels': relsXml([['rId1', 'worksheet', 'worksheets/sheet1.xml'], ['rId2', 'worksheet', 'worksheets/sheet2.xml'], ['rId3', 'sharedStrings', 'sharedStrings.xml'], ['rId4', 'styles', 'styles.xml']]),
+              'xl/sharedStrings.xml': '<sst><si><t>日期</t></si><si><r><t>数</t></r><r><t>量</t></r><rPh><t>すう</t></rPh></si></sst>',
+              'xl/styles.xml': '<styleSheet><numFmts><numFmt numFmtId="164" formatCode="yyyy/mm/dd"/></numFmts><cellXfs><xf numFmtId="0"/><xf numFmtId="164"/></cellXfs></styleSheet>',
+              'xl/worksheets/sheet1.xml': '<worksheet><dimension ref="A1:D1500"/><sheetData>' + sheetRows.join('') + '</sheetData></worksheet>',
+              'xl/worksheets/sheet2.xml': '<worksheet><sheetData/></worksheet>',
+            });
+            execFileSync(tarExe, ['-a', '-cf', path.join(cwd, 'book.zip'), '-C', bookSrc, 'xl'], { windowsHide: true });
+            await fsp.rename(path.join(cwd, 'book.zip'), path.join(cwd, 'book.xlsx'));
+            const book = await readPreview(cwd, 'book.xlsx');
+            assert.equal(book.kind, 'sheet');
+            assert.equal(book.workbook.error, undefined);
+            assert.deepEqual(book.workbook.sheets, ['销售', '空表']);
+            assert.deepEqual(book.workbook.data.rows[0], ['日期', '数量', '备注'], 'shared strings join rich-text runs and skip phonetic hints');
+            assert.deepEqual(book.workbook.data.rows[1], ['2026-01-02', '0.3', 'a & <b>', '=SUM(B2:B3)'], 'dates, float noise, entities and uncached formulas');
+            assert.equal(book.workbook.data.rows.length, 1000, 'only the first 1000 rows are read');
+            assert.ok(book.workbook.data.truncatedRows && book.workbook.data.totalRows === 1500);
+            const emptySheet = await previewWorkbook(book.path, book.size, (await fsp.stat(book.path)).mtimeMs, 1);
+            assert.equal(emptySheet.active, 1);
+            assert.deepEqual(emptySheet.data.rows, []);
+
+            const deckSrc = path.join(cwd, 'deck-src');
+            const shape = (ph, texts) => '<p:sp>' + (ph ? '<p:nvSpPr><p:nvPr><p:ph type="' + ph + '"/></p:nvPr></p:nvSpPr>' : '') + '<p:txBody>' + texts.map((text) => '<a:p><a:r><a:t>' + text + '</a:t></a:r></a:p>').join('') + '</p:txBody></p:sp>';
+            await writeParts(deckSrc, {
+              'ppt/presentation.xml': '<p:presentation><p:sldIdLst><p:sldId id="257" r:id="rId3"/><p:sldId id="256" r:id="rId2"/></p:sldIdLst><p:sldSz cx="12192000" cy="6858000"/></p:presentation>',
+              'ppt/_rels/presentation.xml.rels': relsXml([['rId2', 'slide', 'slides/slide1.xml'], ['rId3', 'slide', 'slides/slide2.xml']]),
+              'ppt/slides/slide1.xml': '<p:sld>' + shape('title', ['第二页']) + '</p:sld>',
+              'ppt/slides/slide2.xml': '<p:sld>' + shape('ctrTitle', ['季度汇报']) + shape(null, ['增长 30%', '', 'Q &amp; A']) + '<p:pic><p:blipFill><a:blip r:embed="rId9"/></p:blipFill></p:pic></p:sld>',
+              'ppt/slides/_rels/slide2.xml.rels': relsXml([['rId9', 'image', '../media/image1.png']]),
+              'ppt/media/image1.png': Buffer.from('89504e470d0a1a0a', 'hex'),
+            });
+            execFileSync(tarExe, ['-a', '-cf', path.join(cwd, 'deck.zip'), '-C', deckSrc, 'ppt'], { windowsHide: true });
+            await fsp.rename(path.join(cwd, 'deck.zip'), path.join(cwd, 'deck.pptx'));
+            const deck = await readPreview(cwd, 'deck.pptx');
+            assert.equal(deck.kind, 'slides');
+            assert.equal(deck.deck.error, undefined);
+            assert.equal(deck.deck.total, 2);
+            assert.ok(Math.abs(deck.deck.aspect - 16 / 9) < 0.01);
+            const s0 = deck.deck.slides[0];
+            assert.deepEqual({ index: s0.index, title: s0.title, lines: s0.lines, images: s0.images }, { index: 1, title: '季度汇报', lines: ['增长 30%', 'Q & A'], images: ['ppt/media/image1.png'] }, 'slides follow presentation order, not file names');
+            assert.equal(deck.deck.slides[1].title, '第二页');
+            const deckStat = await fsp.stat(deck.path);
+            assert.ok((await readDeckImage(deck.path, deck.size, deckStat.mtimeMs, 'ppt/media/image1.png')).startsWith('data:image/png;base64,'));
+            assert.equal(await readDeckImage(deck.path, deck.size, deckStat.mtimeMs, 'ppt/slides/slide1.xml'), null, 'only images under ppt/media can be read');
+            assert.equal(await readDeckImage(deck.path, deck.size, deckStat.mtimeMs, 'ppt/media/../slides/x.png'), null);
+
+            // PPTX 排版解析：主题、母版/版式继承、修饰色、圆角、渐变、组合嵌套、svgBlip、表格、图表占位、编号、showMasterSp、损坏页与 400 上限
+            const layoutSrc = path.join(cwd, 'layout-deck-src');
+            const spBox = (id, x, y, cx, cy, bodyXml = '') =>
+              '<p:sp><p:nvSpPr><p:cNvPr id="' + id + '" name=""/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>' +
+              '<p:spPr><a:xfrm><a:off x="' + x + '" y="' + y + '"/><a:ext cx="' + cx + '" cy="' + cy + '"/></a:xfrm>' +
+              '<a:prstGeom prst="rect"/></p:spPr>' + bodyXml + '</p:sp>';
+            const manyShapes = Array.from({ length: 410 }, (_, i) => spBox(100 + i, i * 1000, 0, 50000, 50000)).join('');
+            await writeParts(layoutSrc, {
+              'ppt/presentation.xml': '<p:presentation><p:sldIdLst>' +
+                '<p:sldId id="256" r:id="rId1"/><p:sldId id="257" r:id="rId2"/>' +
+                '<p:sldId id="258" r:id="rId3"/><p:sldId id="259" r:id="rId4"/>' +
+                '</p:sldIdLst><p:sldSz cx="10000000" cy="5625000"/></p:presentation>',
+              'ppt/_rels/presentation.xml.rels': relsXml([
+                ['rId1', 'slide', 'slides/slide1.xml'],
+                ['rId2', 'slide', 'slides/slide2.xml'],
+                ['rId3', 'slide', 'slides/slide3.xml'],
+                ['rId4', 'slide', 'slides/slide4.xml'],
+              ]),
+              'ppt/theme/theme1.xml': [
+                '<a:theme><a:themeElements>',
+                '<a:clrScheme name="Test">',
+                '<a:dk1><a:srgbClr val="112233"/></a:dk1>',
+                '<a:lt1><a:sysClr val="window" lastClr="FFFFFF"/></a:lt1>',
+                '<a:dk2><a:srgbClr val="445566"/></a:dk2>',
+                '<a:lt2><a:srgbClr val="EEEEEE"/></a:lt2>',
+                '<a:accent1><a:srgbClr val="4472C4"/></a:accent1>',
+                '</a:clrScheme>',
+                '<a:fontScheme name="Test">',
+                '<a:majorFont><a:latin typeface="Georgia"/><a:ea typeface="SimHei"/></a:majorFont>',
+                '<a:minorFont><a:latin typeface="Calibri"/><a:ea typeface="Microsoft YaHei"/></a:minorFont>',
+                '</a:fontScheme>',
+                '</a:themeElements></a:theme>',
+              ].join(''),
+              'ppt/slideMasters/slideMaster1.xml': [
+                '<p:sldMaster><p:cSld><p:bg><p:bgRef idx="1001"><a:schemeClr val="bg1"/></p:bgRef></p:bg><p:spTree>',
+                '<p:sp><p:nvSpPr><p:cNvPr id="1" name="logo"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>',
+                '<p:spPr><a:xfrm><a:off x="100000" y="100000"/><a:ext cx="500000" cy="200000"/></a:xfrm><a:prstGeom prst="rect"/><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></p:spPr></p:sp>',
+                '<p:sp><p:nvSpPr><p:cNvPr id="2" name="titlePh"/><p:cNvSpPr/><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr>',
+                '<p:spPr><a:xfrm><a:off x="1000000" y="500000"/><a:ext cx="8000000" cy="1000000"/></a:xfrm></p:spPr></p:sp>',
+                '</p:spTree></p:cSld>',
+                '<p:clrMap bg1="lt1" tx1="dk1" bg2="lt2" tx2="dk2" accent1="accent1"/>',
+                '<p:txStyles><p:titleStyle><a:lvl1pPr algn="ctr"><a:defRPr sz="4000"><a:latin typeface="+mj-lt"/><a:ea typeface="+mj-ea"/></a:defRPr></a:lvl1pPr></p:titleStyle></p:txStyles>',
+                '</p:sldMaster>',
+              ].join(''),
+              'ppt/slideMasters/_rels/slideMaster1.xml.rels': relsXml([['rId1', 'theme', '../theme/theme1.xml']]),
+              'ppt/slideLayouts/slideLayout1.xml': [
+                '<p:sldLayout><p:cSld><p:spTree>',
+                '<p:sp><p:nvSpPr><p:cNvPr id="3" name="bodyPh"/><p:cNvSpPr/><p:nvPr><p:ph type="body" idx="1"/></p:nvPr></p:nvSpPr>',
+                '<p:spPr><a:xfrm><a:off x="1000000" y="1600000"/><a:ext cx="8000000" cy="3000000"/></a:xfrm></p:spPr></p:sp>',
+                '</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sldLayout>',
+              ].join(''),
+              'ppt/slideLayouts/_rels/slideLayout1.xml.rels': relsXml([['rId1', 'slideMaster', '../slideMasters/slideMaster1.xml']]),
+              'ppt/slides/slide1.xml': [
+                '<p:sld><p:cSld><p:bg><p:bgPr><a:solidFill><a:srgbClr val="F5F7FA"/></a:solidFill></p:bgPr></p:bg><p:spTree>',
+                '<p:sp><p:nvSpPr><p:cNvPr id="10" name=""/><p:cNvSpPr/><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:p><a:r><a:t>主标题</a:t></a:r></a:p></p:txBody></p:sp>',
+                '<p:sp><p:nvSpPr><p:cNvPr id="11" name=""/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="1000000" y="1500000"/><a:ext cx="2000000" cy="1000000"/></a:xfrm><a:prstGeom prst="roundRect"><a:avLst><a:gd name="adj" fmla="val 25000"/></a:avLst></a:prstGeom><a:solidFill><a:schemeClr val="accent1"><a:lumMod val="60000"/><a:lumOff val="40000"/><a:alpha val="50000"/></a:schemeClr></a:solidFill></p:spPr></p:sp>',
+                '<p:sp><p:nvSpPr><p:cNvPr id="12" name=""/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1000000" cy="1000000"/></a:xfrm><a:prstGeom prst="rect"/><a:gradFill><a:gsLst><a:gs pos="0"><a:srgbClr val="FF0000"/></a:gs><a:gs pos="100000"><a:srgbClr val="0000FF"/></a:gs></a:gsLst><a:lin ang="5400000"/></a:gradFill></p:spPr></p:sp>',
+                '<p:sp><p:nvSpPr><p:cNvPr id="13" name=""/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="500000" y="500000"/><a:ext cx="1000000" cy="300000"/></a:xfrm></p:spPr><p:txBody><a:bodyPr wrap="none"/><a:p><a:r><a:rPr b="1" spc="200"/><a:t>ABC</a:t></a:r></a:p></p:txBody></p:sp>',
+                '<p:grpSp><p:grpSpPr><a:xfrm><a:off x="1000000" y="1000000"/><a:ext cx="4000000" cy="2000000"/><a:chOff x="0" y="0"/><a:chExt cx="2000000" cy="1000000"/></a:xfrm></p:grpSpPr>',
+                '<p:grpSp><p:grpSpPr><a:xfrm><a:off x="100000" y="50000"/><a:ext cx="500000" cy="500000"/><a:chOff x="0" y="0"/><a:chExt cx="1000000" cy="1000000"/></a:xfrm></p:grpSpPr>',
+                spBox(14, 200000, 400000, 400000, 200000),
+                '</p:grpSp></p:grpSp>',
+                '<p:pic><p:nvPicPr><p:cNvPr id="15" name=""/><p:cNvPicPr/><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="rId2"><a:extLst><a:ext uri="{x}"><asvg:svgBlip r:embed="rId3"/></a:ext></a:extLst></a:blip><a:srcRect l="10000" t="20000" r="30000" b="0"/></p:blipFill><p:spPr><a:xfrm><a:off x="6000000" y="1000000"/><a:ext cx="1000000" cy="1000000"/></a:xfrm></p:spPr></p:pic>',
+                '<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="16" name=""/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="1000000" y="3000000"/><a:ext cx="8000000" cy="1000000"/></p:xfrm><a:graphic><a:graphicData><a:tbl><a:tblGrid><a:gridCol w="2000000"/><a:gridCol w="6000000"/></a:tblGrid><a:tr><a:tc><a:txBody><a:bodyPr/><a:p><a:r><a:t>A1</a:t></a:r></a:p></a:txBody><a:tcPr><a:solidFill><a:srgbClr val="EEEEEE"/></a:solidFill></a:tcPr></a:tc><a:tc><a:txBody><a:bodyPr/><a:p><a:r><a:t>B1</a:t></a:r></a:p></a:txBody></a:tc></a:tr><a:tr><a:tc><a:txBody><a:bodyPr/><a:p><a:r><a:t>A2</a:t></a:r></a:p></a:txBody></a:tc><a:tc><a:txBody><a:bodyPr/><a:p><a:r><a:t>B2</a:t></a:r></a:p></a:txBody></a:tc></a:tr></a:tbl></a:graphicData></a:graphic></p:graphicFrame>',
+                '<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="17" name=""/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="1000000" y="4200000"/><a:ext cx="2000000" cy="800000"/></p:xfrm><a:graphic><a:graphicData uri="http://chart"><c:chart/></a:graphicData></a:graphic></p:graphicFrame>',
+                '<p:sp><p:nvSpPr><p:cNvPr id="18" name=""/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="4000000" y="4200000"/><a:ext cx="4000000" cy="1000000"/></a:xfrm></p:spPr><p:txBody><a:bodyPr/>',
+                '<a:p><a:pPr><a:buAutoNum type="arabicPeriod"/></a:pPr><a:r><a:t>一</a:t></a:r></a:p>',
+                '<a:p><a:pPr><a:buAutoNum type="arabicPeriod"/></a:pPr><a:r><a:t>二</a:t></a:r></a:p>',
+                '<a:p><a:pPr><a:buAutoNum type="arabicPeriod"/></a:pPr><a:r><a:t>三</a:t></a:r></a:p>',
+                '</p:txBody></p:sp>',
+                '</p:spTree></p:cSld></p:sld>',
+              ].join(''),
+              'ppt/slides/_rels/slide1.xml.rels': relsXml([
+                ['rId1', 'slideLayout', '../slideLayouts/slideLayout1.xml'],
+                ['rId2', 'image', 'media/fallback.png'],
+                ['rId3', 'image', 'media/icon.svg'],
+              ]),
+              'ppt/slides/media/fallback.png': Buffer.from('89504e470d0a1a0a', 'hex'),
+              'ppt/slides/media/icon.svg': '<svg xmlns="http://www.w3.org/2000/svg"/>',
+              'ppt/slides/slide2.xml': '<p:sld><p:cSld showMasterSp="0"><p:spTree><p:sp><p:nvSpPr><p:cNvPr id="20" name=""/><p:cNvSpPr/><p:nvPr><p:ph idx="1"/></p:nvPr></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr><a:normAutofit fontScale="50000" lnSpcReduction="20000"/></a:bodyPr><a:p><a:pPr><a:lnSpc><a:spcPct val="150000"/></a:lnSpc></a:pPr><a:r><a:rPr sz="2000"/><a:t>正文</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>',
+              'ppt/slides/_rels/slide2.xml.rels': relsXml([['rId1', 'slideLayout', '../slideLayouts/slideLayout1.xml']]),
+              'ppt/slides/slide3.xml': '<p:sld><p:cSld><p:spTree><p:sp><broken',
+              'ppt/slides/slide4.xml': '<p:sld><p:cSld><p:spTree>' + manyShapes + '</p:spTree></p:cSld></p:sld>',
+            });
+            execFileSync(tarExe, ['-a', '-cf', path.join(cwd, 'layout-deck.zip'), '-C', layoutSrc, 'ppt'], { windowsHide: true });
+            await fsp.rename(path.join(cwd, 'layout-deck.zip'), path.join(cwd, 'layout-deck.pptx'));
+            const layoutDeck = await readPreview(cwd, 'layout-deck.pptx');
+            assert.equal(layoutDeck.kind, 'slides');
+            assert.equal(layoutDeck.deck.error, undefined);
+            const ls1 = layoutDeck.deck.slides[0];
+            assert.deepEqual(ls1.background, { fill: '#f5f7fa' });
+            const els1 = ls1.elements;
+            assert.ok(els1 && els1.length === 10);
+            assert.equal(els1[0].fill, '#ff0000', 'master non-placeholder logo is drawn first');
+            assert.equal(els1[1].x, 0.1);
+            assert.equal(els1[1].y, 0.05);
+            assert.equal(els1[1].w, 0.8);
+            assert.equal(els1[1].h, 0.1);
+            assert.equal(els1[1].text.paragraphs[0].align, 'center');
+            assert.ok(Math.abs(els1[1].text.paragraphs[0].runs[0].size - 40 * 12700 / 10000000) < 1e-9);
+            assert.equal(els1[1].text.paragraphs[0].runs[0].font, 'SimHei');
+            assert.equal(els1[2].geometry, 'roundRect');
+            assert.ok(Math.abs(els1[2].radius - 0.025) < 1e-9);
+            assert.equal(els1[2].fill, 'rgba(143,170,220,0.5)');
+            assert.deepEqual(els1[3].gradient, { angle: 180, stops: [{ pos: 0, color: '#ff0000' }, { pos: 1, color: '#0000ff' }] });
+            assert.equal(els1[4].text.wrap, false);
+            assert.equal(els1[4].text.paragraphs[0].runs[0].bold, true);
+            assert.ok(Math.abs(els1[4].text.paragraphs[0].runs[0].spacing - 2 * 12700 / 10000000) < 1e-9);
+            assert.ok(Math.abs(els1[5].x - 0.14) < 1e-9 && Math.abs(els1[5].y - 0.15) < 1e-9 && Math.abs(els1[5].w - 0.04) < 1e-9 && Math.abs(els1[5].h - 0.02) < 1e-9);
+            assert.equal(els1[6].kind, 'image');
+            assert.equal(els1[6].image, 'ppt/slides/media/icon.svg');
+            assert.deepEqual(els1[6].crop, [0.1, 0.2, 0.3, 0]);
+            assert.deepEqual(ls1.images, ['ppt/slides/media/icon.svg']);
+            assert.equal(els1[7].kind, 'table');
+            assert.deepEqual(els1[7].table.colWidths, [0.25, 0.75]);
+            assert.equal(els1[7].table.rows[0][0].fill, '#eeeeee');
+            assert.equal(els1[8].kind, 'shape');
+            assert.equal(els1[8].fill, 'rgba(127,127,127,0.12)');
+            assert.deepEqual(els1[9].text.paragraphs.map((p) => p.bullet), ['1.', '2.', '3.']);
+            const ls2 = layoutDeck.deck.slides[1];
+            assert.equal(ls2.elements.length, 1, 'showMasterSp="0" omits master logo');
+            assert.equal(ls2.elements[0].y, 0.16);
+            assert.ok(Math.abs(ls2.elements[0].text.paragraphs[0].runs[0].size - 10 * 12700 / 10000000) < 1e-9);
+            assert.ok(Math.abs(ls2.elements[0].text.paragraphs[0].lineHeight - 1.2) < 1e-9);
+            assert.equal(layoutDeck.deck.slides[2].elements, undefined, 'corrupted slide XML omits elements without breaking deck');
+            assert.equal(layoutDeck.deck.slides[3].elements.length, 400, 'elements beyond 400 are truncated');
+
+            const noThemeSrc = path.join(cwd, 'no-theme-src');
+            await writeParts(noThemeSrc, {
+              'ppt/presentation.xml': '<p:presentation><p:sldIdLst><p:sldId id="256" r:id="rId1"/></p:sldIdLst><p:sldSz cx="10000000" cy="5625000"/></p:presentation>',
+              'ppt/_rels/presentation.xml.rels': relsXml([['rId1', 'slide', 'slides/slide1.xml']]),
+              'ppt/slides/slide1.xml': '<p:sld><p:cSld><p:spTree><p:sp><p:nvSpPr><p:cNvPr id="1" name=""/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1000000" cy="500000"/></a:xfrm><a:solidFill><a:schemeClr val="accent1"/></a:solidFill></p:spPr></p:sp></p:spTree></p:cSld></p:sld>',
+            });
+            execFileSync(tarExe, ['-a', '-cf', path.join(cwd, 'no-theme.zip'), '-C', noThemeSrc, 'ppt'], { windowsHide: true });
+            await fsp.rename(path.join(cwd, 'no-theme.zip'), path.join(cwd, 'no-theme.pptx'));
+            const noThemeDeck = await readPreview(cwd, 'no-theme.pptx');
+            assert.equal(noThemeDeck.kind, 'slides');
+            assert.equal(noThemeDeck.deck.slides[0].elements.length, 1);
+            assert.equal(noThemeDeck.deck.slides[0].elements[0].fill, undefined);
+
+            await fsp.writeFile(path.join(cwd, 'fake.xlsx'), 'not a zip');
+            const fakeBook = await readPreview(cwd, 'fake.xlsx');
+            assert.equal(fakeBook.kind, 'sheet');
+            assert.ok(fakeBook.workbook.error, 'a damaged workbook reports the reason');
+
+            // Word (.docx)：样式、列表、表格、内嵌图片、修订与兼容块
+            const docSrc = path.join(cwd, 'doc-src');
+            await writeParts(docSrc, {
+              'word/styles.xml': [
+                '<w:styles>',
+                '<w:style w:type="paragraph" w:styleId="1"><w:name w:val="heading 1"/></w:style>',
+                '<w:style w:type="paragraph" w:styleId="TitleStyle"><w:name w:val="Title"/></w:style>',
+                '</w:styles>',
+              ].join(''),
+              'word/numbering.xml': [
+                '<w:numbering>',
+                '<w:abstractNum w:abstractNumId="10"><w:lvl w:ilvl="0"><w:numFmt w:val="decimal"/></w:lvl><w:lvl w:ilvl="1"><w:numFmt w:val="bullet"/></w:lvl></w:abstractNum>',
+                '<w:num w:numId="5"><w:abstractNumId w:val="10"/></w:num>',
+                '</w:numbering>',
+              ].join(''),
+              'word/_rels/document.xml.rels': relsXml([['rId1', 'image', 'media/image1.png']]),
+              'word/media/image1.png': Buffer.from('89504e470d0a1a0a', 'hex'),
+              'word/document.xml': [
+                '<w:document><w:body>',
+                '<w:p><w:pPr><w:pStyle w:val="TitleStyle"/><w:jc w:val="center"/></w:pPr><w:r><w:t>文档标题</w:t></w:r></w:p>',
+                '<w:p><w:pPr><w:pStyle w:val="1"/></w:pPr><w:r><w:t>第一节</w:t></w:r></w:p>',
+                '<w:p><w:r><w:rPr><w:b/></w:rPr><w:t>粗</w:t></w:r><w:r><w:rPr><w:b/></w:rPr><w:t>体</w:t></w:r><w:r><w:rPr><w:i/></w:rPr><w:t>斜体</w:t></w:r><w:hyperlink><w:r><w:t>A &amp; B</w:t></w:r></w:hyperlink><w:del><w:r><w:delText>删掉</w:delText></w:r></w:del></w:p>',
+                '<w:p></w:p>',
+                '<w:p><w:pPr><w:pStyle w:val="Normal"/></w:pPr></w:p>',
+                '<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="5"/></w:numPr></w:pPr><w:r><w:t>有序项</w:t></w:r></w:p>',
+                '<w:p><w:pPr><w:numPr><w:ilvl w:val="1"/><w:numId w:val="5"/></w:numPr></w:pPr><w:r><w:t>无序项</w:t></w:r></w:p>',
+                '<mc:AlternateContent><mc:Choice Requires="wps"><w:p><w:r><w:t>Choice内容</w:t></w:r></w:p></mc:Choice><mc:Fallback><w:p><w:r><w:t>Fallback重复内容</w:t></w:r></w:p></mc:Fallback></mc:AlternateContent>',
+                '<w:p><w:r><w:drawing><a:blip r:embed="rId1"/></w:drawing></w:r></w:p>',
+                '<w:tbl>',
+                '<w:tr><w:tc><w:p><w:r><w:t>A1</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>第一行</w:t></w:r></w:p><w:p><w:r><w:t>第二行</w:t></w:r></w:p></w:tc></w:tr>',
+                '<w:tr><w:tc><w:p><w:r><w:t>B1</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>B2</w:t></w:r></w:p></w:tc></w:tr>',
+                '</w:tbl>',
+                '</w:body></w:document>',
+              ].join(''),
+            });
+            execFileSync(tarExe, ['-a', '-cf', path.join(cwd, 'doc.zip'), '-C', docSrc, 'word'], { windowsHide: true });
+            await fsp.rename(path.join(cwd, 'doc.zip'), path.join(cwd, 'doc.docx'));
+            const doc = await readPreview(cwd, 'doc.docx');
+            assert.equal(doc.kind, 'document');
+            assert.equal(doc.document.error, undefined);
+            assert.equal(doc.document.truncated, false);
+            assert.deepEqual(doc.document.blocks, [
+              { type: 'paragraph', style: 'title', align: 'center', runs: [{ text: '文档标题' }] },
+              { type: 'paragraph', style: 'h1', runs: [{ text: '第一节' }] },
+              { type: 'paragraph', runs: [{ text: '粗体', bold: true }, { text: '斜体', italic: true }, { text: 'A & B', link: true }] },
+              { type: 'paragraph', list: { id: '5', level: 0, ordered: true }, runs: [{ text: '有序项' }] },
+              { type: 'paragraph', list: { id: '5', level: 1, ordered: false }, runs: [{ text: '无序项' }] },
+              { type: 'paragraph', runs: [{ text: 'Choice内容' }] },
+              { type: 'paragraph', runs: [{ image: 'word/media/image1.png' }] },
+              { type: 'table', rows: [['A1', '第一行\\n第二行'], ['B1', 'B2']] },
+            ]);
+            const docStat = await fsp.stat(doc.path);
+            assert.ok((await readDeckImage(doc.path, doc.size, docStat.mtimeMs, 'word/media/image1.png', 'word/media/')).startsWith('data:image/png;base64,'));
+            assert.equal(await readDeckImage(doc.path, doc.size, docStat.mtimeMs, 'word/document.xml', 'word/media/'), null);
+            assert.equal(await readDeckImage(doc.path, doc.size, docStat.mtimeMs, 'word/media/../x.png', 'word/media/'), null);
+            assert.equal(await readDeckImage(deck.path, deck.size, deckStat.mtimeMs, 'ppt/media/image1.png', 'word/media/'), null, 'word/media prefix rejects pptx media');
+
+            const emptyDocSrc = path.join(cwd, 'empty-doc-src');
+            await writeParts(emptyDocSrc, { 'word/styles.xml': '<w:styles/>' });
+            execFileSync(tarExe, ['-a', '-cf', path.join(cwd, 'missing-doc.zip'), '-C', emptyDocSrc, 'word'], { windowsHide: true });
+            await fsp.rename(path.join(cwd, 'missing-doc.zip'), path.join(cwd, 'missing-doc.docx'));
+            const missingDoc = await readPreview(cwd, 'missing-doc.docx');
+            assert.equal(missingDoc.kind, 'document');
+            assert.ok(missingDoc.document.error);
+
+            await fsp.writeFile(path.join(cwd, 'fake.docx'), 'not a zip');
+            const fakeDoc = await readPreview(cwd, 'fake.docx');
+            assert.equal(fakeDoc.kind, 'document');
+            assert.ok(fakeDoc.document.error, 'a damaged docx reports error instead of throwing');
+          }
+          // docx 纯函数边界：3000 块截断、样式继承环与大纲级别
+          const manyParas = Array.from({ length: 3005 }, (_, i) => '<w:p><w:r><w:t>P' + i + '</w:t></w:r></w:p>').join('');
+          const truncatedDoc = parseDocumentXml('<w:document><w:body>' + manyParas + '</w:body></w:document>', {
+            styles: new Map(),
+            numbering: new Map(),
+            images: new Map(),
+          });
+          assert.equal(truncatedDoc.blocks.length, 3000);
+          assert.equal(truncatedDoc.truncated, true);
+          const inheritedStyles = parseStyles([
+            '<w:styles>',
+            '<w:style w:type="paragraph" w:styleId="BaseH2"><w:name w:val="Heading 2"/></w:style>',
+            '<w:style w:type="paragraph" w:styleId="Child"><w:name w:val="CustomChild"/><w:basedOn w:val="BaseH2"/></w:style>',
+            '<w:style w:type="paragraph" w:styleId="LoopA"><w:name w:val="LoopA"/><w:basedOn w:val="LoopB"/></w:style>',
+            '<w:style w:type="paragraph" w:styleId="LoopB"><w:name w:val="LoopB"/><w:basedOn w:val="LoopA"/></w:style>',
+            '<w:style w:type="paragraph" w:styleId="Outline"><w:name w:val="OutlineOnly"/><w:pPr><w:outlineLvl w:val="2"/></w:pPr></w:style>',
+            '</w:styles>',
+          ].join(''));
+          assert.equal(inheritedStyles.get('Child'), 'h2');
+          assert.equal(inheritedStyles.get('LoopA'), undefined);
+          assert.equal(inheritedStyles.get('Outline'), 'h3');
+          assert.equal(parseNumbering('').size, 0);
+          // Excel 数字格式、序列日期与列名
+          assert.equal(classifyNumberFormat('yyyy-mm-dd'), 'date');
+          assert.equal(classifyNumberFormat('[h]:mm:ss'), 'time');
+          assert.equal(classifyNumberFormat('#,##0.00'), null);
+          assert.equal(classifyNumberFormat('"Day" 0'), null, 'quoted text is ignored');
+          assert.equal(classifyNumberFormat('General'), null);
+          assert.equal(formatExcelDate(45658, false, false), '2025-01-01');
+          assert.equal(formatExcelDate(45658.5, false, false), '2025-01-01 12:00:00');
+          assert.equal(formatExcelDate(0.75, false, true), '18:00:00');
+          assert.equal(formatExcelDate(0, true, false), '1904-01-01');
+          assert.equal(formatExcelDate(59, false, false), '1900-02-28');
+          assert.equal(formatExcelDate(61, false, false), '1900-03-01', 'serials after the fictional 1900-02-29 shift by one day');
+          assert.equal(columnIndex('A1'), 0);
+          assert.equal(columnIndex('AA10'), 26);
+          assert.equal(decodeXmlText('&lt;a&gt; &amp;amp; &#x4E2D;&#25991; &bogus;'), '<a> &amp; 中文 &bogus;');
+          // 旧格式与超限：说明原因，交给外部软件
+          await fsp.writeFile(path.join(cwd, 'old.xls'), Buffer.alloc(16, 0));
+          const oldXls = await readPreview(cwd, 'old.xls');
+          assert.equal(oldXls.kind, 'binary');
+          assert.ok(oldXls.message.includes('.xlsx'));
+          await fsp.writeFile(path.join(cwd, 'old.doc'), Buffer.alloc(16, 0));
+          const oldDoc = await readPreview(cwd, 'old.doc');
+          assert.equal(oldDoc.kind, 'binary');
+          assert.equal(oldDoc.message, '旧版 Word 文件（.doc）不支持预览，可在 Word 或 WPS 中另存为 .docx 后再预览。');
+          await fsp.writeFile(path.join(cwd, 'paper.pdf'), '%PDF-1.4');
+          const pdf = await readPreview(cwd, 'paper.pdf');
+          assert.equal(pdf.kind, 'pdf');
+          assert.equal(resolveMediaGrant(pdf.url).mime, 'application/pdf');
+          // 用默认程序打开：只接受工作目录内的数据文件，程序与脚本一律拒绝
+          await fsp.writeFile(path.join(cwd, 'setup.exe'), 'MZ');
+          await fsp.writeFile(path.join(cwd, 'run.bat'), 'echo hi');
+          assert.equal(await openPreviewExternally(cwd, 'paper.pdf'), true);
+          assert.equal(await openPreviewExternally(cwd, 'setup.exe'), false);
+          assert.equal(await openPreviewExternally(cwd, 'run.bat'), false);
+          assert.equal(await openPreviewExternally(cwd, '../outside.mp4'), false);
+          assert.equal(externalAppKindOf('a/B.XLSX'), 'sheet');
+          assert.equal(externalAppKindOf('clip.mov'), 'video');
+          assert.equal(externalAppKindOf('tool.ps1'), null);
+          assert.equal(externalAppKindOf('noext'), null);
+          // CSV：引号、转义、引号内换行、BOM、分号分隔与行列上限
+          const lf = String.fromCharCode(10);
+          assert.deepEqual(parseDelimited(String.fromCharCode(0xfeff) + 'a,b' + lf + '"x, y","say ""hi"""' + lf + '"multi' + lf + 'line",2', ',').rows, [['a', 'b'], ['x, y', 'say "hi"'], ['multi' + lf + 'line', '2']]);
+          assert.deepEqual(parseDelimited('a,b' + String.fromCharCode(13) + lf + 'c,d' + String.fromCharCode(13) + lf, ',').rows, [['a', 'b'], ['c', 'd']], 'CRLF and a trailing newline add no empty row');
+          assert.equal(delimiterOf('data.csv', 'a;b;c' + lf + '1;2;3'), ';');
+          assert.equal(delimiterOf('data.tsv', 'a,b'), String.fromCharCode(9));
+          const capped = parseDelimited(Array.from({ length: 10 }, (_, i) => i + ',x,y').join(lf), ',', 5, 2);
+          assert.equal(capped.rows.length, 5);
+          assert.ok(capped.truncatedRows && capped.truncatedCols);
+          assert.deepEqual(capped.rows[0], ['0', 'x']);
+          assert.equal(columnName(0), 'A');
+          assert.equal(columnName(27), 'AB');
+          // 全局快捷键判定：只认单独的 Ctrl 组合；弹窗打开时全部让出；目录树打开时只保留 Ctrl+Shift+E
+          const keyOf = (key, extra = {}) => ({ ctrlKey: true, altKey: false, metaKey: false, shiftKey: false, key, code: /^[0-9]$/.test(key) ? 'Digit' + key : 'Key' + key.toUpperCase(), ...extra });
+          const shortcutState = (extra = {}) => ({ blocked: false, fileTreeOpen: false, orderedTaskIds: () => ['a', 'b', 'c'], activeTaskId: 'c', ...extra });
+          assert.deepEqual(resolveShortcut(keyOf('Tab', { code: 'Tab' }), shortcutState()), { type: 'select-task', id: 'a' }, 'Ctrl+Tab wraps to the first task');
+          assert.deepEqual(resolveShortcut(keyOf('Tab', { code: 'Tab', shiftKey: true }), shortcutState({ activeTaskId: 'a' })), { type: 'select-task', id: 'c' }, 'Ctrl+Shift+Tab wraps backwards');
+          assert.deepEqual(resolveShortcut(keyOf('Tab', { code: 'Tab' }), shortcutState({ orderedTaskIds: () => ['a'] })), { type: 'none' }, 'a single task still swallows Ctrl+Tab');
+          assert.deepEqual(resolveShortcut(keyOf('2'), shortcutState()), { type: 'select-task', id: 'b' });
+          assert.deepEqual(resolveShortcut(keyOf('9'), shortcutState()), { type: 'none' }, 'Ctrl+digit beyond the list is swallowed without action');
+          assert.equal(resolveShortcut(keyOf('0'), shortcutState()), null, 'Ctrl+0 is left for font reset');
+          assert.equal(resolveShortcut(keyOf('c'), shortcutState()), null, 'plain Ctrl+letter stays with the terminal');
+          assert.equal(resolveShortcut(keyOf('T', { shiftKey: true, altKey: true }), shortcutState()), null, 'AltGr combinations are ignored');
+          assert.deepEqual(resolveShortcut(keyOf('T', { shiftKey: true }), shortcutState()), { type: 'new-task', quick: true });
+          assert.deepEqual(resolveShortcut(keyOf('N', { shiftKey: true }), shortcutState()), { type: 'new-task', quick: false });
+          assert.deepEqual(resolveShortcut(keyOf(','), shortcutState()), { type: 'open-settings' });
+          assert.equal(resolveShortcut(keyOf('T', { shiftKey: true }), shortcutState({ blocked: true })), null, 'open dialogs keep their keys');
+          assert.equal(resolveShortcut(keyOf('Tab', { code: 'Tab' }), shortcutState({ fileTreeOpen: true })), null);
+          assert.deepEqual(resolveShortcut(keyOf('E', { shiftKey: true }), shortcutState({ fileTreeOpen: true })), { type: 'toggle-file-tree' });
+          assert.equal(resolveShortcut(keyOf('Q', { shiftKey: true }), shortcutState()), null, 'unassigned Ctrl+Shift letters pass through');
+          // 目录树扁平行：按展开状态递归、筛选时保留命中项的上级目录、空目录 / 失败 / 截断提示、只向真正的下级递归
+          const treeEntry = (relPath, isDir = false, extra = {}) => ({ name: relPath.split('/').pop(), relPath, isDir, ...extra });
+          const treeDirs = new Map([
+            ['', { entries: [treeEntry('src', true), treeEntry('vendor', true, { dimmed: true }), treeEntry('README.md')], truncated: true, totalCount: 9 }],
+            ['src', { entries: [treeEntry('src/a.ts'), treeEntry('src/empty', true), treeEntry('src/bad', true), treeEntry('README.md', true)] }],
+            ['src/empty', { entries: [] }],
+            ['src/bad', { entries: [], error: 'denied' }],
+            ['vendor', { entries: [treeEntry('vendor/lib.js')] }],
+            ['README.md', { entries: [treeEntry('README.md/loop', true)] }],
+          ]);
+          const treeExpanded = new Set(['src', 'src/empty', 'src/bad', 'vendor', 'README.md']);
+          const allRows = buildFlatRows(treeDirs, treeExpanded, '');
+          assert.deepEqual(allRows.map((r) => r.kind + ':' + r.key), ['entry:src', 'entry:src/a.ts', 'entry:src/empty', 'empty:empty:src/empty', 'entry:src/bad', 'error:err:src/bad', 'entry:README.md', 'entry:vendor', 'entry:vendor/lib.js', 'entry:README.md', 'truncated:trunc:'], 'tree rows follow expansion order');
+          assert.equal(allRows.find((r) => r.key === 'vendor/lib.js').dimmed, true, 'dimmed folders dim their children');
+          assert.equal(allRows.find((r) => r.key === 'src/a.ts').depth, 1);
+          assert.equal(allRows[6].isExpanded, false, 'an entry that is not a real child path is never expanded');
+          assert.deepEqual(allRows.at(-1), { kind: 'truncated', key: 'trunc:', depth: 0, shown: 3, total: 9 });
+          const filteredRows = buildFlatRows(treeDirs, treeExpanded, 'a.ts');
+          assert.deepEqual(filteredRows.map((r) => r.key), ['src', 'src/a.ts'], 'filtering keeps ancestors of matches and hides empty / truncated hints');
+          assert.deepEqual(buildFlatRows(new Map(), new Set(), ''), [], 'no cached root yields no rows');
+          const marks = buildGitMarks('D:/p', [{ path: 'src\\\\ui\\\\App.tsx', status: 'modified' }, { path: 'docs/', status: 'untracked' }]);
+          assert.equal(marks.files.get('src/ui/App.tsx'), 'modified', 'backslashes are normalized');
+          assert.equal(marks.files.get('docs'), 'untracked', 'trailing slash is dropped');
+          assert.deepEqual([...marks.dirs].sort(), ['src', 'src/ui'], 'every ancestor folder is marked');
+          // 侧栏纯逻辑：任务按文件夹分组并按侧栏顺序编号、宽度上限随窗口收窄、更新徽标、审核 / 交接 Agent 排序
+          const sideTask = (id, cwd) => ({ id, cwd, groupId: 'codex', title: id, status: 'idle', createdAt: 0 });
+          const grouped = groupTasksByFolder(
+            [{ path: 'D:\\\\b', isExpanded: true }, { path: 'D:\\\\a', isExpanded: false }],
+            [sideTask('a1', 'd:/a'), sideTask('b1', 'D:\\\\b'), sideTask('a2', 'D:\\\\A\\\\'), sideTask('x1', 'D:\\\\other')],
+          );
+          assert.deepEqual(grouped.tasksByFolder.get('d:\\\\a')?.map((task) => task.id), ['a1', 'a2'], 'folder grouping ignores case and slashes');
+          assert.deepEqual(Object.fromEntries(grouped.taskOrder), { b1: 1, a1: 2, a2: 3, x1: 4 }, 'task numbers follow sidebar folder order');
+          assert.equal(clampSidebarWidth(100, 1600), SIDEBAR_MIN_WIDTH);
+          assert.equal(clampSidebarWidth(500, 1600), SIDEBAR_MAX_WIDTH);
+          assert.equal(clampSidebarWidth(330.4, 600), 270, 'narrow windows cap the sidebar at 45% of the viewport');
+          assert.equal(clampSidebarWidth(330.4, 400), SIDEBAR_MIN_WIDTH, 'the cap never goes below the minimum width');
+          assert.equal(clampSidebarWidth(330.4, 1600), 330);
+          const updateOf = (extra) => ({ phase: 'available', currentVersion: '1.0.0', latestVersion: '2.0.0', releaseUrl: '', canAutoUpdate: true, ...extra });
+          assert.equal(describeUpdateBadge(updateOf({}), '', true).show, true);
+          assert.equal(describeUpdateBadge(updateOf({}), '', true).text, 'v2.0.0');
+          assert.equal(describeUpdateBadge(updateOf({}), '2.0.0', true).show, false, 'an ignored version hides the badge');
+          assert.equal(describeUpdateBadge(updateOf({}), '', false).show, false, 'no update handler, no badge');
+          assert.equal(describeUpdateBadge(updateOf({ phase: 'downloading', progress: { percent: 42 } }), '2.0.0', true).text, '42%', 'downloads show even for an ignored version');
+          assert.equal(describeUpdateBadge(null, '', true).show, false);
+          const reviewCandidates = [{ id: 'claude' }, { id: 'codex' }, { id: 'kimi' }];
+          assert.deepEqual(orderReviewClis(reviewCandidates, 'codex').map((cli) => cli.id), ['claude', 'kimi', 'codex'], 'review sinks the current CLI');
+          assert.deepEqual(orderHandoffClis(reviewCandidates, 'codex').map((cli) => cli.id), ['codex', 'claude', 'kimi'], 'handoff lifts the current CLI');
+          assert.equal(orderReviewClis(reviewCandidates), reviewCandidates);
+          const lead = buildTaskLeadPath(20, 10, 30);
+          assert.equal(lead.cy, 25);
+          assert.ok(lead.d.startsWith('M 1 0 V ') && lead.d.endsWith('H 20.00'), 'lead path runs down then right into the card edge');
+          // 终端：ConPTY 误插的「显示光标」被去掉，正常的显示光标保留；每个内置主题都有终端配色，透明模式只清底色
+          assert.equal(sanitizeTerminalData('\\x1b[?25l\\x1b[9;1H\\x1b[?25h'), '\\x1b[?25l\\x1b[9;1H', 'a cursor flash between hide and reposition is dropped');
+          assert.equal(sanitizeTerminalData('\\x1b[11;3H\\x1b[?25h\\x1b[0 q'), '\\x1b[11;3H\\x1b[0 q');
+          assert.equal(sanitizeTerminalData('ok\\x1b[?25h'), 'ok\\x1b[?25h', 'ordinary cursor shows are kept');
+          for (const themeId of THEME_IDS) assert.ok(resolveXtermTheme(themeId, false)?.background, 'terminal palette for ' + themeId);
+          assert.equal(resolveXtermTheme('dark', true).background, 'rgba(0, 0, 0, 0)');
+          assert.equal(resolveXtermTheme('dark', true).foreground, resolveXtermTheme('dark', false).foreground);
+          // tar -tv 的行格式：月份随系统语言变化，文件名可含空格
+          assert.deepEqual(parseTarListLine('-rw-rw-rw-  0 0      0        1234 12月 03 15:10 dir/a b.txt'), { path: 'dir/a b.txt', isDir: false, size: 1234 });
+          assert.deepEqual(parseTarListLine('drwxr-xr-x  0 user   group       0 Jan 01  2024 ./src/'), { path: 'src', isDir: true, size: 0 });
+          assert.equal(parseTarListLine('tar: Error opening archive'), null);
+          // 异常深的路径被截断到 64 层，避免目录树递归过深
+          assert.equal(normalizeEntryPath('a/'.repeat(5000) + 'end.txt').split('/').length, 64);
+          assert.equal(normalizeEntryPath('./x//y/./z/'), 'x/y/z');
+
+          // HTML 页面预览：只开放任务工作目录，路径穿越与编码穿越一律 404
+          await fsp.mkdir(path.join(cwd, 'site', 'assets'), { recursive: true });
+          await fsp.writeFile(path.join(cwd, 'site', 'index.html'), '<h1>hi</h1>');
+          await fsp.writeFile(path.join(cwd, 'site', 'assets', 'a.css'), 'h1{}');
+          const htmlPreview = await readPreview(cwd, 'site/index.html');
+          assert.equal(htmlPreview.kind, 'text');
+          assert.ok(htmlPreview.pageUrl.startsWith('oneai-html://'));
+          assert.ok(!htmlPreview.pageUrl.toLowerCase().includes(path.basename(cwd).toLowerCase()), 'page URLs do not expose local paths');
+          const base = new URL(htmlPreview.pageUrl);
+          const realCwd = await fsp.realpath(cwd);
+          assert.equal(await resolveHtmlRequest(new URL('assets/a.css', base).href), path.join(realCwd, 'site', 'assets', 'a.css'));
+          assert.equal(await resolveHtmlRequest(new URL('/site/', base).href), path.join(realCwd, 'site', 'index.html'));
+          assert.equal(await resolveHtmlRequest(base.origin + '/..%2f..%2foutside.txt'), null);
+          assert.equal(await resolveHtmlRequest(base.origin + '/%2e%2e/%2e%2e/outside.txt'), null);
+          assert.equal(await resolveHtmlRequest(base.origin + '/missing.css'), null);
+          assert.equal(await resolveHtmlRequest('oneai-html://00000000-0000-0000-0000-000000000000/site/index.html'), null);
+          assert.equal((await readPreview(cwd, 'notes-for-html.txt')).pageUrl, undefined);
           assert.equal(await fsp.readFile(insideText, 'utf8'), '');
 
           const bomText = String.fromCharCode(0xfeff) + 'first' + String.fromCharCode(13, 10);
@@ -750,6 +1308,51 @@ try {
               { file: 'D:\\\\My Dir\\\\a.ts', line: 99 },
             ],
           );
+        });
+
+        test('project search walks the whole project, skips dependency folders, ranks names and respects limits', async () => {
+          const os = await import('node:os');
+          const root = await fsp.mkdtemp(path.join(os.tmpdir(), 'oneai-search-'));
+          try {
+            const touch = async (rel) => { await fsp.mkdir(path.dirname(path.join(root, rel)), { recursive: true }); await fsp.writeFile(path.join(root, rel), 'x'); };
+            for (const rel of ['src/app/Button.tsx', 'src/app/button-utils.ts', 'docs/my-button-guide.md', 'button', 'node_modules/pkg/button.js', '.git/button', 'dist/button.js', '.github/workflows/button.yml', 'src/deep/a/b/c/Button.tsx']) await touch(rel);
+            const res = await searchProjectFiles(root, 'button');
+            assert.equal(res.ok, true);
+            const rels = res.matches.map((m) => m.relPath);
+            assert.ok(!rels.some((r) => r.startsWith('node_modules/') || r.startsWith('.git/') || r.startsWith('dist/')), 'dependency and build folders are skipped');
+            assert.ok(rels.includes('.github/workflows/button.yml'), 'other dot folders are searched');
+            assert.equal(rels[0], 'button', 'exact name match ranks first');
+            assert.ok(rels.indexOf('src/app/Button.tsx') < rels.indexOf('src/deep/a/b/c/Button.tsx'), 'shallower path ranks higher within the same tier');
+            assert.ok(rels.indexOf('src/app/button-utils.ts') < rels.indexOf('docs/my-button-guide.md'), 'prefix match ranks above substring match');
+            const multi = await searchProjectFiles(root, 'APP   btn'.replace('btn', 'button'));
+            assert.deepEqual(multi.matches.map((m) => m.relPath).sort(), ['src/app', 'src/app/Button.tsx', 'src/app/button-utils.ts'].sort().filter((r) => r !== 'src/app'), 'all keywords must match, case-insensitive');
+            const dirHit = await searchProjectFiles(root, 'workflows');
+            assert.equal(dirHit.matches[0].isDir, true);
+            const limited = await searchProjectFiles(root, 'button', { limit: 2 });
+            assert.equal(limited.matches.length, 2);
+            assert.equal(limited.truncated, true);
+            const scanCapped = await searchProjectFiles(root, 'button', { maxScan: 3 });
+            assert.equal(scanCapped.truncated, true);
+            assert.ok(scanCapped.scanned <= 3);
+            assert.deepEqual(await searchProjectFiles(root, '   '), { ok: true, matches: [], truncated: false, scanned: 0 });
+            assert.equal((await searchProjectFiles(path.join(root, 'missing'), 'x')).ok, false);
+
+            // 带缓存的搜索：并发查询共用一次扫描；有效期内只在内存过滤（看不到新文件），过期后重新扫描
+            const cachedSearch = createProjectSearch({ ttlMs: 80 });
+            const [first, second] = await Promise.all([cachedSearch(root, 'button'), cachedSearch(root, 'workflows')]);
+            assert.deepEqual(first.matches.map((m) => m.relPath), res.matches.map((m) => m.relPath), 'cached search ranks exactly like a fresh scan');
+            assert.equal(second.matches[0].relPath, '.github/workflows');
+            await touch('src/app/button-new.ts');
+            assert.ok(!(await cachedSearch(root, 'button')).matches.some((m) => m.relPath === 'src/app/button-new.ts'), 'queries inside the TTL reuse the cached file list');
+            await new Promise((r) => setTimeout(r, 120));
+            assert.ok((await cachedSearch(root, 'button')).matches.some((m) => m.relPath === 'src/app/button-new.ts'), 'the list is rescanned after the TTL');
+            assert.deepEqual(await cachedSearch(root, ' '), { ok: true, matches: [], truncated: false, scanned: 0 });
+            assert.equal((await cachedSearch(path.join(root, 'missing'), 'x')).ok, false);
+            const cappedCache = createProjectSearch({ maxScan: 3 });
+            assert.equal((await cappedCache(root, 'button')).truncated, true, 'an incomplete cached list still reports truncation');
+          } finally {
+            await fsp.rm(root, { recursive: true, force: true });
+          }
         });
 
         test('project-tree lazily lists directories with natural sort, dimmed flags, symlink containment and truncation', async () => {
@@ -834,6 +1437,71 @@ try {
           for (const relPath of ['', '.', 'missing.txt', outsideFile, '../tree-copy-outside/file.txt', 'link/file.txt', 'file.txt:stream']) {
             assert.equal(await copyProjectFile(root, relPath), false, relPath);
           }
+        });
+
+        test('project tree creates, renames and trashes entries only inside the project and never overwrites', async () => {
+          const root = path.join(fixtureRoot, 'tree-entry-ops');
+          await fsp.mkdir(path.join(root, 'src'), { recursive: true });
+          const outside = path.join(fixtureRoot, 'tree-entry-outside');
+          await fsp.mkdir(outside);
+          await fsp.symlink(outside, path.join(root, 'out-link'), 'junction');
+
+          // 新建：根目录与子目录、文件为空文件、同名拒绝
+          const file = await createProjectEntry(root, '', 'notes.md', 'file');
+          assert.ok(file.ok && file.relPath === 'notes.md' && file.kind === 'file');
+          assert.equal(await fsp.readFile(path.join(root, 'notes.md'), 'utf8'), '');
+          await fsp.writeFile(path.join(root, 'notes.md'), 'keep');
+          const dup = await createProjectEntry(root, '', 'notes.md', 'file');
+          assert.ok(!dup.ok && dup.error === '已存在同名文件或文件夹');
+          assert.equal(await fsp.readFile(path.join(root, 'notes.md'), 'utf8'), 'keep');
+          const dir = await createProjectEntry(root, 'src', 'lib', 'dir');
+          assert.ok(dir.ok && dir.relPath === 'src/lib' && dir.kind === 'dir');
+          assert.ok((await fsp.stat(path.join(root, 'src', 'lib'))).isDirectory());
+
+          // 非法名称与越界目录
+          for (const bad of ['', ' a', 'a ', '.', '..', 'a/b', 'a\b', 'x:y', 'q?', 'dot.', 'CON', 'nul.txt', 'x'.repeat(256)]) {
+            assert.ok(validateEntryName(bad), JSON.stringify(bad));
+            const res = await createProjectEntry(root, '', bad, 'file');
+            assert.ok(!res.ok, JSON.stringify(bad));
+          }
+          assert.equal(validateEntryName('README.zh-CN.md'), null);
+          for (const relDir of ['.', '..', 'src/./..', 'src/../..', '../tree-entry-outside', 'out-link', outside, 'missing']) {
+            const res = await createProjectEntry(root, relDir, 'x.txt', 'file');
+            assert.ok(!res.ok, relDir);
+          }
+          assert.deepEqual(await fsp.readdir(outside), []);
+          assert.ok(!(await createProjectEntry(root, '', 'x', 'link')).ok);
+
+          // 重命名：同目录改名、目标已存在拒绝、只改大小写允许、根目录与越界路径拒绝
+          await fsp.writeFile(path.join(root, 'other.md'), 'other');
+          const taken = await renameProjectEntry(root, 'notes.md', 'other.md');
+          assert.ok(!taken.ok && taken.error === '已存在同名文件或文件夹');
+          assert.equal(await fsp.readFile(path.join(root, 'other.md'), 'utf8'), 'other');
+          const renamed = await renameProjectEntry(root, 'notes.md', 'todo.md');
+          assert.ok(renamed.ok && renamed.relPath === 'todo.md' && renamed.kind === 'file');
+          assert.equal(await fsp.readFile(path.join(root, 'todo.md'), 'utf8'), 'keep');
+          const caseOnly = await renameProjectEntry(root, 'todo.md', 'TODO.md');
+          assert.ok(caseOnly.ok && caseOnly.relPath === 'TODO.md');
+          assert.ok((await fsp.readdir(root)).includes('TODO.md'));
+          const dirRenamed = await renameProjectEntry(root, 'src/lib', 'core');
+          assert.ok(dirRenamed.ok && dirRenamed.relPath === 'src/core' && dirRenamed.kind === 'dir');
+          for (const relPath of ['', '.', './', 'src/.', 'src/..', '..', 'missing.md', '../tree-entry-outside', 'out-link/x', outside]) {
+            assert.ok(!(await renameProjectEntry(root, relPath, 'renamed')).ok, relPath);
+          }
+          assert.ok(!(await renameProjectEntry(root, 'TODO.md', '../escape.md')).ok);
+
+          // 删除：交给回收站函数，只接受项目内已有条目，根目录与越界路径拒绝
+          const trashed: string[] = [];
+          const trash = async (full: string) => { trashed.push(full); };
+          const del = await trashProjectEntry(root, 'src/core', trash);
+          assert.ok(del.ok && del.kind === 'dir');
+          assert.deepEqual(trashed, [path.join(await fsp.realpath(root), 'src', 'core')]);
+          for (const relPath of ['', '.', './', 'src/.', 'src/..', '..', 'missing.md', '../tree-entry-outside', 'out-link/x', outside]) {
+            assert.ok(!(await trashProjectEntry(root, relPath, trash)).ok, relPath);
+          }
+          assert.equal(trashed.length, 1);
+          const failing = await trashProjectEntry(root, 'TODO.md', async () => { throw Object.assign(new Error('busy'), { code: 'EBUSY' }); });
+          assert.ok(!failing.ok && failing.error === '文件正被其他程序占用');
         });
 
         test('project tree switches local branches through Git and preserves conflicting worktree files', async () => {
@@ -1275,6 +1943,57 @@ try {
           assert.equal(week.comparison.deltaPct, null);
         });
 
+        test('Dashboard compares like-for-like periods, groups models by id, flags partial months and reconciles filters', () => {
+          // 2026-11-23 18:00：今天已过去 75%
+          const now = new Date(2026, 10, 23, 18).getTime();
+          const at = (m, d) => new Date(2026, m, d, 12).getTime();
+          const entry = (ts, model, input) => ({ ts, model, input, output: 0, cacheRead: 0, cacheWrite: 0 });
+          const stats = buildDashboardStats([
+            { cliId: 'claude', accountId: 'default', accountName: 'Default', fallbackModel: '', cwd: 'd:/work/alpha', entries: [
+              entry(at(10, 1), 'model-a', 1000),             // 上一周期中段（7d 区间：11-10..11-16 之外，30d 之内）
+              entry(at(10, 16), 'model-a', 400),             // 7d 上一周期的最后一天，应按 75% 折算
+              entry(at(10, 13), 'model-a', 100),             // 7d 上一周期中间的一天，全额计入
+              entry(at(10, 20), 'claude-x-20260101', 50),    // 两个不同 id……
+              entry(at(10, 21), 'claude-x-20260301', 70),    // ……显示名可能相同，明细按 id 分开
+              entry(now - 3600_000, 'model-a', 300),         // 今天
+            ] },
+            { cliId: 'codex', accountId: 'work', accountName: 'Work', fallbackModel: '', cwd: 'd:/work/beta', entries: [
+              entry(at(10, 22), 'gpt-y', 10),
+            ] },
+          ], now);
+          const base = { range: '7d', cliId: 'claude', projectKey: 'all', accountKey: 'all' };
+          const week = computeDashboardView(stats, base, now);
+          assert.equal(week.comparison.prevTokens, 100 + 400 * 0.75, 'the last previous day is scaled to how much of today has passed');
+          const today = computeDashboardView(stats, { ...base, range: 'today' }, now);
+          assert.equal(today.comparison.comparable, false);
+          assert.equal(today.comparison.reason, 'partial-day', 'today is never compared with a whole yesterday');
+          assert.deepEqual(week.modelRows.map((row) => [row.model, row.tokens]).sort(),
+            [['claude-x-20260101', 50], ['claude-x-20260301', 70], ['model-a', 300]],
+            'model details are grouped by model id, the same key as the Top 5');
+
+          const overview = computeDashboardView(stats, { ...base, range: 'overview', cliId: 'all' }, now);
+          assert.equal(overview.trend.buckets[0].key, '2025-11');
+          assert.equal(overview.trend.buckets[0].partial, true, 'the first month of a rolling year is only partly covered');
+          assert.equal(overview.trend.buckets.filter((b) => b.partial).length, 1);
+          const all = computeDashboardView(stats, { ...base, range: 'all', cliId: 'all' }, now);
+          assert.ok(all.trend.buckets.every((b) => !b.partial), 'the all-time range starts where data starts, so nothing is flagged');
+
+          const alphaKey = stats.sessions.find((s) => s.cliId === 'claude').project;
+          const facets = dashboardFilterOptions(stats, { ...base, range: 'all' });
+          assert.deepEqual([...facets.accountKeys], ['claude:default'], 'account choices follow the selected agent');
+          assert.deepEqual([...facets.projectKeys], [alphaKey], 'project choices follow the selected agent');
+          const prev = { range: 'all', cliId: 'all', projectKey: alphaKey, accountKey: 'claude:default', modelKey: 'claude:model-a' };
+          const switched = reconcileDashboardFilter(stats, prev, { ...prev, cliId: 'codex' });
+          assert.deepEqual([switched.cliId, switched.projectKey, switched.accountKey, switched.modelKey], ['codex', 'all', 'all', undefined],
+            'choosing another agent drops the project, account and model that cannot match it');
+          const kept = reconcileDashboardFilter(stats, prev, { ...prev, cliId: 'claude' });
+          assert.deepEqual([kept.projectKey, kept.accountKey, kept.modelKey], [alphaKey, 'claude:default', 'claude:model-a'], 'compatible filters are kept');
+          const picked = reconcileDashboardFilter(stats, { ...prev, accountKey: 'all', projectKey: 'all', modelKey: undefined, cliId: 'claude' },
+            { ...prev, accountKey: 'codex:work', projectKey: 'all', modelKey: undefined, cliId: 'claude' });
+          assert.equal(picked.accountKey, 'codex:work', 'the condition just chosen always wins');
+          assert.equal(reconcileDashboardFilter(null, prev, { ...prev, cliId: 'codex' }).projectKey, alphaKey, 'without stats nothing is reconciled');
+        });
+
         test('Updater compares semver, normalizes release notes, builds release URLs and gates auto-update', () => {
           assert.equal(compareSemver('2.2.8', '2.2.7'), 1);
           assert.equal(compareSemver('v2.3.0', '2.2.99'), 1);
@@ -1372,6 +2091,169 @@ try {
           );
         });
 
+        test('CLI prerequisites plan winget installs for missing Git, missing or outdated Node.js, only on Windows', () => {
+          const kimi = { name: 'Kimi Code', installer: { requiresGit: true } };
+          const pi = { name: 'Pi', installer: { requiresNode: true, minNodeVersion: '22.19.0' } };
+          const gemini = { name: 'Gemini CLI', installer: { requiresNode: true, minNodeVersion: '20.0.0' } };
+          const plain = { name: 'Plain', installer: {} };
+          const bare = { hasGit: false, hasNode: false, platform: 'win32' };
+          assert.deepEqual(planCliPrerequisites([kimi, pi, gemini], bare), [
+            { id: 'git', neededBy: ['Kimi Code'], outdated: false },
+            { id: 'node', neededBy: ['Pi', 'Gemini CLI'], outdated: false, minVersion: '22.19.0' },
+          ]);
+          // 已满足、或所选 CLI 不需要依赖时不安装
+          assert.deepEqual(planCliPrerequisites([kimi, pi], { hasGit: true, hasNode: true, nodeVersion: '22.20.0', platform: 'win32' }), []);
+          assert.deepEqual(planCliPrerequisites([plain], bare), []);
+          // 版本过低时只点名版本不够的 CLI
+          assert.deepEqual(planCliPrerequisites([pi, gemini], { hasGit: true, hasNode: true, nodeVersion: 'v20.18.0', platform: 'win32' }), [
+            { id: 'node', neededBy: ['Pi'], outdated: true, minVersion: '22.19.0' },
+          ]);
+          // 非 Windows、或环境未知时不自动安装
+          assert.deepEqual(planCliPrerequisites([kimi, pi], { ...bare, platform: 'darwin' }), []);
+          assert.deepEqual(planCliPrerequisites([kimi, pi], null), []);
+          for (const prereq of Object.values(CLI_PREREQUISITES)) {
+            assert.equal(prereq.command, 'winget install --id ' + prereq.wingetId + ' -e --source winget --silent --accept-package-agreements --accept-source-agreements');
+          }
+        });
+
+        test('install queue skips CLIs whose prerequisite failed while unrelated CLIs keep installing', async () => {
+          const plans = [
+            { id: 'git', neededBy: ['Kimi Code'], outdated: false },
+            { id: 'node', neededBy: ['Pi'], outdated: false, minVersion: '22.19.0' },
+          ];
+          const nodeDetected = { value: false };
+          const queue = buildInstallQueue(
+            [
+              { id: 'kimi', name: 'Kimi Code', installer: { powershellCommand: 'install kimi' } },
+              { id: 'pi', name: 'Pi', installer: { powershellCommand: 'install pi' } },
+              { id: 'codex', name: 'Codex', installer: { powershellCommand: 'install codex' } },
+            ],
+            plans,
+            (plan) => async () => (plan.id === 'node' ? nodeDetected.value : true),
+          );
+          assert.deepEqual(queue.map((item) => [item.id, item.needs ?? []]), [['git', []], ['node', []], ['kimi', ['git']], ['pi', ['node']], ['codex', []]]);
+
+          const ran = [];
+          const events = [];
+          const run = async (outcomes) => {
+            ran.length = 0;
+            events.length = 0;
+            const service = new CliInstallerService({
+              runCommand: async (id) => { ran.push(id); return outcomes[id] ?? { ok: true, exitCode: 0 }; },
+              detectInstalledIds: async () => new Set(ran.filter((id) => id !== 'git' && id !== 'node')),
+              refreshPath: async () => {},
+            });
+            service.setWindowGetter(() => ({ isDestroyed: () => false, webContents: { send: (_channel, event) => events.push(event) } }));
+            return service.runQueue(queue, { skipInstalled: true });
+          };
+
+          // Node.js 安装失败：Pi 被跳过并说明原因，Git、Kimi Code、Codex 照常安装
+          let result = await run({ node: { ok: false, exitCode: 1 } });
+          assert.deepEqual(ran, ['git', 'node', 'kimi', 'codex']);
+          assert.equal(result.results.pi.ok, false);
+          assert.match(result.results.pi.error, /Node\.js/);
+          assert.equal(result.results.codex.ok, true);
+          assert.ok(events.some((e) => e.type === 'status' && e.cliId === 'pi' && e.status === 'error'));
+
+          // winget 返回成功但仍检测不到可用的 Node.js：依赖记为失败，Pi 同样跳过
+          result = await run({});
+          assert.deepEqual(ran, ['git', 'node', 'kimi', 'codex']);
+          assert.equal(result.results.node.ok, false);
+          assert.equal(result.results.pi.ok, false);
+
+          // 依赖装好后 Pi 正常安装
+          nodeDetected.value = true;
+          result = await run({});
+          assert.deepEqual(ran, ['git', 'node', 'kimi', 'pi', 'codex']);
+          assert.equal(result.results.pi.ok, true);
+        });
+
+        test('CLI update check parses versions, compares, selects updatable CLIs and caches npm latest versions', async () => {
+          assert.equal(parseCliVersion('2.1.334 (Claude Code)'), '2.1.334');
+          assert.equal(parseCliVersion('codex-cli 0.173.0'), '0.173.0');
+          assert.equal(parseCliVersion('opencode v2.4.3'), '2.4.3');
+          assert.equal(parseCliVersion('1.5.23'), '1.5.23');
+          assert.equal(parseCliVersion('1.7.0' + String.fromCharCode(10)), '1.7.0');
+          assert.equal(parseCliVersion('no version'), undefined);
+          assert.equal(parseCliVersion(''), undefined);
+
+          assert.ok(compareVersions('2.1.336', '2.1.334') > 0);
+          assert.ok(compareVersions('0.10.0', '0.9.9') > 0);
+          assert.ok(compareVersions('1.2.3', '1.10.0') < 0);
+          assert.equal(compareVersions('2.4.3', '2.4.3'), 0);
+
+          // Only known CLIs with update metadata, in request order, deduplicated
+          assert.deepEqual(selectUpdatableClis(['pi', 'kimi', 'claude', 'pi', 'nope', 7, null]).map((cli) => cli.id), ['pi', 'claude']);
+          assert.deepEqual(selectUpdatableClis('claude'), []);
+          for (const cli of listKnownClis().filter((item) => item.update)) {
+            assert.ok(cli.update.npmPackage.length > 0 && cli.update.command.length > 0, cli.id + ' update metadata');
+          }
+
+          const known = [
+            { id: 'alpha', name: 'Alpha', command: 'alpha', update: { npmPackage: '@x/alpha', command: 'alpha update' } },
+            { id: 'beta', name: 'Beta', command: 'beta', aliases: ['beta2'], update: { npmPackage: 'beta-pkg', command: 'beta upgrade' } },
+            { id: 'gamma', name: 'Gamma', command: 'gamma', update: { npmPackage: 'gamma-pkg', command: 'gamma update' } },
+            { id: 'delta', name: 'Delta', command: 'delta', update: { npmPackage: 'delta-pkg', command: 'delta update' } },
+            { id: 'plain', name: 'Plain', command: 'plain' },
+          ];
+          const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'oneai-cli-updates-'));
+          const cacheFile = path.join(dir, 'cache.json');
+          let clock = 1_000_000;
+          const fetched = [];
+          const latest = { '@x/alpha': '2.0.0', 'beta-pkg': '1.0.0', 'gamma-pkg': '3.0.0', 'delta-pkg': '1.0.0' };
+          const versionsRead = [];
+          const deps = {
+            knownClis: known,
+            cacheFile,
+            now: () => clock,
+            // gamma is not installed; beta is reached through its alias
+            detectInstalled: async () => [{ id: 'alpha', command: 'alpha' }, { id: 'beta', command: 'beta2' }, { id: 'delta', command: 'delta' }, { id: 'plain', command: 'plain' }],
+            readVersion: async (command) => { versionsRead.push(command); return { alpha: '1.9.9', beta2: '1.0.0', delta: undefined }[command]; },
+            fetchLatest: async (pkg) => { fetched.push(pkg); if (latest[pkg] instanceof Error) throw latest[pkg]; return latest[pkg]; },
+          };
+
+          const first = await checkCliUpdates({ deps });
+          assert.equal(first.ok, true);
+          assert.deepEqual(first.updates, [{ cliId: 'alpha', name: 'Alpha', currentVersion: '1.9.9', latestVersion: '2.0.0' }]);
+          assert.ok(!fetched.includes('gamma-pkg'), 'not-installed CLIs are not queried');
+          assert.ok(versionsRead.includes('beta2'), 'reads the version through the detected alias');
+          assert.equal(fetched.length, 3);
+
+          // Within 12 hours the npm cache is reused; force and expiry query again
+          fetched.length = 0;
+          clock += 60 * 60 * 1000;
+          await checkCliUpdates({ deps });
+          assert.equal(fetched.length, 0);
+          await checkCliUpdates({ deps, force: true });
+          assert.equal(fetched.length, 3);
+          fetched.length = 0;
+          clock += LATEST_CACHE_TTL_MS + 1;
+          await checkCliUpdates({ deps });
+          assert.equal(fetched.length, 3);
+
+          // One failing registry lookup does not hide the others; all failing reports an error without throwing
+          latest['beta-pkg'] = new Error('timeout');
+          const partial = await checkCliUpdates({ deps, force: true });
+          assert.equal(partial.ok, true);
+          assert.deepEqual(partial.updates.map((item) => item.cliId), ['alpha']);
+          for (const key of Object.keys(latest)) latest[key] = new Error('offline');
+          const offline = await checkCliUpdates({ deps, force: true });
+          assert.equal(offline.ok, false);
+          assert.ok(offline.error && offline.error.length > 0);
+          assert.deepEqual(offline.updates, []);
+
+          // A corrupt cache file is treated as empty
+          await fsp.writeFile(cacheFile, '{not json', 'utf8');
+          latest['@x/alpha'] = '2.0.0';
+          const recovered = await checkCliUpdates({ deps });
+          assert.deepEqual(recovered.updates.map((item) => item.cliId), ['alpha']);
+
+          // Nothing installed with update metadata means nothing to check
+          const none = await checkCliUpdates({ deps: { ...deps, detectInstalled: async () => [{ id: 'plain', command: 'plain' }] } });
+          assert.deepEqual(none, { ok: true, updates: [], checkedAt: clock });
+          await fsp.rm(dir, { recursive: true, force: true });
+        });
+
         test('Known CLI manifest covers global CLIs and resolves command aliases on PATH', async () => {
           const known = listKnownClis();
           const ids = known.map((cli) => cli.id);
@@ -1462,6 +2344,106 @@ try {
           assert.equal(enHandoff.includes('{'), false);
 
           setRendererLanguage('zh-CN');
+        });
+
+        test('Review and handoff prompts adapt to non-Git folders, handoff files and shared workspaces', () => {
+          setRendererLanguage('zh-CN');
+          const gitReview = buildReviewPrompt({ taskTitle: 'A', changedFiles: ['a.ts'] });
+          assert.equal(gitReview.includes('git diff'), true);
+          assert.equal(gitReview.includes('可能包含同目录其他任务的改动'), true, 'changed files are labelled as workspace-wide');
+          const plainReview = buildReviewPrompt({ taskTitle: 'A', isGitRepo: false });
+          assert.equal(plainReview.includes('不是 Git 仓库'), true);
+          assert.equal(plainReview.includes('git diff'), false, 'non-Git review must not ask for git commands');
+
+          const file = '.tmp/handoffs/20261203-0815-auth-refactor.md';
+          const withFile = buildHandoffPrompt({ taskTitle: 'A', handoffFile: file });
+          assert.equal(withFile.includes(file), true);
+          assert.equal(withFile.includes('git log'), true);
+          const withFilePlain = buildHandoffPrompt({ taskTitle: 'A', handoffFile: file, isGitRepo: false });
+          assert.equal(withFilePlain.includes(file), true);
+          assert.equal(withFilePlain.includes('git '), false);
+          const plainHandoff = buildHandoffPrompt({ taskTitle: 'A', isGitRepo: false });
+          assert.equal(plainHandoff.includes('不是 Git 仓库'), true);
+          assert.equal(plainHandoff.includes('git '), false);
+          for (const prompt of [plainReview, withFile, withFilePlain, plainHandoff]) assert.equal(prompt.includes('{'), false);
+
+          const note = buildHandoffNotePrompt(file);
+          assert.equal(note.includes(file), true);
+          assert.equal(note.includes('只写这一个文件'), true);
+
+          const at = new Date(2026, 11, 3, 8, 5);
+          assert.equal(buildHandoffFilePath('Auth Refactor!', at), '.tmp/handoffs/20261203-0805-auth-refactor.md');
+          assert.equal(buildHandoffFilePath('登录重构', at), '.tmp/handoffs/20261203-0805-task.md');
+          assert.equal(buildHandoffFilePath('x'.repeat(80), at).length <= '.tmp/handoffs/20261203-0805-'.length + 40 + 3, true);
+
+          setRendererLanguage('en');
+          const enPlain = buildHandoffPrompt({ taskTitle: 'A', isGitRepo: false, handoffFile: file });
+          assert.equal(enPlain.includes('not a Git repository'), true);
+          assert.equal(enPlain.includes(file), true);
+          assert.equal(enPlain.includes('{'), false);
+          setRendererLanguage('zh-CN');
+        });
+
+        test('Quota relay recognises CLI usage-limit messages, exhausted quota and picks the best other account', () => {
+          setRendererLanguage('zh-CN');
+          const esc = String.fromCharCode(27);
+          const seen = (raw) => isQuotaExhaustedOutput(terminalPlainText(raw));
+          assert.equal(seen("You've hit your usage limit. Upgrade to Pro or try again in 2 hours."), true, 'Codex');
+          assert.equal(seen('You' + String.fromCharCode(0x2019) + 've hit your usage limit. Upgrade to Plus'), true, 'Codex curly apostrophe');
+          assert.equal(seen("You've reached your usage limit. Increase your limits to continue"), true);
+          assert.equal(seen('Your workspace is out of credits.'), true);
+          assert.equal(seen("You've hit your limit · resets 3pm"), true, 'Claude Code');
+          assert.equal(seen(esc + "[31mYou've hit your session limit" + esc + '[0m'), true);
+          assert.equal(seen('Claude usage limit reached. Your limit will reset at 5pm'), true);
+          assert.equal(seen('Approaching usage limit · resets at 3pm'), false);
+          assert.equal(seen('Rate limit exceeded, retrying in 5s'), false);
+          assert.equal(seen('Set the limit to 10 items'), false);
+
+          assert.equal(isQuotaExhausted({ fiveHourPercent: 0, sevenDayPercent: 40 }), true);
+          assert.equal(isQuotaExhausted({ fiveHourPercent: 60, sevenDayPercent: 0.4 }), true);
+          assert.equal(isQuotaExhausted({ fiveHourPercent: -1, sevenDayPercent: -1 }), false, 'unknown is not exhausted');
+          assert.equal(isQuotaExhausted({ fiveHourPercent: 3, sevenDayPercent: 50 }), false);
+          assert.equal(isQuotaExhausted(null), false);
+          assert.equal(isRelayCli('codex') && isRelayCli('grok') && !isRelayCli('agy') && !isRelayCli('terminal'), true);
+
+          const q = (five, seven) => ({ fiveHourPercent: five, sevenDayPercent: seven });
+          const accounts = [
+            { id: 'a1', cliId: 'codex', name: 'A1', configDir: 'x1' },
+            { id: 'a2', cliId: 'codex', name: 'A2', configDir: 'x2' },
+            { id: 'k1', cliId: 'kimi', name: 'K1', configDir: 'x3' },
+          ];
+          // 默认账号用尽：A2 剩余更多，优先于 A1
+          assert.deepEqual(pickRelayAccount('codex', undefined, accounts, { codex: q(0, 50), a1: q(20, 30), a2: q(70, 80) }), { accountId: 'a2', name: 'A2' });
+          // 当前是 A2：用尽的 A1 跳过，回到默认账号
+          assert.deepEqual(pickRelayAccount('codex', 'a2', accounts, { codex: q(90, 90), a1: q(0, 10), a2: q(0, 0) }), { accountId: undefined, name: '默认账号' });
+          // 额度未知的账号排在已知有余额的后面，但仍可接力
+          assert.deepEqual(pickRelayAccount('codex', 'a1', accounts, { codex: q(0, 0) }), { accountId: 'a2', name: 'A2' });
+          // 没有其他账号可用
+          assert.equal(pickRelayAccount('kimi', 'k1', accounts, { kimi: q(0, 5) }), null);
+
+          const relayPrompt = buildHandoffPrompt({ taskTitle: 'A', isGitRepo: true, handoffReason: 'quota' });
+          assert.equal(relayPrompt.includes('额度已用完'), true);
+          assert.equal(relayPrompt.includes('上下文较长'), false);
+          assert.equal(buildHandoffPrompt({ taskTitle: 'A', isGitRepo: true }).includes('上下文较长'), true);
+          setRendererLanguage('en');
+          const enRelay = buildHandoffPrompt({ taskTitle: 'A', isGitRepo: false, handoffReason: 'quota' });
+          assert.equal(enRelay.includes('ran out of usage') && !enRelay.includes('{'), true);
+          setRendererLanguage('zh-CN');
+        });
+
+        test('Queued prompts recognise CLI trust-folder and sign-in screens but not ordinary banners', () => {
+          const esc = String.fromCharCode(27);
+          const seen = (raw) => isCliBlockingPrompt(terminalPlainText(raw));
+          assert.equal(seen('Do you trust the files in this folder?'), true);
+          assert.equal(seen(esc + '[1mDo' + esc + '[1Cyou' + esc + '[1Ctrust' + esc + '[0m this folder?'), true, 'cursor moves between words still match');
+          assert.equal(seen('Do you trust the contents of this directory?'), true);
+          assert.equal(seen('Select login method:'), true);
+          assert.equal(seen('Sign in with ChatGPT'), true);
+          assert.equal(seen('Not logged in · Run /login'), true);
+          assert.equal(seen('是否信任此文件夹？'), true);
+          assert.equal(seen('Welcome to Claude Code! /help for help, /status for your current setup'), false);
+          assert.equal(seen('To get started, describe a task or try one of these commands'), false);
+          assert.equal(seen('Trusted folder: D:/proj · model: gpt-5'), false);
         });
 
         test('Work schedule greeting resolves periods, custom messages, localized defaults, and overnight shifts', () => {
@@ -1577,6 +2559,37 @@ try {
           }
         });
 
+        test('account env lists inherited credential vars to drop unless the account sets them, including Grok', async () => {
+          const codexDir = path.join(fixtureRoot, 'acc-unset-codex');
+          const plain = buildAccountEnv({ cliId: 'codex', configDir: codexDir });
+          assert.equal('env' in plain, true);
+          if ('env' in plain) {
+            assert.deepEqual(plain.unset, ['OPENAI_API_KEY', 'CODEX_API_KEY']);
+            const merged = mergeProcessEnv({ openai_api_key: 'global', PATH: 'C:/bin' }, plain.env, true, plain.unset);
+            assert.equal(Object.keys(merged).some((key) => key.toUpperCase() === 'OPENAI_API_KEY'), false);
+            assert.equal(merged.PATH, 'C:/bin');
+          }
+          const own = buildAccountEnv({ cliId: 'codex', configDir: codexDir, env: { OPENAI_API_KEY: 'account-value' } });
+          if ('env' in own) {
+            assert.deepEqual(own.unset, ['CODEX_API_KEY']);
+            assert.equal(mergeProcessEnv({ OPENAI_API_KEY: 'global' }, own.env, true, own.unset).OPENAI_API_KEY, 'account-value');
+          } else assert.fail(own.error);
+
+          const grokDir = path.join(fixtureRoot, 'acc-grok');
+          const grok = buildAccountEnv({ cliId: 'grok', configDir: grokDir });
+          if ('env' in grok) {
+            assert.equal(grok.env.GROK_HOME, path.resolve(grokDir));
+            assert.deepEqual(grok.unset, ['XAI_API_KEY']);
+          } else assert.fail(grok.error);
+          assert.match(suggestUnusedAccountDir('grok', [])!, /[.]grok-alt/);
+          assert.equal(await checkAccountLogin({ cliId: 'grok', configDir: grokDir }).then((r) => 'loggedIn' in r && r.loggedIn), false);
+          fs.mkdirSync(grokDir, { recursive: true });
+          fs.writeFileSync(path.join(grokDir, 'auth.json'), '{}');
+          assert.equal(await checkAccountLogin({ cliId: 'grok', configDir: grokDir }).then((r) => 'loggedIn' in r && r.loggedIn), true);
+          fs.writeFileSync(path.join(grokDir, 'auth.json'), '');
+          assert.equal(await checkAccountLogin({ cliId: 'grok', configDir: grokDir }).then((r) => 'loggedIn' in r && r.loggedIn), false);
+        });
+
         test('account directory inspection and path validation reject traversal, roots and incomplete UNC paths', () => {
           const missingDir = path.join(fixtureRoot, 'acc-inspect-missing');
           const emptyDir = path.join(fixtureRoot, 'acc-inspect-empty');
@@ -1620,6 +2633,8 @@ try {
             assert.equal(normalizeAccountDirPath('C:/Users/tester/./.codex/../.codex-alt', 'C:/Users/tester').key, 'c:\\\\users\\\\tester\\\\.codex-alt');
             assert.equal(normalizeAccountDirPath('\\\\\\\\nas\\\\share\\\\codex-alt', 'C:/Users/tester').valid, true);
             assert.equal(normalizeAccountDirPath('\\\\\\\\nas', 'C:/Users/tester').invalidUnc, true);
+            assert.equal(nextAccountName('grok', []), '账号 2');
+            assert.equal(nextAccountName('grok', [{ id: 'a', cliId: 'grok', name: '账号 2', configDir: 'x' }, { id: 'b', cliId: 'codex', name: '账号 3', configDir: 'y' }]), '账号 3');
             assert.equal(countEnvLines('# comment\\n\\nHTTPS_PROXY=http://127.0.0.1:7890\\nFOO=bar'), 2);
 
             assert.match(validateAccount({ cliId: 'codex', name: 'a', configDir: '~', env: '' }, []), /主目录/);
@@ -1705,6 +2720,27 @@ try {
           assert.equal(gitFailed.gitInitialized, false);
           assert.match(gitFailed.gitWarning || '', /未检测到 Git/);
           assert.equal(fs.statSync(gitFailed.path!).isDirectory(), true);
+
+          // 起始文件：按选择写入 README / .gitignore / AGENTS.md，未知项忽略
+          const withFiles = await createProjectDirectory({ parentDir: parentRoot, name: 'delta-files', initGit: false, starterFiles: ['readme', 'gitignore', 'agents', 'bogus', 'readme'] });
+          assert.equal(withFiles.ok, true);
+          assert.deepEqual(withFiles.createdFiles, ['README.md', '.gitignore', 'AGENTS.md']);
+          assert.equal(fs.readFileSync(path.join(withFiles.path!, 'README.md'), 'utf8'), '# delta-files\\n');
+          assert.match(fs.readFileSync(path.join(withFiles.path!, '.gitignore'), 'utf8'), /node_modules\\//);
+          assert.match(fs.readFileSync(path.join(withFiles.path!, 'AGENTS.md'), 'utf8'), /^# delta-files/);
+          assert.equal(withFiles.gitWarning, undefined);
+          const noFiles = await createProjectDirectory({ parentDir: parentRoot, name: 'epsilon-empty', initGit: false, starterFiles: 'readme' });
+          assert.equal(noFiles.ok, true);
+          assert.equal(noFiles.createdFiles, undefined);
+          assert.deepEqual(fs.readdirSync(noFiles.path!), []);
+          // 起始文件与 Git 一起：先写文件再 git init
+          const order: string[] = [];
+          const filesThenGit = await createProjectDirectory(
+            { parentDir: parentRoot, name: 'zeta-both', initGit: true, starterFiles: ['readme'] },
+            async (dir) => { order.push(fs.existsSync(path.join(dir, 'README.md')) ? 'readme-before-git' : 'git-first'); },
+          );
+          assert.equal(filesThenGit.gitInitialized, true);
+          assert.deepEqual(order, ['readme-before-git']);
 
           // 默认父目录推导：已有项目取父目录，非侧栏目录保留原样，已记忆目录优先
           assert.equal(
@@ -1972,6 +3008,179 @@ try {
           } finally {
             stopRestReminderVoice();
             (globalThis as { Audio?: unknown }).Audio = originalAudio;
+          }
+        });
+
+        test('docx list labels number per list id, continue across paragraphs and reset deeper levels', () => {
+          const p = (id, level, ordered) => ({ type: 'paragraph', list: { id, level, ordered }, runs: [{ text: 'x' }] });
+          const plain = { type: 'paragraph', runs: [{ text: 'body' }] };
+          const table = { type: 'table', rows: [['a']] };
+          assert.deepEqual(docxListLabels([]), []);
+          assert.deepEqual(
+            docxListLabels([p('1', 0, true), p('1', 1, true), p('1', 1, true), p('1', 2, true), plain, p('1', 0, true), p('1', 1, true), table, p('2', 0, true), p('3', 0, false), p('3', 1, false), p('3', 4, false)]),
+            ['1.', 'a.', 'b.', 'i.', null, '2.', 'a.', null, '1.', '•', '◦', '◦'],
+            'ordered lists cycle 1./a./i., continue after plain paragraphs, restart deeper levels and keep bullets per level',
+          );
+          assert.deepEqual(docxListLabels([p('1', 1, true), p('1', 0, true)]), ['a.', '1.'], 'starting at a deeper level is allowed');
+          assert.deepEqual(docxListLabels([p('1', -3, true), p('1', 99, true)]), ['1.', 'i.'], 'levels are clamped to 0..8');
+          const many = Array.from({ length: 28 }, () => p('9', 1, true));
+          assert.equal(docxListLabels(many)[27], 'ab.', 'alpha labels roll over past z');
+        });
+
+        test('pptx custom geometry converts to SVG paths and falls back to a rectangle when it cannot', () => {
+          const geom = (body) => parseXml('<a:custGeom xmlns:a="a"><a:pathLst>' + body + '</a:pathLst></a:custGeom>');
+          const stripe = parseCustomGeometry(geom('<a:path w="508" h="158"><a:moveTo><a:pt x="11" y="0"/></a:moveTo><a:cubicBezTo><a:pt x="7" y="0"/><a:pt x="4" y="4"/><a:pt x="4" y="8"/></a:cubicBezTo><a:lnTo><a:pt x="4" y="150"/></a:lnTo><a:close/></a:path>'), 100, 100);
+          assert.deepEqual(stripe, [{ w: 508, h: 158, d: 'M11 0C7 0 4 4 4 8L4 150Z' }], 'moveTo, cubic, line and close keep the path coordinate system');
+          const quarter = parseCustomGeometry(geom('<a:path w="10" h="10" fill="none" stroke="0"><a:moveTo><a:pt x="10" y="0"/></a:moveTo><a:arcTo wR="10" hR="10" stAng="0" swAng="5400000"/><a:quadBezTo><a:pt x="0" y="5"/><a:pt x="0" y="0"/></a:quadBezTo></a:path>'), 1, 1);
+          assert.equal(quarter?.[0].d, 'M10 0A10 10 0 0 1 0 10Q0 5 0 0', 'arcTo derives the centre from the start angle and ends a quarter turn later');
+          assert.equal(quarter?.[0].noFill, true);
+          assert.equal(quarter?.[0].noStroke, true);
+          assert.deepEqual(parseCustomGeometry(geom('<a:path><a:moveTo><a:pt x="0" y="0"/></a:moveTo><a:lnTo><a:pt x="5" y="5"/></a:lnTo></a:path>'), 640, 480)?.[0].w, 640, 'missing path size uses the shape extent');
+          assert.equal(parseCustomGeometry(geom('<a:path w="10" h="10"><a:moveTo><a:pt x="l" y="t"/></a:moveTo></a:path>'), 1, 1), undefined, 'guide-based coordinates fall back to a rectangle');
+          assert.equal(parseCustomGeometry(geom(''), 1, 1), undefined, 'an empty path list falls back to a rectangle');
+          assert.equal(parseCustomGeometry(undefined, 1, 1), undefined);
+          const huge = '<a:path w="10" h="10"><a:moveTo><a:pt x="0" y="0"/></a:moveTo>' + '<a:lnTo><a:pt x="1" y="1"/></a:lnTo>'.repeat(4100) + '</a:path>';
+          assert.equal(parseCustomGeometry(geom(huge), 1, 1), undefined, 'overly complex paths fall back to a rectangle');
+        });
+
+        test('slide layout units and gradients convert to CSS and SVG', () => {
+          assert.equal(slideUnit(0.5), '50cqw');
+          assert.equal(slideUnit(0.123456789), '12.3457cqw');
+          assert.equal(slideUnit(Number.NaN), '0');
+          assert.equal(cssGradient({ angle: 135, stops: [{ pos: 1, color: '#000' }, { pos: 0, color: '#fff' }] }), 'linear-gradient(135deg, #fff 0%, #000 100%)', 'stops are sorted');
+          assert.equal(cssGradient({ stops: [{ pos: 0.5, color: 'red' }] }), 'linear-gradient(90deg, red 50%, red 100%)', 'a single stop is duplicated and angle defaults to 90');
+          assert.equal(cssGradient({ radial: true, stops: [{ pos: -1, color: 'red' }, { pos: 2, color: 'blue' }] }), 'radial-gradient(circle at center, red 0%, blue 100%)');
+          assert.equal(cssGradient({ stops: [] }), 'none');
+          assert.deepEqual(svgGradient({ angle: 450, stops: [{ pos: 1.5, color: 'b' }, { pos: 0, color: 'a' }] }), { stops: [{ offset: 0, color: 'a' }, { offset: 1, color: 'b' }], rotate: 0 }, 'angles wrap and SVG gradients start left-to-right');
+        });
+
+        test('exec worker runs execFile off the main thread with native-compatible results and errors', async () => {
+          const run = promisify(execFileOffThread);
+          const node = process.execPath;
+          const cwd = fs.mkdtempSync(path.join(fixtureRoot, 'exec-worker-'));
+          const ok = await run(node, ['-e', 'process.stdout.write(process.cwd() + "|" + process.env.ONEAI_EXEC_PROBE + "|" + String(process.env.ONEAI_EXEC_UNSET)); process.stderr.write("warn")'], {
+            cwd, env: { ...process.env, ONEAI_EXEC_PROBE: 'yes', ONEAI_EXEC_UNSET: undefined }, windowsHide: true,
+          });
+          assert.equal(ok.stdout, fs.realpathSync(cwd) + '|yes|undefined');
+          assert.equal(ok.stderr, 'warn');
+
+          const failed = await run(node, ['-e', 'process.stderr.write("bad"); process.exit(3)']).then(() => null, (error) => error);
+          assert.ok(failed instanceof Error);
+          assert.equal(failed.code, 3);
+          assert.equal(failed.stderr, 'bad');
+
+          const missing = await run(path.join(cwd, 'no-such-binary.exe'), []).then(() => null, (error) => error);
+          assert.equal(missing?.code, 'ENOENT');
+
+          const slow = await run(node, ['-e', 'setTimeout(() => {}, 10000)'], { timeout: 200 }).then(() => null, (error) => error);
+          assert.equal(slow?.killed, true);
+
+          const viaCallback = await new Promise<string>((resolve, reject) => {
+            execFileOffThread(node, ['-e', 'process.stdout.write("cb")'], (error, stdout) => (error ? reject(error) : resolve(stdout)));
+          });
+          assert.equal(viaCallback, 'cb');
+
+          // worker 已创建后主进程才改的环境变量（如刷新 PATH）在不传 env 时也要生效
+          process.env.ONEAI_EXEC_LATE = 'late';
+          try {
+            const late = await run(node, ['-e', 'process.stdout.write(String(process.env.ONEAI_EXEC_LATE))']);
+            assert.equal(late.stdout, 'late');
+          } finally {
+            delete process.env.ONEAI_EXEC_LATE;
+          }
+        });
+
+        test('long screenshot stitcher joins scrolled frames once and keeps fixed header and footer', () => {
+          const width = 80;
+          const header = 10;
+          const footer = 8;
+          const frameHeight = 120;
+          const body = frameHeight - header - footer;
+          const pixel = (seed: number, x: number) => ((Math.imul(seed + 1, 2654435761) ^ Math.imul(x + 7, 40503)) >>> 0) | 0xff000000;
+          const pageRow = (y: number) => { const b = Buffer.alloc(width * 4); for (let x = 0; x < width; x++) b.writeUInt32LE(pixel(y, x) >>> 0, x * 4); return b; };
+          const fixedRow = (y: number, tag: number) => { const b = Buffer.alloc(width * 4); for (let x = 0; x < width; x++) b.writeUInt32LE(pixel(100000 * tag + y, x) >>> 0, x * 4); return b; };
+          const frameAt = (offset: number) => {
+            const rows: Buffer[] = [];
+            for (let y = 0; y < header; y++) rows.push(fixedRow(y, 1));
+            for (let y = 0; y < body; y++) rows.push(pageRow(offset + y));
+            for (let y = 0; y < footer; y++) rows.push(fixedRow(y, 2));
+            return { data: Buffer.concat(rows), width, height: frameHeight };
+          };
+
+          const stitcher = new LongScreenshotStitcher(frameAt(0));
+          assert.equal(stitcher.push(frameAt(0)).status, 'same');
+          assert.deepEqual(stitcher.push(frameAt(37)), { status: 'appended', added: 37, height: frameHeight + 37 });
+          assert.equal(stitcher.push(frameAt(90)).status, 'appended');
+          // 滚动距离超过重叠范围：接不上，结果保持不变，往回滚到能重叠的位置后可以继续
+          assert.deepEqual(stitcher.push(frameAt(90 + body - 4)), { status: 'lost', added: 0, height: frameHeight + 90 });
+          assert.equal(stitcher.push(frameAt(140)).status, 'appended');
+
+          const expectedRows: Buffer[] = [];
+          for (let y = 0; y < header; y++) expectedRows.push(fixedRow(y, 1));
+          for (let y = 0; y < 140 + body; y++) expectedRows.push(pageRow(y));
+          for (let y = 0; y < footer; y++) expectedRows.push(fixedRow(y, 2));
+          const result = stitcher.toBitmap();
+          assert.equal(result.height, header + 140 + body + footer);
+          assert.ok(result.data.equals(Buffer.concat(expectedRows)), 'stitched pixels match the scrolled page exactly once');
+
+          // 尺寸不同的帧视为接不上；超过像素上限后停止增长
+          assert.equal(stitcher.push({ data: Buffer.alloc(width * 4 * 10), width, height: 10 }).status, 'lost');
+          const capped = new LongScreenshotStitcher(frameAt(0), width * (frameHeight + 20));
+          const capResult = capped.push(frameAt(50));
+          assert.equal(capResult.status, 'full');
+          assert.equal(capped.height, frameHeight + 20);
+          assert.equal(capped.push(frameAt(60)).status, 'full');
+        });
+
+        test('stall profiler summarizes only the stalled window and captures a real blocking function', async () => {
+          const frame = (functionName: string, lineNumber = 0, columnNumber = 0, url = 'file:///C:/Users/someone/app/index.js') => ({ functionName, url, lineNumber, columnNumber });
+          const profile = {
+            nodes: [
+              { id: 1, callFrame: frame('(root)', 0, 0, ''), children: [2, 4, 5] },
+              { id: 2, callFrame: frame('outer', 9), children: [3] },
+              { id: 3, callFrame: frame('heavyWork', 19, 2) },
+              { id: 4, callFrame: frame('(idle)', 0, 0, '') },
+              { id: 5, callFrame: frame('(garbage collector)', 0, 0, '') },
+            ],
+            startTime: 0,
+            endTime: 40000,
+            samples: [4, 4, 3, 3, 3, 5, 2],
+            timeDeltas: [5000, 5000, 5000, 5000, 5000, 5000, 5000],
+          };
+          const summary = summarizeStallProfile(profile, 22);
+          assert.equal(summary.sampledMs, 20);
+          assert.deepEqual(summary.self.map((item) => [item.name, item.ms]), [['heavyWork', 10], ['(garbage collector)', 5], ['outer', 5]]);
+          assert.deepEqual(summary.total.map((item) => [item.name, item.ms]), [['outer', 15], ['heavyWork', 10]]);
+          const line = formatStallSummary(summary);
+          assert.ok(line.includes('heavyWork (index.js:20:3) 10ms'), line);
+          assert.ok(!line.includes('Users') && !line.includes('(idle)'), 'log keeps file names only and skips idle time');
+          assert.equal(formatStallSummary(summarizeStallProfile({ nodes: [], startTime: 0, endTime: 0 }, 1000)), 'sampled 0ms; self: -; total: -');
+
+          const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'oneai-stall-'));
+          try {
+            for (let i = 1; i <= 6; i++) await fsp.writeFile(path.join(dir, 'stall-0000-' + i + '.cpuprofile'), '{}');
+            const logs: string[] = [];
+            const profiler = new StallProfiler(dir, (message) => logs.push(message));
+            await profiler.start();
+            function oneaiStallForTest() { const until = Date.now() + 900; let x = 0; while (Date.now() < until) x += Math.sqrt(x + 1); return x; }
+            oneaiStallForTest();
+            await profiler.tick(900);
+            assert.equal(logs.length, 1, logs.join(' | '));
+            assert.ok(logs[0].startsWith('[stall-profile] blocked ~900ms; sampled ') && logs[0].includes('self: oneaiStallForTest'), logs[0]);
+            const saved = (await fsp.readdir(dir)).filter((name) => name.endsWith('.cpuprofile'));
+            assert.equal(saved.length, 5, 'only the newest five profiles are kept');
+            const savedName = saved.find((name) => logs[0].includes(name));
+            assert.ok(savedName && !saved.includes('stall-0000-1.cpuprofile'));
+            const kept = JSON.parse(await fsp.readFile(path.join(dir, savedName!), 'utf8'));
+            assert.ok(Array.isArray(kept.nodes) && kept.samples.length > 0, 'saved file is a loadable cpuprofile');
+            oneaiStallForTest();
+            await profiler.tick(900);
+            assert.equal(logs.length, 1, 'a second stall within a minute is not captured again');
+            profiler.stop();
+            await profiler.tick(5000);
+            assert.equal(logs.length, 1, 'a stopped profiler does nothing');
+          } finally {
+            await fsp.rm(dir, { recursive: true, force: true });
           }
         });
       `,

@@ -32,9 +32,17 @@ export default {
         danger: token('danger'),
         violet: token('violet'),
       },
+      // 字号对齐 macOS 文本样式：Body 13 / Callout 12 / Subheadline 11 / Footnote 10
       fontSize: {
-        '2xs': ['0.75rem', { lineHeight: '1rem' }],
-        'ui': ['0.8125rem', { lineHeight: '1.25rem' }],
+        'footnote': ['0.625rem', { lineHeight: '0.8125rem' }],
+        'subhead': ['0.6875rem', { lineHeight: '0.875rem' }],
+        '2xs': ['0.75rem', { lineHeight: '1rem' }], // Callout 12
+        'ui': ['0.8125rem', { lineHeight: '1.25rem' }], // Body 13
+      },
+      // 三级圆角，按「外层 = 内层 + 间距」同心嵌套：行项与按钮 8px（rounded-lg）、菜单与浮层 12px、弹窗 16px
+      borderRadius: {
+        'popover': '0.75rem',
+        'sheet': '1rem',
       },
     },
   },

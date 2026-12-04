@@ -24,7 +24,7 @@ export interface CreateSessionOptions {
 }
 
 let cachedHomeDir: string | null = null;
-let cachedDefaultAccountDirs: Record<'codex' | 'claude' | 'kimi', string> | null = null;
+let cachedDefaultAccountDirs: Record<'codex' | 'claude' | 'kimi' | 'grok', string> | null = null;
 
 contextBridge.exposeInMainWorld('electronAPI', {
   isWindowMaximized: () => ipcRenderer.invoke('window:is-maximized'),
@@ -56,6 +56,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
   getPathForFile: (file: File) => webUtils.getPathForFile(file),
   readPasteContent: () => ipcRenderer.invoke('clipboard:read-paste-content'),
   writeClipboardText: (text: string) => ipcRenderer.invoke('clipboard:write-text', text),
+  screenshotCapture: (rect: { x: number; y: number; width: number; height: number }) => ipcRenderer.invoke('screenshot:capture', rect),
+  screenshotLongStart: (rect: { x: number; y: number; width: number; height: number }) => ipcRenderer.invoke('screenshot:long-start', rect),
+  screenshotLongCapture: () => ipcRenderer.invoke('screenshot:long-capture'),
+  screenshotFinish: (action: 'copy' | 'save' | 'task') => ipcRenderer.invoke('screenshot:finish', action),
+  screenshotCancel: () => ipcRenderer.invoke('screenshot:cancel'),
   listSessionHistory: (accounts?: HistoryAccountRef[]) => ipcRenderer.invoke('history:list', accounts),
   deleteSessionHistory: (items: Array<{ cliId: HistoryEntry['cliId']; id: string; accountId?: string }>) => ipcRenderer.invoke('history:delete', items),
   getUsageStats: (accounts: UsageAccountRef[]) => ipcRenderer.invoke('usage:stats', accounts),
@@ -64,6 +69,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   listKnownClis: () => ipcRenderer.invoke('cli:known'),
   getCliEnvInfo: () => ipcRenderer.invoke('cli:env-info'),
   installClis: (cliIds: string[]) => ipcRenderer.invoke('cli:install', cliIds),
+  checkCliUpdates: (force?: boolean) => ipcRenderer.invoke('cli:check-updates', force),
+  updateClis: (cliIds: string[]) => ipcRenderer.invoke('cli:update', cliIds),
   cancelCliInstall: () => ipcRenderer.invoke('cli:install-cancel'),
   onCliInstallEvent: (callback: (event: CliInstallEvent) => void) => {
     const subscription = (_event: Electron.IpcRendererEvent, value: CliInstallEvent) => callback(value);
@@ -78,7 +85,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     return cachedHomeDir;
   },
   getDefaultAccountDirs: () => {
-    if (cachedDefaultAccountDirs === null) cachedDefaultAccountDirs = ipcRenderer.sendSync('app:default-account-dirs') as Record<'codex' | 'claude' | 'kimi', string>;
+    if (cachedDefaultAccountDirs === null) cachedDefaultAccountDirs = ipcRenderer.sendSync('app:default-account-dirs') as Record<'codex' | 'claude' | 'kimi' | 'grok', string>;
     return cachedDefaultAccountDirs;
   },
 
@@ -123,11 +130,25 @@ contextBridge.exposeInMainWorld('electronAPI', {
   savePreviewFile: (cwd: string, filePath: string, content: string, original: string) => ipcRenderer.invoke('preview:save', cwd, filePath, content, original),
   readPreviewFile: (cwd: string, filePath: string) =>
     ipcRenderer.invoke('preview:read', cwd, filePath),
+  readPreviewSheet: (cwd: string, filePath: string, index: number) =>
+    ipcRenderer.invoke('preview:sheet', cwd, filePath, index),
+  readPreviewDeckImage: (cwd: string, filePath: string, entry: string) =>
+    ipcRenderer.invoke('preview:deck-image', cwd, filePath, entry),
+  openPreviewExternally: (cwd: string, filePath: string) =>
+    ipcRenderer.invoke('preview:open-default', cwd, filePath),
 
   listDirectory: (rootPath: string, relDir?: string) =>
     ipcRenderer.invoke('fs:list-dir', rootPath, relDir),
   copyProjectFile: (rootPath: string, relPath: string) =>
     ipcRenderer.invoke('fs:copy-project-file', rootPath, relPath),
+  searchProjectFiles: (rootPath: string, query: string) =>
+    ipcRenderer.invoke('fs:search-project', rootPath, query),
+  createProjectEntry: (rootPath: string, relDir: string, name: string, kind: 'file' | 'dir') =>
+    ipcRenderer.invoke('fs:create-entry', rootPath, relDir, name, kind),
+  renameProjectEntry: (rootPath: string, relPath: string, newName: string) =>
+    ipcRenderer.invoke('fs:rename-entry', rootPath, relPath, newName),
+  trashProjectEntry: (rootPath: string, relPath: string) =>
+    ipcRenderer.invoke('fs:trash-entry', rootPath, relPath),
 
   revealInExplorer: (targetPath: string) =>
     ipcRenderer.invoke('shell:reveal-in-explorer', targetPath),
@@ -165,7 +186,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   refreshQuota: (cliId?: string) => ipcRenderer.invoke('quota:refresh', cliId),
   setQuotaAccounts: (accounts: Array<{ key: string; cliId: string; configDir: string }>) => ipcRenderer.invoke('quota:set-accounts', accounts),
   checkAccountLogin: (account: SessionAccount) => ipcRenderer.invoke('account:login-status', account),
-  suggestAccountDir: (cliId: 'codex' | 'claude' | 'kimi', usedDirs: string[]) => ipcRenderer.invoke('account:suggest-dir', cliId, usedDirs),
+  suggestAccountDir: (cliId: 'codex' | 'claude' | 'kimi' | 'grok', usedDirs: string[]) => ipcRenderer.invoke('account:suggest-dir', cliId, usedDirs),
   inspectAccountDir: (dir: string) => ipcRenderer.invoke('account:inspect-dir', dir),
   setTitleBarOverlay: (opts: { color: string; symbolColor: string; height: number; backgroundColor?: string }) => ipcRenderer.send('window:set-title-bar-overlay', opts),
   getGitBranches: (paths: string[]) => ipcRenderer.invoke('git:branches', paths),

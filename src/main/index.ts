@@ -1,34 +1,39 @@
-import { app, BrowserWindow, ipcMain, clipboard, shell, dialog, Menu, screen, session, Tray, type IpcMainEvent } from 'electron';
+import { app, BrowserWindow, ipcMain, shell, Menu, screen, session, Tray, type IpcMainEvent } from 'electron';
 import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { ptyManager } from './pty-manager';
 import { quotaService } from './quota-service';
-import { setSystemStatsEnabled, startSystemStats } from './system-stats';
-import { checkAccountLogin } from './account-login';
-import { getDefaultAccountDirs, inspectAccountDir, resolveConfigDir, suggestUnusedAccountDir } from './account-env';
+import { startSystemStats } from './system-stats';
 import { setupGitBranch } from './git-branch';
 import { setupGitCommit } from './git-commit';
 import { setupGitConflicts } from './git-conflicts';
 import { setupTaskSummary } from './task-summary';
-import { listSessionHistory, deleteSessionHistory } from './session-history';
-import { getDashboardStats, getUsageStats } from './usage-stats';
-import { detectInstalledClis, listKnownClis } from './cli-detect';
 import { cliInstallerService, setupCliInstaller } from './cli-installer';
+import { setupCliUpdates } from './cli-updates';
 import { setupWorkspaceStore } from './workspace-store';
 import { registerMusicScheme, setupMusicLibrary } from './music-library';
-import { allowPreviewFilePaths, isImageExtension, setupFilePreview } from './file-preview';
+import { registerMediaPreviewScheme, setupMediaPreview } from './media-preview';
+import { registerHtmlPreviewScheme, setupHtmlPreview } from './html-preview';
+import { setupFilePreview } from './file-preview';
 import { setupProjectTree } from './project-tree';
+import { setupProjectEntryOps } from './project-entry-ops';
 import { setupProjectCreate } from './project-create';
 import { registerBackgroundScheme, setupWorkspaceBackground } from './workspace-background';
 import { bindWindowState, loadWindowState, WindowStateTracker } from './window-state';
-import { getLanguage, setLanguage, t } from './i18n';
-import { quoteTerminalPath } from '../shared/paths';
-import { encodeBgraToPng } from './png-encode';
+import { t } from './i18n';
+import { setupAppIpc } from './app-ipc';
+import { setupTerminal } from './terminal-ipc';
+import { setupQuota } from './quota-ipc';
+import { cleanupPastedImages, setupClipboard } from './clipboard-ipc';
+import { setupShell } from './shell-ipc';
+import { setupScreenshot } from './screenshot-ipc';
 import { startDiagnostics, timed, watchWindow } from './diagnostics';
-import { setupUpdater, updaterService } from './updater';
+import { setupUpdater } from './updater';
 
 registerMusicScheme();
+registerMediaPreviewScheme();
+registerHtmlPreviewScheme();
 registerBackgroundScheme();
 
 const __filename = fileURLToPath(import.meta.url);
@@ -42,7 +47,8 @@ let windowStateTracker: WindowStateTracker | null = null;
 let appQuitting = false;
 
 function showMainWindow() {
-  if (!mainWindow || mainWindow.isDestroyed()) return;
+  // 退出收尾期间（等待 PTY worker 结束）不再把窗口重新显示出来
+  if (appQuitting || !mainWindow || mainWindow.isDestroyed()) return;
   if (mainWindow.isMinimized()) mainWindow.restore();
   if (!mainWindow.isVisible()) mainWindow.show();
   mainWindow.focus();
@@ -98,7 +104,11 @@ function createWindow() {
   // 应用只有一个页面：文件拖到终端以外的区域时 Chromium 会把窗口导航到该文件，整个界面被替换。
   // 一律拦截页面跳转（重新加载不经过 will-navigate，不受影响），新窗口也不打开（链接由 shell:open-external 处理）
   mainWindow.webContents.on('will-navigate', (event) => event.preventDefault());
-  mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  // 应用内不开新窗口；Markdown 预览里点击的 http(s) 外链交给系统浏览器打开
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:\/\//i.test(url)) void shell.openExternal(url).catch(() => {});
+    return { action: 'deny' };
+  });
 
   mainWindow.on('maximize', () => mainWindow?.webContents.send('window:maximized-change', true));
   mainWindow.on('unmaximize', () => mainWindow?.webContents.send('window:maximized-change', false));
@@ -150,6 +160,21 @@ function createWindow() {
   } else {
     mainWindow.loadFile(path.join(__dirname, '../../dist/index.html'));
   }
+
+  // 渲染进程崩溃或被结束时自动重载界面：PTY 会话在主进程里继续运行，重载后 terminal:create 会接回现有会话与缓冲区。
+  // 1 分钟内最多重载 3 次，避免页面一加载就崩溃时无限循环
+  const rendererReloads: number[] = [];
+  mainWindow.webContents.on('render-process-gone', (_event, details) => {
+    const win = mainWindow;
+    if (details.reason === 'clean-exit' || appQuitting || !win || win.isDestroyed()) return;
+    const now = Date.now();
+    while (rendererReloads.length > 0 && now - rendererReloads[0] > 60_000) rendererReloads.shift();
+    if (rendererReloads.length >= 3) return;
+    rendererReloads.push(now);
+    setTimeout(() => {
+      if (!win.isDestroyed() && !appQuitting) win.webContents.reload();
+    }, 500);
+  });
 
   // 还有终端进程在运行时，关闭窗口先交给界面确认，避免误关丢掉所有 CLI 会话
   let closeConfirmed = false;
@@ -233,7 +258,7 @@ function createWindow() {
     stopSystemStats = null;
     quotaService.stopPolling();
     cliInstallerService.cancel();
-    ptyManager.destroyAll();
+    void ptyManager.destroyAll();
   });
 }
 
@@ -242,272 +267,29 @@ function setupIPC() {
   setupWorkspaceStore();
   setupWorkspaceBackground(() => mainWindow);
   setupMusicLibrary(() => mainWindow);
+  setupMediaPreview();
+  setupHtmlPreview();
   setupFilePreview();
   setupProjectTree();
+  setupProjectEntryOps();
   setupProjectCreate();
   setupGitBranch();
   setupGitCommit();
   setupGitConflicts();
   setupTaskSummary();
   setupCliInstaller(() => mainWindow);
+  setupCliUpdates();
   setupUpdater(() => mainWindow, () => {
     appQuitting = true;
     cliInstallerService.cancel();
-    ptyManager.destroyAll();
+    return ptyManager.destroyAll();
   });
-  ipcMain.handle('history:list', (_event, accounts) => listSessionHistory(Array.isArray(accounts) ? accounts : []));
-  ipcMain.handle('history:delete', (_event, items) => deleteSessionHistory(Array.isArray(items) ? items : []));
-  ipcMain.handle('usage:stats', (_event, accounts) => getUsageStats(accounts));
-  ipcMain.handle('dashboard:stats', (_event, accounts) => getDashboardStats(accounts));
-  ipcMain.handle('app:set-language', (_event, language) => {
-    const before = getLanguage();
-    setLanguage(language);
-    // 额度提示等文案已按旧语言缓存，语言变化后立即重新读取一次
-    if (getLanguage() !== before) {
-      void quotaService.refreshAllQuotas(true);
-      updaterService.refreshLocalizedNotes();
-    }
-  });
-  ipcMain.on('app:home-dir', (event) => { event.returnValue = app.getPath('home'); });
-  ipcMain.on('app:default-account-dirs', (event) => { event.returnValue = getDefaultAccountDirs(); });
-  ipcMain.handle('cli:known', () => listKnownClis());
-  ipcMain.handle('cli:detect', (_event, custom, refreshPath) => detectInstalledClis(Array.isArray(custom) ? custom : [], { refreshPath: refreshPath === true }));
-  ipcMain.handle('window:is-maximized', () => mainWindow?.isMaximized() ?? false);
-  ipcMain.handle('workspace:select-directory', async (_event, currentPath?: string, customTitle?: string) => {
-    if (!mainWindow) return null;
-    const resolved = resolveConfigDir(currentPath);
-    let defaultPath = app.getPath('home');
-    if (resolved) {
-      if (fs.existsSync(resolved)) {
-        defaultPath = resolved;
-      } else {
-        const parent = path.dirname(resolved);
-        if (parent && fs.existsSync(parent)) defaultPath = parent;
-      }
-    }
-    const dialogTitle = typeof customTitle === 'string' && customTitle.trim() ? customTitle.trim() : t('选择工作目录');
-    const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow, {
-      title: dialogTitle,
-      defaultPath,
-      properties: ['openDirectory'],
-    });
-    return canceled ? null : filePaths[0] || null;
-  });
-
-  ipcMain.handle('terminal:create', async (_event, options) => {
-    return ptyManager.createSession(options);
-  });
-
-  ipcMain.handle('terminal:get-buffer', async (_event, { id }) => {
-    return ptyManager.getSessionBuffer(id);
-  });
-
-  ipcMain.handle('terminal:get-snapshot', async (_event, { id }) => {
-    return ptyManager.getSessionSnapshot(id);
-  });
-  ipcMain.handle('terminal:shell-activity', (_event, ids: unknown) =>
-    Array.isArray(ids) ? ptyManager.getSessionShellActivity(ids) : null);
-
-  ipcMain.on('terminal:acknowledge', (_event, { id, seq }) => ptyManager.acknowledge(id, seq));
-
-  ipcMain.handle('terminal:write', async (_event, { id, data }) => ptyManager.writeSession(id, data));
-
-  ipcMain.handle('terminal:resize', async (_event, { id, cols, rows }) => {
-    ptyManager.resizeSession(id, cols, rows);
-  });
-
-  ipcMain.handle('terminal:kill', async (_event, { id }) => {
-    ptyManager.killSession(id);
-  });
-
-  ipcMain.handle('terminal:restart', async (_event, payload) => {
-    const { id, ...freshOptions } = payload || {};
-    return ptyManager.restartSession(id, freshOptions);
-  });
-
-  ipcMain.handle('terminal:clear-buffer', async (_event, { id }) => {
-    ptyManager.clearSessionBuffer(id);
-    return true;
-  });
-
-  ipcMain.on('system:set-stats-enabled', (_event, enabled: unknown) => {
-    setSystemStatsEnabled(enabled !== false);
-  });
-
-  ipcMain.on('terminal:set-active', (_event, id: unknown, cliId?: unknown) => {
-    ptyManager.setActiveSession(typeof id === 'string' && id ? id : null);
-    quotaService.setActiveCli(typeof cliId === 'string' && cliId ? cliId : null);
-  });
-
-  ipcMain.handle('quota:get', async (_event, cliId?: string) => {
-    return quotaService.getQuota(cliId);
-  });
-
-  ipcMain.handle('quota:get-all', async () => {
-    return quotaService.getAllQuotas();
-  });
-
-  ipcMain.handle('quota:refresh', async (_event, cliId?: string) => {
-    return quotaService.refreshQuota(cliId);
-  });
-
-  // 窗口控件覆盖层与窗口底色随主题变色并持久化；只接受 #rrggbb 与合理的高度
-  ipcMain.on('window:set-title-bar-overlay', (_event, opts: { color?: unknown; symbolColor?: unknown; height?: unknown; backgroundColor?: unknown }) => {
-    const hex = /^#[0-9a-f]{6}$/i;
-    if (typeof opts?.color !== 'string' || !hex.test(opts.color) || typeof opts.symbolColor !== 'string' || !hex.test(opts.symbolColor)) return;
-    const height = typeof opts.height === 'number' && opts.height >= 24 && opts.height <= 80 ? Math.round(opts.height) : 44;
-    const backgroundColor = typeof opts.backgroundColor === 'string' && hex.test(opts.backgroundColor) ? opts.backgroundColor : undefined;
-    try { mainWindow?.setTitleBarOverlay({ color: opts.color, symbolColor: opts.symbolColor, height }); } catch {}
-    if (backgroundColor) {
-      try { mainWindow?.setBackgroundColor(backgroundColor); } catch {}
-    }
-    windowStateTracker?.updateAppearance({ color: opts.color, symbolColor: opts.symbolColor, height, backgroundColor });
-  });
-
-  ipcMain.handle('account:login-status', (_event, account) => checkAccountLogin(account));
-  ipcMain.handle('account:suggest-dir', (_event, cliId, usedDirs) => suggestUnusedAccountDir(cliId, usedDirs));
-  ipcMain.handle('account:inspect-dir', (_event, dir) => inspectAccountDir(dir));
-
-  // 多账号：渲染进程同步账号列表，额度服务按各账号的配置目录单独读取
-  ipcMain.handle('quota:set-accounts', async (_event, accounts: Array<{ key: string; cliId: string; configDir: string }>) => {
-    quotaService.setAccounts(Array.isArray(accounts) ? accounts : []);
-  });
-
-  // 读取剪贴板内容（支持纯文本含空白缩进、复制文件转路径，以及图片自动存盘返回临时路径）
-  let pasteSeq = 0;
-  ipcMain.handle('clipboard:read-paste-content', async () => {
-    try {
-      // 1. 优先读取纯文本（保留纯空格、缩进或换行文本，不再用 trim() 丢弃）
-      const text = clipboard.readText();
-      if (text && text.length > 0) {
-        return { type: 'text', content: text };
-      }
-
-      // 2. 复制的是文件（资源管理器、微信等常以文件形式放图片）：readText / readImage 都为空，
-      //    改读 FileNameW 拿到路径，与拖拽文件的行为一致；若是图片则同步登记至预览白名单
-      const fileNameW = clipboard.readBuffer('FileNameW');
-      if (fileNameW.length > 0) {
-        const filePath = fileNameW.toString('utf16le').replace(/\0+$/, '');
-        if (filePath) {
-          try {
-            await fs.promises.access(filePath);
-            if (isImageExtension(filePath)) {
-              await allowPreviewFilePaths([filePath]);
-            }
-            return { type: 'file-path', content: quoteTerminalPath(filePath) };
-          } catch {}
-        }
-      }
-
-      // 3. 检查剪贴板是否含有位图（如截图、复制的图像）
-      // 先看格式再读取，纯文本粘贴不碰位图；PNG 编码放到 worker，主线程只取原始像素（BGRA）
-      const img = clipboard.availableFormats().some((format) => format.startsWith('image/')) ? clipboard.readImage() : null;
-      if (img && !img.isEmpty()) {
-        const { width, height } = img.getSize();
-        const pngBuffer = await encodeBgraToPng(img.toBitmap(), width, height).catch(() => img.toPNG());
-        const tempDir = path.join(app.getPath('temp'), 'OneAI_Images');
-        await fs.promises.mkdir(tempDir, { recursive: true });
-        pasteSeq = (pasteSeq + 1) % 10000;
-        const filename = pasteSeq === 1 ? `paste_${Date.now()}.png` : `paste_${Date.now()}_${pasteSeq}.png`;
-        const fullPath = path.join(tempDir, filename);
-        await fs.promises.writeFile(fullPath, pngBuffer);
-        return { type: 'image-path', content: quoteTerminalPath(fullPath) };
-      }
-    } catch (e) {
-      console.error('[OneAI] Error reading clipboard paste content:', e);
-    }
-    return { type: 'none', content: '' };
-  });
-
-  // 写入系统剪贴板纯文本
-  ipcMain.handle('clipboard:write-text', async (_event, text: string) => {
-    try {
-      if (typeof text === 'string') {
-        clipboard.writeText(text);
-        return true;
-      }
-    } catch (e) {
-      console.error('[OneAI] Error writing text to clipboard:', e);
-    }
-    return false;
-  });
-
-  // 在系统默认浏览器中打开外部超链接
-  ipcMain.handle('shell:open-external', async (_event, url: string) => {
-    try {
-      if (url && (url.startsWith('http://') || url.startsWith('https://') || url.startsWith('mailto:'))) {
-        await shell.openExternal(url);
-        return true;
-      }
-    } catch (e) {
-      console.error('[OneAI] Error opening external URL:', e);
-    }
-    return false;
-  });
-
-  // 在资源管理器中打开任务的工作目录；只接受已存在的文件夹
-  ipcMain.handle('shell:open-directory', async (_event, dir: string) => {
-    try {
-      if (typeof dir === 'string' && (await fs.promises.stat(dir)).isDirectory()) {
-        return (await shell.openPath(dir)) === '';
-      }
-    } catch {
-      // 目录不存在或无法访问
-    }
-    return false;
-  });
-
-  // 在系统资源管理器中定位并选中指定文件或文件夹
-  ipcMain.handle('shell:reveal-in-explorer', async (_event, targetPath: string) => {
-    try {
-      if (typeof targetPath === 'string' && targetPath.trim()) {
-        const resolved = path.resolve(targetPath);
-        await fs.promises.lstat(resolved);
-        shell.showItemInFolder(resolved);
-        return true;
-      }
-    } catch {}
-    return false;
-  });
-
-  // 弹出保存文件对话框，将终端完整日志存盘
-  ipcMain.handle('dialog:save-log-file', async (_event, { defaultName, content }: { defaultName: string; content: string }) => {
-    try {
-      if (!mainWindow) return { success: false, error: 'No main window' };
-      const { canceled, filePath } = await dialog.showSaveDialog(mainWindow, {
-        title: t('导出终端会话完整日志'),
-        defaultPath: defaultName || `terminal-log-${Date.now()}.txt`,
-        filters: [
-          { name: t('Markdown 文档 (*.md)'), extensions: ['md'] },
-          { name: t('文本文件 (*.txt)'), extensions: ['txt'] },
-          { name: t('所有文件 (*.*)'), extensions: ['*'] },
-        ],
-      });
-      if (canceled || !filePath) {
-        return { success: false, canceled: true };
-      }
-      await fs.promises.writeFile(filePath, content, 'utf-8');
-      return { success: true, filePath };
-    } catch (e: any) {
-      console.error('[OneAI] Error saving log file:', e);
-      return { success: false, error: e?.message || String(e) };
-    }
-  });
-}
-
-/** 粘贴截图时存入临时目录的 paste_<时间戳>.png 只在粘贴当下有用：启动时删掉 7 天前的，只动这个命名格式的文件 */
-async function cleanupPastedImages(): Promise<void> {
-  const dir = path.join(app.getPath('temp'), 'OneAI_Images');
-  const cutoff = Date.now() - 7 * 24 * 3600_000;
-  let names: string[];
-  try { names = await fs.promises.readdir(dir); } catch { return; }
-  for (const name of names) {
-    if (!/^paste_\d+(?:_\d+)?\.png$/.test(name)) continue;
-    const file = path.join(dir, name);
-    try {
-      if ((await fs.promises.stat(file)).mtimeMs < cutoff) await fs.promises.unlink(file);
-    } catch { /* 文件正被占用或已删除时跳过 */ }
-  }
+  setupAppIpc({ getWindow: () => mainWindow, getWindowStateTracker: () => windowStateTracker });
+  setupTerminal();
+  setupQuota();
+  setupClipboard();
+  setupScreenshot();
+  setupShell(() => mainWindow);
 }
 
 // 只允许一个实例：第二个实例拿不到 localStorage 的数据库锁，会读到空设置而重新弹出首次引导（语言、主题都像被重置），
@@ -534,17 +316,28 @@ app.whenReady().then(() => {
   });
 });
 
-app.on('before-quit', () => {
+let ptyShutdownComplete = false;
+app.on('before-quit', (event) => {
   appQuitting = true;
   // localStorage（设置、引导状态）由 Chromium 延迟写盘，退出前主动刷盘，避免最近的改动丢失
   try { session.defaultSession.flushStorageData(); } catch {}
   quotaService.stopPolling();
-  ptyManager.destroyAll();
+  if (ptyShutdownComplete) return;
+  // PTY worker 需要约 1.5 秒收尾（并行结束进程树并等待 node-pty 排空）。先隐藏窗口并推迟退出，
+  // 收尾期间主线程保持响应，完成后再真正退出，避免整个进程同步卡住
+  event.preventDefault();
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (!win.isDestroyed()) win.hide();
+  }
+  void ptyManager.destroyAll().finally(() => {
+    ptyShutdownComplete = true;
+    app.quit();
+  });
 });
 
 app.on('window-all-closed', () => {
   quotaService.stopPolling();
-  ptyManager.destroyAll();
+  void ptyManager.destroyAll();
   if (process.platform !== 'darwin') {
     app.quit();
   }

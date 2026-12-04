@@ -36,6 +36,8 @@ export interface TrendBucket {
   cost: number;
   sessions: number;
   byCli: Partial<Record<UsageCli, { tokens: number; cost: number; sessions: number }>>;
+  /** 按月分桶时，区间只覆盖了这个月的一部分（滚动 365 天的第一个月） */
+  partial?: true;
 }
 
 export interface BreakdownItem {
@@ -88,6 +90,9 @@ export interface DashboardViewModel {
   cacheSampleCoveragePct: number;
   comparison: {
     comparable: boolean;
+    /** 不可比的原因：partial-day 表示「今天」尚未结束，与昨天全天比较没有意义 */
+    reason?: 'partial-day';
+    /** 上一周期用量；其最后一天按今天已过去的比例折算，使两期进度一致 */
     prevTokens: number;
     deltaPct: number | null;
   };
@@ -215,6 +220,9 @@ export function computeDashboardView(
   unknownProjectLabel = '未记录项目',
 ): DashboardViewModel {
   const todayStr = dateKeyFromDate(new Date(now));
+  // 今天已过去的比例：当前区间的今天只有部分数据，上一周期对应的最后一天按同一比例折算
+  const todayStart = parseLocalDate(todayStr).getTime();
+  const dayFraction = Math.min(1, Math.max(0, (now - todayStart) / 86_400_000));
 
   const sessionMap = new Map<number, DashboardSessionMeta>();
   for (const s of stats.sessions) sessionMap.set(s.id, s);
@@ -328,7 +336,7 @@ export function computeDashboardView(
 
     // 上一周期累计 Token（用于环比）
     if (prevStart && prevEnd && r.date >= prevStart && r.date <= prevEnd) {
-      prevTokens += tok;
+      prevTokens += r.date === prevEnd ? tok * dayFraction : tok;
     }
 
     if (r.date < startDate || r.date > endDate) continue;
@@ -423,8 +431,8 @@ export function computeDashboardView(
       aggAccount.set(ak, cur);
     }
 
-    // 模型明细行
-    const mdKey = `${sess.cliId}:${sess.accountId}\t${r.model}`;
+    // 模型明细行：与 Top 5 一样按模型 id 分组，不同 id 同一显示名时不会被合成一行
+    const mdKey = `${sess.cliId}:${sess.accountId}\t${r.modelId ?? r.model}`;
     let md = modelDetailMap.get(mdKey);
     if (!md) {
       md = {
@@ -523,8 +531,10 @@ export function computeDashboardView(
     else if (!earliestDate || d < earliestDate) rangeMissingDays += 1;
   }
 
-  // 同比 / 环比：仅当数据最早日期覆盖到上一周期起始日且上期 Token > 0 时才可比
-  const comparable = Boolean(prevStart && prevEnd && earliestDate && earliestDate <= prevStart && prevTokens > 0);
+  // 同比 / 环比：仅当数据最早日期覆盖到上一周期起始日且上期 Token > 0 时才可比；
+  // 「今天」只有半天数据，按比例折算昨天也会被作息时间带偏，所以不比较
+  const partialDay = filter.range === 'today';
+  const comparable = !partialDay && Boolean(prevStart && prevEnd && earliestDate && earliestDate <= prevStart && prevTokens > 0);
   const deltaPct = comparable ? ((totalTokens - prevTokens) / prevTokens) * 100 : null;
 
   // KPI 卡片 1 的迷你趋势柱（最多 16 柱）
@@ -552,6 +562,7 @@ export function computeDashboardView(
       cost: b.cost,
       sessions: b.sessions.size,
       byCli,
+      ...(filter.range === 'overview' && b.key === startDate.slice(0, 7) && !startDate.endsWith('-01') ? { partial: true as const } : {}),
     };
   });
 
@@ -663,6 +674,7 @@ export function computeDashboardView(
     cacheSampleCoveragePct: totalTokens > 0 ? (validCacheSampleTokens / totalTokens) * 100 : 0,
     comparison: {
       comparable,
+      ...(partialDay ? { reason: 'partial-day' as const } : {}),
       prevTokens,
       deltaPct,
     },
@@ -687,4 +699,45 @@ export function computeDashboardView(
     modelRows,
     maxModelTokens: Math.max(0, ...modelRows.map((m) => m.tokens)),
   };
+}
+
+type FacetKey = 'cli' | 'project' | 'account';
+
+/** 会话是否符合筛选（skip 指定的那一维不参与判断，用来求这一维还能选什么） */
+function sessionPasses(s: DashboardSessionMeta, filter: DashboardFilter, skip: FacetKey): boolean {
+  if (skip !== 'cli' && filter.cliId !== 'all' && s.cliId !== filter.cliId) return false;
+  if (skip !== 'project' && filter.projectKey !== 'all' && s.project !== filter.projectKey) return false;
+  if (skip !== 'account' && filter.accountKey !== 'all' && `${s.cliId}:${s.accountId}` !== filter.accountKey) return false;
+  return true;
+}
+
+/** 联动筛选：项目与账号下拉只列出与其他已选条件同时存在的选项，避免选出必然为空的组合 */
+export function dashboardFilterOptions(stats: DashboardStats, filter: DashboardFilter): {
+  projectKeys: Set<string>;
+  accountKeys: Set<string>;
+} {
+  const projectKeys = new Set<string>();
+  const accountKeys = new Set<string>();
+  for (const s of stats.sessions) {
+    if (s.project && sessionPasses(s, filter, 'project')) projectKeys.add(s.project);
+    if (sessionPasses(s, filter, 'account')) accountKeys.add(`${s.cliId}:${s.accountId}`);
+  }
+  return { projectKeys, accountKeys };
+}
+
+/**
+ * 应用一次筛选变更后，清掉与新条件矛盾、且这次没有被改动的项目 / 账号 / 模型筛选，
+ * 让刚选的条件优先生效，而不是让整页变成空白。
+ */
+export function reconcileDashboardFilter(stats: DashboardStats | null, prev: DashboardFilter, next: DashboardFilter): DashboardFilter {
+  if (!stats) return next;
+  const result = { ...next };
+  if (result.projectKey !== 'all' && result.projectKey === prev.projectKey
+    && !dashboardFilterOptions(stats, result).projectKeys.has(result.projectKey)) result.projectKey = 'all';
+  if (result.accountKey !== 'all' && result.accountKey === prev.accountKey
+    && !dashboardFilterOptions(stats, result).accountKeys.has(result.accountKey)) result.accountKey = 'all';
+  if (result.modelKey && result.modelKey === prev.modelKey && result.cliId !== 'all' && !result.modelKey.startsWith(`${result.cliId}:`)) {
+    result.modelKey = undefined;
+  }
+  return result;
 }

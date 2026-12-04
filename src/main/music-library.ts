@@ -4,7 +4,7 @@ import path from 'node:path';
 import { isSamePath } from './fs-utils';
 import { t } from './i18n';
 
-const AUDIO_MIME: Record<string, string> = {
+export const AUDIO_MIME: Record<string, string> = {
   '.mp3': 'audio/mpeg',
   '.wav': 'audio/wav',
   '.ogg': 'audio/ogg',
@@ -151,6 +151,15 @@ export async function serveMusicTrack(request: Request): Promise<Response> {
     const fileParam = new URL(request.url).searchParams.get('file') ?? '';
     const allowed = await resolveAllowedTrack(fileParam);
     if (!allowed) return new Response(null, { status: 403 });
+    return serveFileRange(request, allowed);
+  } catch {
+    return new Response(null, { status: 404 });
+  }
+}
+
+/** 按 HTTP Range 流式返回本地文件（音乐播放器与文件预览里的音视频共用），支持拖动进度 */
+export function serveFileRange(request: Request, allowed: { path: string; size: number; mime: string }): Response {
+  try {
     const baseHeaders: Record<string, string> = {
       'Content-Type': allowed.mime,
       'Accept-Ranges': 'bytes',

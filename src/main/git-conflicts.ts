@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process';
+import { execFile } from './exec-worker';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { ipcMain } from 'electron';

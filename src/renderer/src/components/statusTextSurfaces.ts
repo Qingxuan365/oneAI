@@ -266,3 +266,14 @@ export function readStatusTextSurfaces(now: number): readonly StatusTextSurface[
 export function invalidateStatusTextSurfaces() {
   nextRefresh = 0;
 }
+
+/**
+ * 雨雪共用的阵风：按时间平滑起伏的 -1 ~ 1。几个互不公约的慢频率叠加，避免肉眼可见的周期；
+ * 再乘一个更慢的「起风」包络，形成平静一阵、起风一阵的节奏。只依赖时间，雨和雪同一时刻风向一致。
+ */
+export function ambientGust(nowMs: number): number {
+  const t = nowMs / 1000;
+  const base = Math.sin(t * 0.21) * 0.55 + Math.sin(t * 0.083 + 1.3) * 0.3 + Math.sin(t * 0.47 + 2.1) * 0.15;
+  const swell = 0.45 + 0.55 * Math.max(0, Math.sin(t * 0.057 + 0.6));
+  return Math.max(-1, Math.min(1, base * swell * 1.25));
+}

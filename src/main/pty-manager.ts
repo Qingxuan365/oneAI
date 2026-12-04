@@ -2,7 +2,8 @@ import { spawnPty, shutdownPtyWorker, PtyProcess } from './pty-worker';
 import { BrowserWindow } from 'electron';
 import * as os from 'node:os';
 import fs from 'node:fs';
-import { execFile, execFileSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
+import { execFile } from './exec-worker';
 import { buildAccountEnv, mergeProcessEnv, SessionAccount } from './account-env';
 import { setBoundedMap } from './fs-utils';
 import { SessionCreateResult, SessionSnapshot } from '../shared/types';
@@ -14,7 +15,7 @@ export interface CreateSessionOptions {
   command?: string;
   cwd?: string;
   shell?: boolean; // 自定义 CLI：整条命令交给 PowerShell 解析，兼容 .cmd / .ps1 启动器与带参数的命令
-  account?: SessionAccount; // 多账号：按账号的配置目录注入 CODEX_HOME / CLAUDE_CONFIG_DIR / KIMI_CODE_HOME；重启时同步最新配置
+  account?: SessionAccount; // 多账号：按账号的配置目录注入 CODEX_HOME / CLAUDE_CONFIG_DIR / KIMI_CODE_HOME / GROK_HOME；重启时同步最新配置
   cols?: number;
   rows?: number;
 }
@@ -277,10 +278,12 @@ export class PtyManager {
       }
 
       let accountEnv: Record<string, string> = {};
+      let accountUnset: string[] = [];
       if (resolvedOptions.account) {
         const built = buildAccountEnv(resolvedOptions.account);
         if ('error' in built) return { success: false, error: built.error };
         accountEnv = built.env;
+        accountUnset = built.unset;
       }
 
       let file = defaultShell;
@@ -341,6 +344,11 @@ export class PtyManager {
         file = rawCommand;
       }
 
+      // 非默认账号：不加载 PowerShell 配置文件，避免 $PROFILE 里的 CODEX_HOME / API Key 等设置覆盖账号环境
+      if (resolvedOptions.account && /^(?:powershell|pwsh)(?:\.exe)?$/i.test(file) && !args.some((arg) => /^-NoProfile$/i.test(arg))) {
+        args = ['-NoProfile', ...args];
+      }
+
       console.log(`[PTY] Spawning session ${id}: file=${file}, args=${JSON.stringify(args)}, cwd=${workDir}`);
 
       if (this.generations.get(id) !== generation) return { success: false, error: t('终端创建已取消') };
@@ -353,7 +361,7 @@ export class PtyManager {
           ...accountEnv,
           TERM: 'xterm-256color',
           COLORTERM: 'truecolor',
-        }),
+        }, undefined, accountUnset),
         useConpty: isWindows,
         // Pi 在开启原始输入前就写入鼠标追踪序列，系统自带 ConPTY 会吞掉这类序列，导致滚轮无法滚动 Pi 的全屏视窗；
         // node-pty 自带的 conpty.dll（OpenConsole）会原样透传，因此仅 Pi 会话使用它。
@@ -486,7 +494,8 @@ export class PtyManager {
     return this.createSession(merged);
   }
 
-  public destroyAll() {
+  /** 结束全部会话；返回的 Promise 在共享 PTY worker 收尾后完成，退出流程据此延后真正退出 */
+  public destroyAll(): Promise<void> {
     terminalShellReader.dispose();
     this.generations.clear();
     this.starting.clear();
@@ -501,7 +510,7 @@ export class PtyManager {
     this.sessionSeq.clear();
     this.acknowledged.clear();
     this.consumers.clear();
-    shutdownPtyWorker();
+    return shutdownPtyWorker();
   }
 }
 

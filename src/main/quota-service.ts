@@ -3,8 +3,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import https from 'node:https';
-import { execFile } from 'node:child_process';
-import { DEFAULT_CODEX_HOME, isAccountCli, resolveConfigDir, AccountCliId } from './account-env';
+import { execFile } from './exec-worker';
+import { DEFAULT_CODEX_HOME, getDefaultAccountDirs, isAccountCli, resolveConfigDir, AccountCliId } from './account-env';
 import { isSamePath, normalizePathKey, readSlice, readZstTail, setBoundedMap } from './fs-utils';
 import type { QuotaData, QuotaGroupSnapshot, TaskSessionUsage } from '../shared/types';
 import { getLanguage, t } from './i18n';
@@ -504,6 +504,7 @@ export class QuotaService {
       kimi: 'config.toml',
       codex: 'config.toml',
       claude: 'settings.json',
+      grok: 'config.toml',
     };
     for (const [key, entry] of this.accountWatchers) {
       const current = this.accounts.get(key);
@@ -682,7 +683,7 @@ export class QuotaService {
           data = await this.fetchAgyQuota(forceUsage);
           break;
         case 'grok':
-          data = await this.fetchGrokQuota();
+          data = await this.fetchGrokQuota(account?.dir);
           break;
         case 'terminal':
           data = this.buildTerminalQuota();
@@ -789,11 +790,12 @@ export class QuotaService {
     return { model: modelId ? formatClaudeModel(modelId) : '', effort };
   }
 
-  public async getGrokInfo(): Promise<{ model: string; effort?: string }> {
+  /** home 为该账号的 GROK_HOME，缺省为默认账号目录 */
+  public async getGrokInfo(home: string = getDefaultAccountDirs().grok): Promise<{ model: string; effort?: string }> {
     let effort: string | undefined = undefined;
 
     // 1. 优先读取 ~/.grok/config.toml 中用户的自定义配置与推理等级
-    const grokConfig = path.join(os.homedir(), '.grok', 'config.toml');
+    const grokConfig = path.join(home, 'config.toml');
     let configDefaultModel: string | undefined = undefined;
     if (await exists(grokConfig)) {
       try {
@@ -811,7 +813,7 @@ export class QuotaService {
     }
 
     // 2. 读取 ~/.grok/settings_cache.json
-    const grokSettings = path.join(os.homedir(), '.grok', 'settings_cache.json');
+    const grokSettings = path.join(home, 'settings_cache.json');
     let defaultModelId = configDefaultModel || '';
     if (await exists(grokSettings)) {
       try {
@@ -828,7 +830,7 @@ export class QuotaService {
     defaultModelId = process.env.XAI_MODEL || process.env.GROK_MODEL || defaultModelId;
     let model = defaultModelId;
     // 3. 查看 models_cache.json 获取友好名称与兜底 reasoning_effort
-    const modelsCache = path.join(os.homedir(), '.grok', 'models_cache.json');
+    const modelsCache = path.join(home, 'models_cache.json');
     if (defaultModelId && await exists(modelsCache)) {
       try {
         const mc = JSON.parse(await fs.promises.readFile(modelsCache, 'utf8'));
@@ -1787,9 +1789,9 @@ export class QuotaService {
     });
   }
 
-  private async fetchGrokQuota(): Promise<QuotaData> {
+  private async fetchGrokQuota(home?: string): Promise<QuotaData> {
     try {
-      const grokInfo = await this.getGrokInfo();
+      const grokInfo = await this.getGrokInfo(home);
       return {
         cliId: 'grok',
         cliName: 'Grok Build',

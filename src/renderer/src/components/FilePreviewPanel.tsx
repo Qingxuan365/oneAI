@@ -3,6 +3,16 @@ import { CaseSensitive, ChevronDown, ChevronUp, Pencil, RefreshCw, Save, Search,
 import { FilePreviewChangeHunk, FilePreviewResult } from '../types';
 import { ConfirmDialog } from './ConfirmDialog';
 import { PreviewMinimap } from './PreviewMinimap';
+import { MediaPreview } from './MediaPreview';
+import { ArchivePreview } from './ArchivePreview';
+import { PreviewErrorBoundary } from './PreviewErrorBoundary';
+import { MarkdownPreview } from './MarkdownPreview';
+import { DataTable } from './DataTable';
+import { DeckPreview, SheetPreview } from './OfficePreview';
+import { DocumentPreview } from './DocumentPreview';
+import { ExternalOpenNotice } from './ExternalOpenNotice';
+import { renderKindOf, renderModeLabels } from '../previewViewMode';
+import { delimiterOf, parseDelimited, MAX_TABLE_COLS, MAX_TABLE_ROWS } from '../delimitedText';
 import { t } from '../i18n';
 import { highlightPreview } from '../previewHighlight';
 
@@ -43,6 +53,9 @@ const MIN_WIDTH = 280;
 const MIN_TERMINAL_WIDTH = 320;
 const LARGE_PREVIEW_LINES = 400;
 const MAX_SEARCH_MATCHES = 5000;
+/** 行数超过这个值且没有语法高亮时按块渲染，每块 PREVIEW_CHUNK_LINES 行 */
+const PREVIEW_CHUNK_MIN_LINES = 5000;
+const PREVIEW_CHUNK_LINES = 1000;
 const LARGE_LINE_STYLE: React.CSSProperties = { contentVisibility: 'auto', containIntrinsicSize: 'auto 20px' };
 
 /** 在按行拆分的文本中查找所有非重叠关键词匹配，返回平铺列表与按行索引。 */
@@ -156,6 +169,8 @@ export const FilePreviewPanel: React.FC<FilePreviewPanelProps> = React.memo(({ c
   const [saveError, setSaveError] = useState('');
   const [pending, setPending] = useState<(() => void) | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
+  // HTML / Markdown / CSV 默认显示渲染效果，可切回源码；切到源码时页面 iframe 整个销毁，不在后台跑脚本
+  const [viewMode, setViewMode] = useState<'rendered' | 'source'>('rendered');
   const [searchQuery, setSearchQuery] = useState('');
   const [matchCase, setMatchCase] = useState(false);
   const [activeMatchIndex, setActiveMatchIndex] = useState(0);
@@ -190,7 +205,14 @@ export const FilePreviewPanel: React.FC<FilePreviewPanelProps> = React.memo(({ c
   const scrollRef = useRef<HTMLDivElement>(null);
   const textContent = useMemo(() => (result?.kind === 'text' ? result.content.replace(/\r\n?/g, '\n') : ''), [result]);
   const lines = useMemo(() => (result?.kind === 'text' ? textContent.split('\n') : []), [result, textContent]);
-  const highlightedLines = useMemo(() => (result?.kind === 'text' ? highlightPreview(textContent, result.path || filePath) : null), [result, textContent, filePath]);
+  const renderKind = renderKindOf(result, filePath);
+  const showRendered = Boolean(renderKind) && viewMode === 'rendered' && !editing;
+  // 渲染视图下不需要源码高亮，省掉大文件的分词开销
+  const highlightedLines = useMemo(() => (result?.kind === 'text' && !showRendered ? highlightPreview(textContent, result.path || filePath) : null), [result, textContent, filePath, showRendered]);
+  const table = useMemo(
+    () => (showRendered && renderKind === 'table' ? parseDelimited(textContent, delimiterOf(filePath, textContent)) : null),
+    [showRendered, renderKind, textContent, filePath],
+  );
   const changes = useMemo<FilePreviewChangeHunk[]>(() => (result?.kind === 'text' && result.changes ? result.changes : []), [result]);
 
   const { addedLines, deletedBeforeLine } = useMemo(() => {
@@ -210,7 +232,8 @@ export const FilePreviewPanel: React.FC<FilePreviewPanelProps> = React.memo(({ c
     return { addedLines: added, deletedBeforeLine: deleted };
   }, [changes]);
 
-  const editable = result?.kind === 'text' && /\.(md|markdown|txt)$/i.test(filePath) && !result.content.includes('\ufffd');
+  // 超过 1 MB 的文本只读预览，与主进程保存上限一致
+  const editable = result?.kind === 'text' && result.size <= 1024 * 1024 && /\.(md|markdown|txt)$/i.test(filePath) && !result.content.includes('\ufffd');
   const searchableLines = useMemo(
     () => (editable && editing && draft ? draft.content.replace(/\r\n?/g, '\n').split('\n') : lines),
     [editable, editing, draft, lines],
@@ -339,14 +362,43 @@ export const FilePreviewPanel: React.FC<FilePreviewPanelProps> = React.memo(({ c
     return tail;
   }, [deletedBeforeLine, lines.length]);
 
+  const pageUrl = result?.kind === 'text' ? result.pageUrl : undefined;
+  const externalNotice = (message: string) => <ExternalOpenNotice cwd={cwd} filePath={result?.path || filePath} message={message} />;
+
   let body: React.ReactNode = notice(t('读取中…'));
-  if (editable && editing && draft) {
+  if (showRendered && renderKind === 'markdown' && result?.kind === 'text') {
+    body = <MarkdownPreview key={reloadCount} source={draft?.content ?? result.content} baseUrl={pageUrl} name={name} />;
+  } else if (showRendered && table) {
+    const limits = [
+      table.truncatedRows ? t('只显示前 {shown} 行。', { shown: MAX_TABLE_ROWS }) : '',
+      table.truncatedCols ? t('只显示前 {shown} 列。', { shown: MAX_TABLE_COLS }) : '',
+    ].filter(Boolean).join(' ');
+    body = (
+      <div className="flex h-full min-h-0 flex-col" data-csv-preview>
+        {limits && <ExternalOpenNotice inline cwd={cwd} filePath={result?.path || filePath} message={limits} />}
+        <div className="min-h-0 flex-1">{table.rows.length > 0 ? <DataTable rows={table.rows} /> : notice(t('这个表格是空的。'))}</div>
+      </div>
+    );
+  } else if (showRendered && renderKind === 'html' && pageUrl) {
+    body = (
+      <iframe
+        key={`${pageUrl}|${reloadCount}`}
+        src={pageUrl}
+        title={t('页面预览：{name}', { name })}
+        // 不含 allow-same-origin / allow-top-navigation / allow-popups：页面拿不到 OneAI 接口，也不能跳走主窗口或弹窗
+        sandbox="allow-scripts allow-forms"
+        referrerPolicy="no-referrer"
+        className="html-preview-frame"
+        data-html-preview
+      />
+    );
+  } else if (editable && editing && draft) {
     body = <textarea ref={textareaRef} aria-label={t('编辑文件内容')} value={draft.content.replace(/\r\n/g, '\n')} disabled={saving}
       onChange={(event) => {
         const newline = draft.original.includes('\r\n') ? '\r\n' : '\n';
         const content = event.target.value.replace(/\r?\n/g, newline);
         setDrafts((old) => ({ ...old, [draftKey]: { ...draft, content } }));
-      }} spellCheck={false} className="h-full w-full resize-none bg-transparent p-3 font-mono text-xs leading-relaxed text-fg outline-none" />;
+      }} spellCheck={false} className="preview-code-size h-full w-full resize-none bg-transparent p-3 font-mono leading-relaxed text-fg outline-none" />;
   } else if (result?.kind === 'text') {
     const activeChangeUsesDeletedAnchor = Boolean(
       activeChange?.kind === 'delete' && activeChange.deletedLines && activeChange.deletedLines.length > 0,
@@ -372,50 +424,91 @@ export const FilePreviewPanel: React.FC<FilePreviewPanelProps> = React.memo(({ c
       ))
     );
 
-    body = (
-      <pre className="preview-code m-0 min-h-full select-text whitespace-pre-wrap break-all p-3 font-mono text-xs leading-relaxed text-fg">
-        {lines.map((text, index) => {
+    const renderLine = (text: string, index: number) => {
+      const lineNo = index + 1;
+      const isTarget = lineNo === line;
+      const isAdded = addedLines.has(lineNo);
+      const isActiveChangeAnchor = !activeChangeUsesDeletedAnchor && activeChange?.startLine === lineNo;
+      const isActiveSearchLine = activeMatch?.line === index;
+      const lineMatches = searchByLine.get(index);
+      const keepRendered = isTarget || isActiveChangeAnchor || isActiveSearchLine || Boolean(lineMatches?.length);
+      const lineClass = [
+        isAdded ? '-mx-3 border-l-2 border-success bg-success/15 pl-2.5 pr-3' : '',
+        isTarget ? (isAdded ? 'ring-1 ring-inset ring-accent/70' : 'bg-accent/20') : '',
+      ].filter(Boolean).join(' ') || undefined;
+      const setLineRef = (node: HTMLDivElement | null) => {
+        if (isTarget) targetLineRef.current = node;
+        if (isActiveChangeAnchor) activeChangeRef.current = node;
+        if (isActiveSearchLine) activeMatchLineRef.current = node;
+      };
+      const deletedBefore = deletedBeforeLine.get(lineNo);
+      return (
+        <React.Fragment key={index}>
+          {renderDeletedBlocks(deletedBefore, `b${lineNo}`)}
+          <div
+            ref={isTarget || isActiveChangeAnchor || isActiveSearchLine ? setLineRef : undefined}
+            data-preview-line={lineNo}
+            data-preview-added-line={isAdded ? 'true' : undefined}
+            style={isLargeFile && !keepRendered ? LARGE_LINE_STYLE : undefined}
+            className={lineClass}
+          >
+            {renderPreviewLine(text, highlightedLines?.[index], lineMatches, clampedMatchIndex)}
+          </div>
+        </React.Fragment>
+      );
+    };
+
+    // 超大的无高亮文件（如 1 MB 以上的日志、数据、打包产物）按块渲染：普通的块只是一个文本节点并由 content-visibility 跳过屏外布局，
+    // 含目标行、新增 / 删除标记、搜索命中或当前变更的块仍逐行渲染，保证跳转、搜索与差异标记照常工作
+    const renderChunks = () => {
+      const nodes: React.ReactNode[] = [];
+      for (let start = 0; start < lines.length; start += PREVIEW_CHUNK_LINES) {
+        const end = Math.min(lines.length, start + PREVIEW_CHUNK_LINES);
+        let special = false;
+        for (let index = start; index < end && !special; index++) {
           const lineNo = index + 1;
-          const isTarget = lineNo === line;
-          const isAdded = addedLines.has(lineNo);
-          const isActiveChangeAnchor = !activeChangeUsesDeletedAnchor && activeChange?.startLine === lineNo;
-          const isActiveSearchLine = activeMatch?.line === index;
-          const lineMatches = searchByLine.get(index);
-          const keepRendered = isTarget || isActiveChangeAnchor || isActiveSearchLine || Boolean(lineMatches?.length);
-          const lineClass = [
-            isAdded ? '-mx-3 border-l-2 border-success bg-success/15 pl-2.5 pr-3' : '',
-            isTarget ? (isAdded ? 'ring-1 ring-inset ring-accent/70' : 'bg-accent/20') : '',
-          ].filter(Boolean).join(' ') || undefined;
-          const setLineRef = (node: HTMLDivElement | null) => {
-            if (isTarget) targetLineRef.current = node;
-            if (isActiveChangeAnchor) activeChangeRef.current = node;
-            if (isActiveSearchLine) activeMatchLineRef.current = node;
-          };
-          const deletedBefore = deletedBeforeLine.get(lineNo);
-          return (
-            <React.Fragment key={index}>
-              {renderDeletedBlocks(deletedBefore, `b${lineNo}`)}
-              <div
-                ref={isTarget || isActiveChangeAnchor || isActiveSearchLine ? setLineRef : undefined}
-                data-preview-line={lineNo}
-                data-preview-added-line={isAdded ? 'true' : undefined}
-                style={isLargeFile && !keepRendered ? LARGE_LINE_STYLE : undefined}
-                className={lineClass}
-              >
-                {renderPreviewLine(text, highlightedLines?.[index], lineMatches, clampedMatchIndex)}
-              </div>
-            </React.Fragment>
+          special = lineNo === line || addedLines.has(lineNo) || deletedBeforeLine.has(lineNo) || searchByLine.has(index) || activeChange?.startLine === lineNo;
+        }
+        if (special) {
+          for (let index = start; index < end; index++) nodes.push(renderLine(lines[index], index));
+        } else {
+          nodes.push(
+            <div key={`chunk-${start}`} data-preview-chunk={start + 1} style={{ contentVisibility: 'auto', containIntrinsicSize: `auto ${(end - start) * 20}px` }}>
+              {lines.slice(start, end).join('\n')}
+              {/* 块末尾是空行时，pre-wrap 不会为结尾换行留出一行，补一个 <br> 保持行数一致（不影响 textContent） */}
+              {lines[end - 1] === '' && <br />}
+            </div>,
           );
-        })}
+        }
+      }
+      return nodes;
+    };
+
+    body = (
+      <pre className="preview-code preview-code-size m-0 min-h-full select-text whitespace-pre-wrap break-all p-3 font-mono leading-relaxed text-fg">
+        {!highlightedLines && lines.length > PREVIEW_CHUNK_MIN_LINES ? renderChunks() : lines.map(renderLine)}
         {renderDeletedBlocks(trailingDeletedBlocks, 'tail')}
       </pre>
     );
   } else if (result?.kind === 'image') {
     body = <div className="flex justify-center p-3"><img src={result.dataUrl} alt={name} className="max-w-full" /></div>;
+  } else if (result?.kind === 'video' || result?.kind === 'audio') {
+    body = <MediaPreview key={result.url} kind={result.kind} url={result.url} name={name} size={formatSize(result.size)} failedNotice={externalNotice} />;
+  } else if (result?.kind === 'pdf') {
+    // Chromium 内置 PDF 查看器：自带翻页、缩放、搜索与打印，按需读取文件
+    body = <iframe key={result.url + "|" + reloadCount} src={result.url} title={t('PDF 预览：{name}', { name })} className="pdf-preview-frame" data-pdf-preview />;
+  } else if (result?.kind === 'sheet') {
+    body = <SheetPreview key={result.path + "|" + reloadCount} cwd={cwd} filePath={result.path} workbook={result.workbook} />;
+  } else if (result?.kind === 'slides') {
+    body = <DeckPreview key={result.path + "|" + reloadCount} cwd={cwd} filePath={result.path} deck={result.deck} />;
+  } else if (result?.kind === 'document') {
+    body = <DocumentPreview key={result.path + "|" + reloadCount} cwd={cwd} filePath={result.path} document={result.document} />;
+  } else if (result?.kind === 'archive') {
+    body = <ArchivePreview key={result.path + ':' + result.size} archive={result.archive} formatSize={formatSize} />;
   } else if (result?.kind === 'binary') {
-    body = notice(t('二进制文件，不支持预览。'));
+    body = externalNotice(result.message || t('二进制文件，不支持预览。'));
   } else if (result?.kind === 'too-large') {
-    body = notice(t('文件过大（{size}），不支持预览。', { size: formatSize(result.size) }));
+    body = externalNotice(t('文件过大（{size}），超过预览上限 {limit}。', { size: formatSize(result.size), limit: formatSize(result.limit) }));
   } else if (result?.kind === 'error') {
     body = notice(result.message || t('读取失败'));
   }
@@ -426,14 +519,14 @@ export const FilePreviewPanel: React.FC<FilePreviewPanelProps> = React.memo(({ c
       tabIndex={-1}
       onKeyDown={(event) => {
         if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && (event.key === 'f' || event.key === 'F')) {
-          if (result?.kind === 'text') {
+          if (result?.kind === 'text' && !showRendered) {
             event.preventDefault();
             event.stopPropagation();
             openSearch();
           }
         }
       }}
-      className={`${embedded ? 'bg-transparent' : 'glass-surface border-l border-line/70'} relative flex h-full shrink-0 flex-col outline-none`}
+      className={`${embedded ? 'bg-transparent' : 'hud-surface glass-surface border-l border-line/70'} relative flex h-full shrink-0 flex-col outline-none`}
       style={embedded ? { width: '100%', minWidth: 0, flex: 1 } : { width, maxWidth: `calc(100% - ${MIN_TERMINAL_WIDTH}px)` }}
       aria-label={t('文件预览')}
     >
@@ -467,7 +560,17 @@ export const FilePreviewPanel: React.FC<FilePreviewPanelProps> = React.memo(({ c
           </div>
         )}
         {result && 'size' in result && <span className="shrink-0 text-xs text-fg-faint">{formatSize(result.size)}</span>}
-        {result?.kind === 'text' && (
+        {renderKind && !editing && (
+          <span role="radiogroup" aria-label={t('显示方式')} className="tree-scope" data-view-mode-toggle={renderKind}>
+            {(['rendered', 'source'] as const).map((mode, index) => (
+              <button key={mode} type="button" role="radio" aria-checked={viewMode === mode} className="tree-scope-option" data-view-mode={mode}
+                onClick={() => { setViewMode(mode); if (mode === 'rendered') setSearchOpen(false); }}>
+                {renderModeLabels(renderKind)[index]}
+              </button>
+            ))}
+          </span>
+        )}
+        {result?.kind === 'text' && !showRendered && (
           <button
             type="button"
             className={`icon-btn ${searchOpen ? 'bg-hover text-fg' : ''}`}
@@ -491,7 +594,7 @@ export const FilePreviewPanel: React.FC<FilePreviewPanelProps> = React.memo(({ c
           <X size={14} />
         </button>
       </header>
-      {searchOpen && result?.kind === 'text' && (
+      {searchOpen && result?.kind === 'text' && !showRendered && (
         <div role="search" data-preview-search-bar className="flex shrink-0 items-center gap-1 border-b border-line/70 bg-panel/70 px-2.5 py-1.5 text-xs text-fg">
           <label className="flex min-w-0 flex-1 items-center gap-1.5 rounded-lg border border-line-strong/75 bg-canvas/85 px-2 focus-within:border-accent focus-within:ring-2 focus-within:ring-accent/20">
             <Search size={12} className="shrink-0 text-fg-faint" aria-hidden="true" />
@@ -549,8 +652,8 @@ export const FilePreviewPanel: React.FC<FilePreviewPanelProps> = React.memo(({ c
       {saveError && <p role="alert" className="px-3 py-1 text-xs text-danger">{saveError}</p>}
       <ConfirmDialog options={pending ? { title: t('有未保存的修改'), message: t('放弃未保存的修改并继续？'), confirmLabel: t('放弃修改'), danger: true } : null} onResolve={(confirmed) => { const action = pending; setPending(null); if (confirmed) { discard(); action?.(); } }} />
       <div className="flex min-h-0 flex-1">
-        <div ref={scrollRef} className="min-h-0 min-w-0 flex-1 overflow-auto">{body}</div>
-        {minimap && !editing && result?.kind === 'text' && (
+        <div ref={scrollRef} className="min-h-0 min-w-0 flex-1 overflow-auto"><PreviewErrorBoundary resetKey={`${result?.path ?? ''}|${reloadCount}|${result?.kind ?? ''}`}>{body}</PreviewErrorBoundary></div>
+        {minimap && !editing && result?.kind === 'text' && !showRendered && (
           <PreviewMinimap
             lines={lines}
             scrollRef={scrollRef}

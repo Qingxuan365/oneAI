@@ -2,6 +2,7 @@ import React, { useEffect, useRef } from 'react';
 import { ThemeId } from '../types';
 import { THEME_MODE } from '../themes';
 import {
+  ambientGust,
   readStatusTextSurfaces,
   registerAmbientCanvasLayer,
   StatusTextSurface,
@@ -28,6 +29,10 @@ interface SnowFlake {
   swayAmp: number;
   swayFreq: number;
   phase: number;
+  /** 第二个摆动分量的相位，让左右飘不再是规整的正弦 */
+  phase2: number;
+  /** 受阵风影响的程度：远层小、近层大，形成视差 */
+  gustScale: number;
   alphaBucket: 0 | 1 | 2;
   /** 近层大雪片：旋转并带翻转感，走单独的变换绘制路径 */
   spins: boolean;
@@ -333,8 +338,12 @@ function makeFlake(width: number, height: number, factor: number, randomY: boole
     size = radius * 5.2;
     spins = true;
   }
-  const alphaRoll = Math.random();
+  // 透明度随远近偏移：远层偏淡、近层偏实，景深更明显
+  const alphaRoll = Math.random() + (layer - 1) * 0.25;
   const alphaBucket: 0 | 1 | 2 = alphaRoll < 0.33 ? 0 : alphaRoll < 0.67 ? 1 : 2;
+  // 旋转速度有快有慢：多数缓慢转动，少数快速翻滚
+  const spinRoll = Math.random();
+  const spin = (Math.random() < 0.5 ? -1 : 1) * (0.12 + spinRoll * spinRoll * 1.3);
   return {
     x: Math.random() * (width + 160) - 80,
     y: randomY ? Math.random() * height : -radius * 4 - Math.random() * 120,
@@ -346,10 +355,12 @@ function makeFlake(width: number, height: number, factor: number, randomY: boole
     swayAmp: (8 + factor * 16) * (layer === 0 ? 0.65 : layer === 1 ? 1 : 1.25),
     swayFreq: 0.55 + Math.random() * 0.95,
     phase: Math.random() * Math.PI * 2,
+    phase2: Math.random() * Math.PI * 2,
+    gustScale: layer === 0 ? 0.5 : layer === 1 ? 1 : 1.4,
     alphaBucket,
     spins,
     rotation: Math.random() * Math.PI * 2,
-    spin: (Math.random() - 0.5) * 0.9,
+    spin,
   };
 }
 
@@ -589,16 +600,21 @@ export const WorkspaceSnow: React.FC<WorkspaceSnowProps> = React.memo(({ intensi
         const hitThresholdY = firstTextY - (surfaces.length ? MAX_TEXT_BANK_DEPTH : 18);
 
         if (dt > 0) {
+          // 阵风与雨共用同一条曲线；雪花横摆叠加两个频率，摆到两侧时下落稍慢，像真实雪片的飘荡
+          const gust = ambientGust(now) * (10 + factor * 30);
           for (let i = 0; i < flakes.length; i++) {
             const f = flakes[i];
-            f.y += f.speed * dt;
-            f.x += (f.drift + Math.sin(elapsed * f.swayFreq + f.phase) * f.swayAmp) * dt;
+            const swing = elapsed * f.swayFreq + f.phase;
+            const dy = f.speed * (0.82 + 0.18 * Math.abs(Math.cos(swing))) * dt;
+            f.y += dy;
+            f.x += (f.drift + gust * f.gustScale
+              + (Math.sin(swing) + 0.35 * Math.sin(swing * 2.3 + f.phase2)) * f.swayAmp) * dt;
             if (f.spins) f.rotation += f.spin * dt;
             const margin = f.radius * 4 + 40;
             const tip = f.y + f.radius;
             let landed = tip >= height;
             if (tip >= hitThresholdY && f.x >= 0 && f.x <= width) {
-              const previousY = f.y - f.speed * dt;
+              const previousY = f.y - dy;
               let hitNode: Text | null = null;
               for (let s = 0; s < surfaces.length; s++) {
                 const surface = surfaces[s];

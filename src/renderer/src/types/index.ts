@@ -2,6 +2,8 @@ import type {
   AccountCliId,
   CliEnvironmentInfo,
   CliInstallBatchResult,
+  CliUpdateCheckResult,
+  CliUpdateInfo,
   CliInstallEvent,
   CliInstallOutcome,
   CliInstallPhase,
@@ -16,6 +18,7 @@ import type {
   DirectoryTreeEntry,
   FilePreviewChangeHunk,
   FilePreviewResult,
+  WorkbookPreview,
   GitBranchSwitchResult,
   GitChangeDiffResult,
   GitCommitResult,
@@ -55,6 +58,8 @@ export type {
   AccountCliId,
   CliEnvironmentInfo,
   CliInstallBatchResult,
+  CliUpdateCheckResult,
+  CliUpdateInfo,
   CliInstallEvent,
   CliInstallOutcome,
   CliInstallPhase,
@@ -95,6 +100,8 @@ export type {
 };
 
 export type TaskStatus = 'starting' | 'running' | 'idle' | 'waiting' | 'stopped' | 'error';
+
+export interface ScreenshotRect { x: number; y: number; width: number; height: number }
 
 export interface TaskSession {
   id: string;              // 任务唯一ID（对应底层的 ptyId）
@@ -201,6 +208,7 @@ export interface AppSettings {
   topbarDateVisible: boolean; // 状态栏时钟是否显示年月日（含农历）与星期，默认 true（字段名沿用旧版以保留已有设置）
   statusBarVisible: boolean; // 是否显示终端下方的两行状态栏，默认 true
   autoCheckUpdates: boolean; // 启动时是否自动在后台检查 GitHub 新版本，默认 true
+  checkCliUpdates: boolean; // 启动时是否检查本机已安装 CLI 的新版本（查询 npm 官方源，12 小时缓存），有更新时打开欢迎页，默认 true
   ignoredUpdateVersion: string; // 用户选择「忽略此版本」后记录的版本号，空串表示未忽略
   accounts: Account[]; // 多账号配置（Codex / Claude Code / Kimi Code），默认空；「恢复默认设置」不会清空
   customClis: CustomCli[]; // 用户自定义的 CLI，默认空；「恢复默认设置」不会清空
@@ -235,6 +243,15 @@ export interface ElectronTerminalAPI {
   getPathForFile?: (file: File) => string;
   readPasteContent?: () => Promise<{ type: 'text' | 'file-path' | 'image-path' | 'none'; content: string }>;
   writeClipboardText?: (text: string) => Promise<boolean>;
+  /** 区域截图：截取窗口内选区（CSS 像素）一次 */
+  screenshotCapture?: (rect: ScreenshotRect) => Promise<{ ok: boolean; error?: string }>;
+  /** 长截图：截取第一帧并开始拼接 */
+  screenshotLongStart?: (rect: ScreenshotRect) => Promise<{ ok: boolean; height?: number; error?: string }>;
+  /** 长截图：滚动后再截一帧并拼接 */
+  screenshotLongCapture?: () => Promise<{ ok: boolean; status?: 'appended' | 'same' | 'lost' | 'full'; height?: number; error?: string }>;
+  /** 完成截图：复制、另存为或存入临时目录（返回路径，供插入当前任务） */
+  screenshotFinish?: (action: 'copy' | 'save' | 'task') => Promise<{ ok: boolean; path?: string; canceled?: boolean; error?: string }>;
+  screenshotCancel?: () => Promise<boolean>;
   loadWorkspaceState?: () => string | null;
   saveWorkspaceState?: (json: string) => void;
   listSessionHistory: (accounts?: HistoryAccountRef[]) => Promise<HistoryEntry[]>;
@@ -249,6 +266,8 @@ export interface ElectronTerminalAPI {
   getCliEnvInfo?: () => Promise<CliEnvironmentInfo>;
   /** 按队列串行执行选中 CLI 的官方安装脚本 */
   installClis?: (cliIds: string[]) => Promise<CliInstallBatchResult>;
+  checkCliUpdates?: (force?: boolean) => Promise<CliUpdateCheckResult>;
+  updateClis?: (cliIds: string[]) => Promise<CliInstallBatchResult>;
   /** 停止当前正在执行的 CLI 安装队列 */
   cancelCliInstall?: () => Promise<boolean>;
   /** 订阅 CLI 安装进度与实时输出日志 */
@@ -277,8 +296,15 @@ export interface ElectronTerminalAPI {
   allowDroppedPreview?: (paths: string[]) => Promise<boolean>;
   savePreviewFile?: (cwd: string, filePath: string, content: string, original: string) => Promise<{ ok: boolean; message?: string }>;
   readPreviewFile?: (cwd: string, filePath: string) => Promise<FilePreviewResult>;
+  readPreviewSheet?: (cwd: string, filePath: string, index: number) => Promise<WorkbookPreview | null>;
+  readPreviewDeckImage?: (cwd: string, filePath: string, entry: string) => Promise<string | null>;
+  openPreviewExternally?: (cwd: string, filePath: string) => Promise<boolean>;
   listDirectory?: (rootPath: string, relDir?: string) => Promise<DirectoryListResult>;
   copyProjectFile?: (rootPath: string, relPath: string) => Promise<boolean>;
+  searchProjectFiles?: (rootPath: string, query: string) => Promise<import('../../../shared/types').ProjectFileSearchResult>;
+  createProjectEntry?: (rootPath: string, relDir: string, name: string, kind: 'file' | 'dir') => Promise<import('../../../shared/types').ProjectEntryResult>;
+  renameProjectEntry?: (rootPath: string, relPath: string, newName: string) => Promise<import('../../../shared/types').ProjectEntryResult>;
+  trashProjectEntry?: (rootPath: string, relPath: string) => Promise<import('../../../shared/types').ProjectEntryResult>;
   revealInExplorer?: (targetPath: string) => Promise<boolean>;
   openExternal?: (url: string) => Promise<boolean>;
   /** 在资源管理器中打开文件夹，目录不存在时返回 false */

@@ -14,6 +14,8 @@ await build({
     import { createRoot } from 'react-dom/client';
     import { flushSync } from 'react-dom';
     import { Sidebar } from './src/renderer/src/components/Sidebar';
+    import { HomeGreeting } from './src/renderer/src/components/HomeGreeting';
+    import { HomeStart } from './src/renderer/src/components/HomeStart';
     import { Topbar } from './src/renderer/src/components/Topbar';
     import { StatusBar } from './src/renderer/src/components/StatusBar';
     import { TerminalViewport, attachImeAnchor, IME_ANCHOR_FINDERS, getLogicalLine, matchToLinkRange, disposeTerminalSafely } from './src/renderer/src/components/TerminalViewport';
@@ -178,6 +180,7 @@ await build({
           <StatusBar quota={quota} showQuota taskTitle="Task 1" taskStatus={status} dateVisible={!window.hideDate} onRefreshQuota={async () => {}}
             onHandoffTask={() => window.events.push('statusbar-handoff')}
             onDismissHandoffHint={() => window.events.push('statusbar-handoff-dismiss')}
+            relayHint={window.relayHint}
             language={getLanguage()} /></div>
       </div>));
       window.pushStats?.(window.fakeStats);
@@ -211,6 +214,12 @@ await build({
     const mkTask = (id, groupId, cwd, extra = {}) => ({ id, groupId, title: id, status: 'idle', cwd, createdAt: 1, ...extra });
     // withMusic：带一条在线音乐，用于检查折叠侧栏时播放器不被卸载
     const MUSIC_STREAMS = [{ id: 'm1', name: 'Test radio', url: 'https://example.com/test.mp3' }];
+    // 欢迎页「CLI 有新版本」列表：updates / statuses / busy 由测试传入，点击更新记录到 events
+    window.drawHomeStart = (updates, statuses = {}, busy = false) => flushSync(() => root.render(<div className="workbench-ui flex h-screen items-center justify-center">
+      <HomeStart folderName="OneAI" branch="main" recent={[]} clis={[{ id: 'codex', name: 'Codex', icon: 'codex', command: 'codex', onStart: () => {}, onCustomize: () => {} }]} onNewProject={() => {}}
+        cliUpdates={{ updates, statuses, busy, onUpdate: (ids) => window.events.push('cli-update:' + ids.join(',')) }} />
+    </div>));
+    window.drawHomeGreeting = (greetingMessages, clockOffsetHours = 0) => flushSync(() => root.render(<div className="workbench-ui"><HomeGreeting key={clockOffsetHours} clockOffsetHours={clockOffsetHours} greetingMessages={greetingMessages} /></div>));
     window.drawSidebar = (isCollapsed = false, clockOffset = 0, withMusic = false, customWidth = null, isDashboardActive = false, runningIds = [], greetingOpts = null) => {
       const runningSet = new Set(runningIds);
       const st = (id, fallback = 'idle') => runningSet.has(id) ? 'running' : fallback;
@@ -225,14 +234,15 @@ await build({
           workStartTime={greetingOpts?.workStartTime}
           workEndTime={greetingOpts?.workEndTime}
           greetingMessages={greetingOpts?.greetingMessages}
+          homeBadge={greetingOpts?.homeBadge} onOpenHome={greetingOpts?.homeBadge !== undefined ? () => window.events.push('home') : undefined}
           summaries={{ 'side-a': { text: 'Fix the login bug' }, 'side-b': { text: null }, 'side-c': { text: 'long '.repeat(40).trim() } }}
           onResizeWidth={(w) => window.events.push('resize:' + w)} onResetWidth={() => window.events.push('reset-width')}
           onToggleCollapse={() => window.events.push('toggle-collapse')}
           onToggleAllFolders={(expand) => window.events.push('toggle-all:' + expand)}
           onClearStoppedTasks={(p) => window.events.push('clear-stopped:' + p)}
           onPinRecentFolder={(p) => window.events.push('pin-recent:' + p)}
-          onAddFolder={() => window.events.push('add-folder')} onOpenDashboard={() => window.events.push('open-dashboard')} onSelectTask={(id) => window.events.push('select:' + id)}
-          onToggleFolder={(p) => window.events.push('toggle:' + p)} onReorderFolder={(s, t) => window.events.push('reorder-folder:' + s + '>' + t)}
+          onAddFolder={() => window.events.push('add-folder')} onOpenSettings={() => window.events.push('open-settings')} onStartScreenshot={() => window.events.push('screenshot')} onOpenDashboard={() => window.events.push('open-dashboard')} onSelectTask={(id) => window.events.push('select:' + id)}
+          onToggleFolder={(p) => window.events.push('toggle:' + p)} onOpenFolderTree={(p) => window.events.push('open-tree:' + p)} onReorderFolder={(s, t) => window.events.push('reorder-folder:' + s + '>' + t)}
           onNewTask={(p, cli, acc) => window.events.push('quick:' + p + ':' + cli + (acc ? ':' + acc : ''))} onCustomNewTask={(p) => window.events.push('custom:' + p)}
           onCloseTask={(id) => window.events.push('close:' + id)} onRenameTask={() => {}}
           onReviewTask={(taskId, cliId, acc) => window.events.push('review:' + taskId + ':' + cliId + (acc ? ':' + acc : ''))}
@@ -274,8 +284,8 @@ await build({
         <WorkspaceBackground preset={settings.workspaceBackgroundPreset} customImageUrl={customBgUrl} opacity={settings.workspaceBackgroundOpacity} blur={settings.workspaceBackgroundBlur} />
         <WorkspaceRain intensity={settings.rainIntensity} theme={settings.theme === 'system' ? 'dark' : settings.theme} />
         <WorkspaceSnow intensity={settings.snowIntensity} theme={settings.theme === 'system' ? 'dark' : settings.theme} />
-        <SettingsModal isOpen onClose={() => {}} settings={settings} onUpdateSettings={setSettings} onResetDefault={() => {}} onLoginAccount={(a) => window.events.push('login:' + a.name)}
-          fallbackKnownClis={[{ id: 'codex', name: 'Codex', command: 'codex' }, { id: 'claude', name: 'Claude Code', command: 'claude' }, { id: 'opencode', name: 'OpenCode', command: 'opencode' }, { id: 'grok', name: 'Grok Build', command: 'grok' }]} installed={{ codex: true, claude: true }}
+        <SettingsModal isOpen onClose={() => {}} settings={settings} onUpdateSettings={setSettings} onResetDefault={() => {}} onLoginAccount={(a) => window.events.push('login:' + a.name)} onSwitchAgyAccount={() => window.events.push('agy-switch')}
+          fallbackKnownClis={[{ id: 'codex', name: 'Codex', command: 'codex' }, { id: 'claude', name: 'Claude Code', command: 'claude' }, { id: 'opencode', name: 'OpenCode', command: 'opencode' }, { id: 'grok', name: 'Grok Build', command: 'grok' }]} installed={{ codex: true, claude: true, grok: true, kimi: false }}
           onCustomClisChange={(list) => setSettings((prev) => ({ ...prev, customClis: list }))} onRedetectClis={() => window.events.push('redetect')} onOpenCliInstaller={() => window.events.push('open-cli-installer')} />
       </>;
     }
@@ -348,7 +358,8 @@ await build({
         onOpenUpdate={() => window.events.push('open-update')}
         onAddFolder={() => {}} onSelectTask={() => {}} onToggleFolder={() => {}} onReorderFolder={() => {}} onNewTask={() => {}} onCloseTask={() => {}} />
     </div>));
-    window.drawFileTree = (isOpen = true, activePreviewPath = null, hasActiveTerminal = true, rootPath = 'D:/GitHub/OneAI', showModal = false) => flushSync(() => root.render(<div id="workspace-main" style={{ marginLeft: 240 }} className="workbench-ui h-screen">
+    window.drawFileTree = (isOpen = true, activePreviewPath = null, hasActiveTerminal = true, rootPath = 'D:/GitHub/OneAI', showModal = false) => flushSync(() => root.render(<div id="workspace-main" style={{ marginLeft: 240 }} className="workbench-ui relative h-screen">
+      <div id="workspace-file-slot" />
       <button id="tree-sidebar-probe" style={{ position: 'fixed', left: 20, top: 120 }} onClick={() => window.events.push('sidebar-click')}>Sidebar</button>
       <Modal isOpen={showModal} title="Overlay probe" titleId="tree-overlay-probe" onClose={() => window.events.push('overlay-close')}><button>Inside modal</button></Modal>
       <ProjectTreeDrawer isOpen={isOpen} onClose={() => window.events.push('tree-close')} rootPath={rootPath} gitBranch="main"
@@ -396,7 +407,7 @@ await build({
       const tasks = [{ id, groupId, title: id, status, cwd: 'D:/GitHub/OneAI', createdAt: 1 }];
       flushSync(() => root.render(<div className="workbench-ui flex h-screen">
         <button id="outside-button" type="button">outside</button>
-        <TerminalViewport ref={window.termRef} theme="dark" tasks={tasks} activeTaskId={id} />
+        <TerminalViewport ref={window.termRef} theme="dark" tasks={tasks} activeTaskId={id} onQueuedPromptBlocked={(taskId, prompt, reason) => window.events.push('blocked:' + reason + ':' + prompt)} />
       </div>));
     };
     window.drawPreview = (line, openedAt, minimap = true, width = 400, containerWidth = null, filePath = "a.ts") => {
@@ -447,9 +458,8 @@ app.whenReady().then(async () => {
       const byTitle = text => [...document.querySelectorAll('button')].find(b => b.title.includes(text));
       const task = () => document.querySelector('button[aria-current]');
       check('task title >= 13px', parseFloat(getComputedStyle(task()).fontSize) >= 13);
-      check('greeting >= 12px', parseFloat(getComputedStyle(document.querySelector('[aria-live]')).fontSize) >= 12);
       const brand = document.querySelector('aside > div').textContent;
-      check('sidebar brand header shows name, tagline and version', brand.includes('OneAI') && brand.includes('All agents in one.') && /v[0-9]+[.][0-9]+[.][0-9]+/.test(brand));
+      check('sidebar header shows the app name and version on one compact row, without the tagline', brand.includes('OneAI') && /v[0-9]+[.][0-9]+[.][0-9]+/.test(brand) && !brand.includes('All agents in one.'));
       check('search visible by default', byTitle('搜索关键词').getClientRects().length > 0);
       check('topbar and sidebar brand header are drag regions, their buttons are not', getComputedStyle(document.querySelector('header')).webkitAppRegion === 'drag' && getComputedStyle(document.querySelector('aside > div')).webkitAppRegion === 'drag' && getComputedStyle(byTitle('搜索关键词')).webkitAppRegion === 'no-drag');
       task().focus();
@@ -471,7 +481,7 @@ app.whenReady().then(async () => {
         document.documentElement.dataset.theme = theme;
         const panel = getComputedStyle(document.querySelector('header')).backgroundColor;
         colors.push(panel);
-        check(theme + ' header/sidebar same panel', panel === getComputedStyle(document.querySelector('aside > div')).backgroundColor);
+        check(theme + ' sidebar header blends into the sidebar material instead of a separate bar', getComputedStyle(document.querySelector('aside > div')).backgroundColor === 'rgba(0, 0, 0, 0)');
       }
       check('all 25 theme panel colors differ', ALL_THEMES.length === 25 && new Set(colors).size === colors.length);
       const statusLabels = { starting: ['启动中', 'Starting'], running: ['运行中', 'Running'], idle: ['空闲', 'Free'], waiting: ['等待输入', 'Waiting'], stopped: ['已停止', 'Stopped'], error: ['启动失败', 'Failed'] };
@@ -501,32 +511,33 @@ app.whenReady().then(async () => {
         const taskRing = taskRow?.querySelector('[data-task-neon="running"]');
         const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
         if (status === 'running') {
-          check('running topbar renders two center-outward pulse dots without neon color band while keeping 44px height and no shadow', neonTrack?.dataset.topbarNeon === 'running'
+          check('running topbar renders a segmented data bus with a center node emitting a main and echo packet each way, keeping 44px height and no box shadow', neonTrack?.dataset.topbarNeon === 'running'
             && neonTrack.classList.contains('is-running')
             && neonWings.length === 2
-            && !neonTrack.querySelector('.topbar-laser-core')
+            && Boolean(neonTrack.querySelector('.topbar-bus') && neonTrack.querySelector('.topbar-bus-node'))
             && Boolean(neonBeam && neonBeamRight)
-            && neonTrack.querySelectorAll('.topbar-neon-beam').length === 2
-            && getComputedStyle(neonTrack, '::before').content === 'none'
+            && neonTrack.querySelectorAll('.topbar-neon-beam').length === 4
+            && neonTrack.querySelectorAll('.topbar-neon-beam-echo').length === 2
             && Math.round(document.querySelector('header').getBoundingClientRect().height) === 44
-            && Math.round(neonTrack.getBoundingClientRect().height) === 2
+            && Math.round(neonTrack.getBoundingClientRect().height) === 8
             && Math.abs(neonTrack.getBoundingClientRect().bottom - document.querySelector('header').getBoundingClientRect().bottom) <= 1
             && getComputedStyle(neonBeam).boxShadow === 'none'
             && getComputedStyle(neonBeamRight).boxShadow === 'none'
             && (reducedMotion || (getComputedStyle(neonBeam).animationName === 'topbar-pulse-left'
               && getComputedStyle(neonBeamRight).animationName === 'topbar-pulse-right'
               && getComputedStyle(neonBeam, '::after').animationName === 'topbar-pulse-size'
-              && getComputedStyle(neonBeam).animationDuration === '1.8s')));
+              && getComputedStyle(neonTrack.querySelector('.topbar-bus-node')).animationName === 'topbar-node-flash'
+              && getComputedStyle(neonTrack.querySelector('.topbar-neon-beam-echo')).animationDelay === '0.2s'
+              && getComputedStyle(neonBeam).animationDuration === '2.4s')));
           const taskCircuit = document.querySelector('[data-folder-task-pulse="task"]');
           check('running sidebar task row shows single monochrome folder-to-card pulse dot without neon ring or card laser bars', Boolean(taskRow?.classList.contains('task-neon-running'))
             && Boolean(taskRing)
             && Boolean(taskCircuit)
             && !document.querySelector('[data-task-card-laser-pulses]')
-            && getComputedStyle(taskRow, '::after').content === 'none'
             && getComputedStyle(taskRow, '::after').animationName === 'none'
             && getComputedStyle(taskRing, '::before').content === 'none'
             && getComputedStyle(taskRing, '::before').animationName === 'none'
-            && (reducedMotion || getComputedStyle(taskCircuit).animationName === 'folder-task-pulse-flow'));
+            && (reducedMotion || getComputedStyle(taskCircuit).animationName === 'folder-task-pulse-flow-y'));
         } else {
           check(status + ' topbar glass beam stays idle', neonTrack?.dataset.topbarNeon === 'idle'
             && !neonTrack.classList.contains('is-running')
@@ -559,7 +570,7 @@ app.whenReady().then(async () => {
     result.push({ name: 'Tab reaches close button', ok: await win.webContents.executeJavaScript("document.activeElement.getAttribute('aria-label') === '关闭 Task 1: UI regression'") });
     await key(' ', 'Space', 32, ' ');
     result.push({ name: 'Space closes task', ok: await win.webContents.executeJavaScript("window.events.includes('close')") });
-    await win.webContents.executeJavaScript("document.querySelector('button[aria-expanded]').focus()");
+    await win.webContents.executeJavaScript("document.querySelector('[data-folder-toggle]').focus()");
     await key('Enter', 'Enter', 13, '\\r');
     result.push({ name: 'Enter toggles folder', ok: await win.webContents.executeJavaScript("window.events.includes('toggle')") });
     // 带账号徽标和近期用量标签时扫描各宽度，检查顶栏和状态栏的布局
@@ -576,13 +587,11 @@ app.whenReady().then(async () => {
       win.setSize(width, 900);
       await win.webContents.executeJavaScript('window.setMaximized(' + (width >= 1920) + ')');
       await settleSize();
-      // 顶栏的工具、历史、目录树按钮必须依次排开且不超出顶栏
+      // 顶栏的终端工具不超出顶栏；历史会话入口已移到侧栏「项目区」
       result.push({ name: width + ' topbar blocks do not overlap', ok: await win.webContents.executeJavaScript(\`(() => {
         const header = document.querySelector('header').getBoundingClientRect();
         const rects = [document.getElementById('oneai-terminal-tools')].map(el => el.getBoundingClientRect()).filter(rect => rect.width > 0);
-        rects.push(document.querySelector('header button[aria-label="查看历史会话"]').getBoundingClientRect());
-        rects.push(document.querySelector('header button[aria-label="项目目录树"]').getBoundingClientRect());
-        return rects.length >= 3 && rects.every((rect, i) => rect.left >= header.left && rect.right <= (rects[i + 1]?.left ?? header.right));
+        return rects.length >= 1 && !document.querySelector('header button[aria-label="查看历史会话"]') && rects.every((rect, i) => rect.left >= header.left && rect.right <= (rects[i + 1]?.left ?? header.right));
       })()\`) });
       // 状态栏两行：仍然可见的块依次排开，行内容不被裁剪，状态与时间始终可见
       result.push({ name: width + ' status bar rows do not overflow or overlap', ok: await win.webContents.executeJavaScript(\`(() => {
@@ -632,9 +641,9 @@ app.whenReady().then(async () => {
         && ctx?.firstElementChild.textContent.trim() === 'Ctx:' && ctx.lastElementChild.textContent === '62%'
         && sys.includes('CPU: 100%') && sys.includes('GPU: 100%') && sys.includes('Memory: 31.9 GiB') && sys.includes('↑999KiB/s') && sys.includes('↓99.9MiB/s');
     })()\`) });
-    result.push({ name: 'status bar shares bracketed bars for quota and Ctx, with remaining quota above and context occupancy below', ok: await win.webContents.executeJavaScript(\`(() => {
+    result.push({ name: 'status bar shares thin rounded bars for quota and Ctx, with remaining quota above and context occupancy below', ok: await win.webContents.executeJavaScript(\`(() => {
       const bars = () => [...document.querySelectorAll('#oneai-statusbar-quota [role="progressbar"], #oneai-statusbar-usage [role="progressbar"]')];
-      const track = bar => bar.querySelector('.quota-terminal-track');
+      const track = bar => bar.querySelector('.quota-track');
       const fill = bar => track(bar).firstElementChild;
       const first = bars();
       const basicOk = first.length === 3 && first.map(b => b.getAttribute('aria-valuenow')).join() === '82,65,62' && first.map(b => fill(b).style.width).join() === '82%,65%,62%';
@@ -642,9 +651,10 @@ app.whenReady().then(async () => {
         const trackStyle = getComputedStyle(track(bar));
         const fillStyle = getComputedStyle(fill(bar));
         return getComputedStyle(bar).width === getComputedStyle(first[0]).width
-          && trackStyle.borderRadius === '0px' && fillStyle.borderRadius === '0px'
-          && trackStyle.height === '14px' && fillStyle.height === trackStyle.height && trackStyle.backgroundImage.includes('repeating-conic-gradient')
-          && bar.firstElementChild.textContent === '[' && bar.lastElementChild.textContent === ']' && fill(bar).classList.contains('bg-fg-muted');
+          && trackStyle.borderRadius !== '0px' && fillStyle.borderRadius !== '0px'
+          && trackStyle.height === '4px' && fillStyle.height === trackStyle.height && trackStyle.backgroundImage === 'none'
+          && !bar.textContent.includes('[') && !bar.textContent.includes(']') && fill(bar).classList.contains('bg-accent')
+          && !getComputedStyle(bar.parentElement).fontFamily.toLowerCase().includes('mono');
       });
       const layoutOk = first[0].getBoundingClientRect().right < first[1].getBoundingClientRect().left
         && first[0].getBoundingClientRect().top === first[1].getBoundingClientRect().top
@@ -668,6 +678,50 @@ app.whenReady().then(async () => {
       hint51?.querySelector('button[aria-label="上下文已超过 50%，新建交接"]')?.click();
       const handoffOk = hiddenAt50 && Boolean(hint51) && window.events.slice(beforeEvents).includes('statusbar-handoff');
       return basicOk && shapeOk && layoutOk && warningOk && edgeOk && unknownOk && handoffOk;
+    })()\`) });
+    result.push({ name: 'status bar dims labels, emphasizes key values and colors quota only past thresholds', ok: await win.webContents.executeJavaScript(\`(() => {
+      const pct = () => [...document.querySelectorAll('#oneai-statusbar-quota [data-quota-tone]')];
+      const fills = () => [...document.querySelectorAll('#oneai-statusbar-quota [role="progressbar"]')].map((bar) => bar.querySelector('.absolute'));
+      const toneOf = (five, seven) => { window.drawQuota({ fiveHourPercent: five, sevenDayPercent: seven }); return pct().map((el) => el.getAttribute('data-quota-tone')).join(','); };
+      window.drawQuota({});
+      const plain = pct().every((el) => el.classList.contains('text-fg') && el.classList.contains('font-medium')) && fills().every((el) => el.classList.contains('bg-accent'));
+      const thresholds = toneOf(20, 19) === 'plain,warn' && toneOf(5, 4.9) === 'warn,bad' && toneOf(0, 100) === 'bad,plain';
+      window.drawQuota({ fiveHourPercent: 12, sevenDayPercent: 3 });
+      const colored = pct()[0].classList.contains('text-warning') && fills()[0].classList.contains('bg-warning') && pct()[1].classList.contains('text-danger') && fills()[1].classList.contains('bg-danger');
+      window.drawQuota({});
+      const labels = [...document.querySelectorAll('#oneai-statusbar-quota .quota-window > span:first-child, .quota-reset')].every((el) => el.classList.contains('text-fg-faint'));
+      const usage = document.querySelector('#oneai-statusbar-usage .quota-usage');
+      const tokenValues = [...usage.querySelectorAll('.quota-tokens-breakdown > span')];
+      const secondary = tokenValues.length === 3 && tokenValues.every((el) => el.classList.contains('text-fg-muted'));
+      const cost = [...usage.querySelectorAll('span')].find((el) => el.textContent === '$0.24');
+      const ctx = usage.querySelector('.quota-ctx > span:last-child');
+      const key = cost?.classList.contains('font-medium') && cost.classList.contains('text-fg') && ctx?.classList.contains('font-medium');
+      const task = document.getElementById('oneai-statusbar-task')?.classList.contains('font-medium');
+      return plain && thresholds && colored && labels && secondary && key && task;
+    })()\`) });
+    result.push({ name: 'quota relay hint sits in the lower status row, relays to the named account or opens account setup, and can be dismissed', ok: await win.webContents.executeJavaScript(\`(() => {
+      window.relayHint = { accountName: '账号 2', onRelay: () => window.events.push('relay'), onDismiss: () => window.events.push('relay-dismiss') };
+      window.draw();
+      const hint = document.querySelector('[data-quota-relay-hint]');
+      const row = document.getElementById('oneai-statusbar-usage').parentElement.getBoundingClientRect();
+      const rect = hint?.getBoundingClientRect();
+      const modelOk = (() => { const items = [...document.querySelectorAll('#oneai-statusbar-quota *')].filter((el) => el.children.length === 0 && el.getBoundingClientRect().width > 0); return items.length > 0; })();
+      const inRow = rect && rect.top >= row.top && rect.bottom <= row.bottom && rect.right <= row.right;
+      const before = window.events.length;
+      hint?.querySelector('button')?.click();
+      hint?.querySelector('button[aria-label="忽略额度用尽提醒"]')?.click();
+      const clicks = window.events.slice(before).join('|') === 'relay|relay-dismiss';
+      const named = hint?.textContent.includes('用 账号 2 接力');
+      window.relayHint = { accountName: null, onRelay: () => window.events.push('relay-add'), onDismiss: () => {} };
+      window.draw();
+      const addHint = document.querySelector('[data-quota-relay-hint]');
+      addHint?.querySelector('button')?.click();
+      const addOk = addHint?.textContent.includes('添加账号') && window.events.includes('relay-add');
+      const clockVisible = document.querySelector('#oneai-statusbar-quota').nextElementSibling?.getBoundingClientRect().width > 0;
+      window.relayHint = undefined;
+      window.draw();
+      const gone = !document.querySelector('[data-quota-relay-hint]');
+      return Boolean(inRow && modelOk && clicks && named && addOk && clockVisible && gone);
     })()\`) });
     result.push({ name: 'Codex with account quota but no task usage shows empty session metrics on the lower left', ok: await win.webContents.executeJavaScript(\`(() => {
       const noUsage = { cliId: 'codex', tokens: undefined, tokenInput: undefined, tokenOutput: undefined, tokenCache: undefined, cacheHitPercent: undefined, costUsd: undefined, ctxPercent: undefined, ctxTokens: undefined };
@@ -713,7 +767,7 @@ app.whenReady().then(async () => {
     result.push({ name: 'status bar labels latest-session metrics, estimated context, and unknown quota', ok: await win.webContents.executeJavaScript(\`(() => {
       window.drawQuota({ cliId: 'pi', sessionScope: 'latest', ctxEstimated: true, fiveHourPercent: -1, fiveHourResetsIn: '--', sevenDayPercent: -1, sevenDayResetsOn: '--' });
       const bar = document.getElementById('oneai-statusbar');
-      const limits = [...bar.querySelectorAll('#oneai-statusbar-quota .quota-terminal-bar')];
+      const limits = [...bar.querySelectorAll('#oneai-statusbar-quota .quota-bar')];
       return bar.querySelector('.quota-usage')?.firstElementChild?.textContent === 'Recent' && limits.length === 2 && limits.every(limit => limit.nextElementSibling.textContent === '--')
         && [...bar.querySelectorAll('[title]')].some(el => el.title.includes('最近活跃会话') && el.title.includes('按最近请求估算'));
     })()\`) });
@@ -739,7 +793,10 @@ app.whenReady().then(async () => {
       check('background task shows unread marker', row('b').textContent.includes('待查看'));
       check('active task shows no unread marker', !row('a').textContent.includes('待查看'));
       check('task rows show the CLI name for screen readers', row('c').textContent.includes('Claude Code'));
-      check('current task section counts all tasks', document.querySelector('aside').textContent.includes('当前任务5'));
+      check('project section header shows the project count and the running count without a separate task header',
+        document.querySelector('[data-sidebar-projects-title]')?.textContent === '项目（3）'
+        && !document.querySelector('aside').textContent.includes('当前任务')
+        && getComputedStyle(document.querySelector('[data-sidebar-projects]')).fontSize === '11px');
       const summaryOf = id => row(id).querySelector('[data-task-summary]');
       check('a task with a session shows its latest message on a second line', summaryOf('a')?.textContent === 'Fix the login bug');
       check('a task with no message yet shows the new-session line with its start time', /^新会话 · [0-9]{2}:[0-9]{2}$/.test(summaryOf('b')?.textContent || ''));
@@ -759,6 +816,25 @@ app.whenReady().then(async () => {
       check('git branch badges on folders that are repos only', folderRows()[0].querySelector('[data-git-branch]')?.textContent === 'main' && folderRows()[1].querySelector('[data-git-branch]')?.textContent === 'feature/x' && !folderRows()[2].querySelector('[data-git-branch]'));
       folderRows()[0].querySelector('button[aria-expanded]').click();
       check('clicking a folder toggles it', window.events.includes('toggle:D:/GitHub/OneAI'));
+      {
+        const before = window.events.length;
+        folderRows()[1].querySelector('[data-folder-name]').click();
+        folderRows()[1].querySelector('[data-folder-open-tree]').click();
+        const added = window.events.slice(before);
+        const treeBtn = folderRows()[1].querySelector('[data-folder-open-tree]');
+        check('clicking a folder name toggles the folder like the chevron, and the separate tree button opens the project explorer',
+          added.join() === 'toggle:D:/sports,open-tree:D:/sports'
+          && folderRows()[1].querySelector('[data-folder-toggle]')?.hasAttribute('aria-expanded')
+          && treeBtn.getAttribute('aria-label') === '查看 sports 的目录树'
+          && getComputedStyle(treeBtn).opacity === '0');
+        const grip = folderRows()[1].querySelector('button[draggable]');
+        check('the folder drag handle is at least 20 px wide with a 14 px grip icon',
+          grip.getBoundingClientRect().width >= 20 && grip.querySelector('svg').getBoundingClientRect().width >= 14);
+        const toggle = folderRows()[1].querySelector('[data-folder-toggle]');
+        check('the folder expand target covers the chevron and folder icon with a hit area at least 40 x 28 px',
+          toggle.getBoundingClientRect().width >= 40 && toggle.getBoundingClientRect().height >= 28 && Boolean(toggle.querySelector('svg + svg'))
+          && !folderRows()[1].querySelector('[data-folder-open-tree] svg.text-accent'));
+      }
 
       document.querySelector('button[aria-label="在 OneAI 中新建任务"]').click(); await tick();
       check('folder plus opens the CLI menu', ['Codex', 'Claude Code', '自定义命令与目录'].every(t => menuText().includes(t)) && !menuText().includes('在资源管理器中打开'));
@@ -825,16 +901,62 @@ app.whenReady().then(async () => {
       check('clicking a recent session resumes it', window.events.includes('resume:h1'));
       [...recentSection.querySelectorAll('button')].find(b => b.textContent.includes('还有 5 个')).click();
       check('the remainder link opens the full history', window.events.includes('history'));
-      [...document.querySelectorAll('aside button')].find(b => b.textContent.includes('新建项目')).click();
+      check('recent section header no longer repeats the history entry',
+        !recentSection.querySelector('.sidebar-section-head button[aria-label="查看所有历史会话"]') && !recentSection.querySelector('.sidebar-section-head').textContent.includes('全部'));
+      {
+        const projectsToggle = document.querySelector('[data-sidebar-projects-toggle]');
+        projectsToggle.click(); await tick();
+        const collapsedOk = projectsToggle.getAttribute('aria-expanded') === 'false' && folderRows().length === 0
+          && localStorage.getItem('oneai_projects_collapsed') === 'true' && Boolean(document.querySelector('[data-recent-section]'));
+        projectsToggle.click(); await tick();
+        check('the Projects section collapses and expands like Recent tasks and remembers the state',
+          collapsedOk && projectsToggle.getAttribute('aria-expanded') === 'true' && folderRows().length === 3 && localStorage.getItem('oneai_projects_collapsed') === 'false');
+      }
+      document.querySelector('[data-sidebar-new-project]').click();
       check('new project button asks the app to open the project modal', window.events.includes('add-folder'));
+      {
+        const footer = document.querySelector('#oneai-sidebar [data-sidebar-footer]');
+        const settingsBtn = footer?.querySelector('[data-sidebar-settings]');
+        const shotBtn = footer?.querySelector('[data-sidebar-screenshot]');
+        const aside = document.querySelector('#oneai-sidebar').getBoundingClientRect();
+        check('sidebar footer holds Settings and Screenshot side by side at the bottom, with no settings card at the top',
+          settingsBtn?.textContent.trim() === '设置' && shotBtn?.textContent.trim() === '截图'
+          && document.querySelectorAll('#oneai-sidebar [data-sidebar-settings]').length === 1
+          && Math.abs(settingsBtn.getBoundingClientRect().top - shotBtn.getBoundingClientRect().top) < 1
+          && shotBtn.getBoundingClientRect().left >= settingsBtn.getBoundingClientRect().right - 1
+          && aside.bottom - footer.getBoundingClientRect().bottom < 1
+          && settingsBtn.getBoundingClientRect().top > document.querySelector('[data-sidebar-projects]').getBoundingClientRect().top
+          && footer.scrollWidth <= footer.clientWidth + 1);
+        window.events = [];
+        settingsBtn.click(); shotBtn.click();
+        check('footer Settings and Screenshot buttons trigger their actions', window.events.join(',') === 'open-settings,screenshot');
+      }
+      check('new project is the + in the project header',
+        document.querySelector('[data-sidebar-new-project]')?.closest('[data-sidebar-projects]') !== null
+        && document.querySelector('[data-sidebar-new-project]').textContent.trim() === '新建项目'
+        && (() => { const head = document.querySelector('[data-sidebar-projects]'); return head.scrollWidth <= head.clientWidth + 1; })());
 
       window.drawSidebar(true); await tick();
       const strip = id => document.querySelector('button[data-task-id="side-' + id + '"]');
       check('collapsed strip marks unread task', strip('b').getAttribute('aria-label').includes('待查看') && !strip('a').getAttribute('aria-label').includes('待查看'));
       check('collapsed strip unread differs from active', getComputedStyle(strip('b')).backgroundColor !== getComputedStyle(strip('a')).backgroundColor);
       check('collapsed strip has one button per folder', document.querySelectorAll('[data-folder-strip]').length === 3);
+      {
+        const settingsIcon = document.querySelector('#oneai-sidebar [data-sidebar-settings]');
+        const shotIcon = document.querySelector('#oneai-sidebar [data-sidebar-screenshot]');
+        check('collapsed strip keeps Settings and Screenshot together at the bottom',
+          Boolean(settingsIcon && shotIcon) && settingsIcon.nextElementSibling === shotIcon && shotIcon.getAttribute('aria-label') === '截图'
+          && shotIcon.getBoundingClientRect().top > document.querySelector('[data-folder-strip]').getBoundingClientRect().bottom);
+      }
+      window.events = [];
+      document.querySelector('[data-folder-strip]').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 20, clientY: 120 })); await tick();
+      check('right-clicking a collapsed folder button opens the CLI menu', menuText().includes('Claude Code'));
+      document.body.click(); await tick();
       document.querySelector('[data-folder-strip]').click(); await tick();
-      check('collapsed folder button opens the CLI menu', menuText().includes('Claude Code'));
+      check('clicking a collapsed folder button expands the sidebar and jumps to that folder instead of opening a menu',
+        window.events.includes('toggle-collapse') && !document.querySelector('[role="menu"]')
+        && document.querySelector('[data-folder-strip]').getAttribute('aria-label').startsWith('展开侧栏并定位到')
+        && !document.querySelector('[data-folder-strip] svg + svg'));
 
       // 后台运行中任务（含激活任务空闲、Dashboard 视图、折叠侧栏）环形霓虹效果
       window.drawSidebar(false, 0, false, null, false, ['side-b', 'side-c']); await tick();
@@ -846,15 +968,16 @@ app.whenReady().then(async () => {
         row('b').getBoundingClientRect().top - row('a').getBoundingClientRect().bottom >= 6);
       const pulse = id => document.querySelector('[data-folder-task-pulse="side-' + id + '"]');
       const runningPulse = pulse('b');
-      const connector = runningPulse.ownerSVGElement;
+      const runningLead = document.querySelector('[data-folder-task-lead="side-b"]');
+      const connector = runningLead.ownerSVGElement;
       const trunk = connector.querySelector('[data-folder-task-trunk]');
       const cardBounds = row('b').getBoundingClientRect();
       const pulseBounds = connector.getBoundingClientRect();
-      const circuitStart = runningPulse.getPointAtLength(0);
-      const circuitEnd = runningPulse.getPointAtLength(runningPulse.getTotalLength());
+      const circuitStart = runningLead.getPointAtLength(0);
+      const circuitEnd = runningLead.getPointAtLength(runningLead.getTotalLength());
       const trunkStart = trunk.getPointAtLength(0);
       const trunkEnd = trunk.getPointAtLength(trunk.getTotalLength());
-      const circuitLength = runningPulse.getTotalLength();
+      const circuitLength = runningLead.getTotalLength();
       check('folder lead line starts at the folder and turns right into the running card left edge without wrapping around the card', Boolean(pulse('c')) && !pulse('a')
         && trunkStart.y === 0 && Math.abs(trunkStart.x - circuitStart.x) <= 0.5 && trunkEnd.y >= cardBounds.y - pulseBounds.y
         && circuitStart.y === 0
@@ -864,11 +987,47 @@ app.whenReady().then(async () => {
       const pulseStyle = getComputedStyle(runningPulse);
       const flowFrom = parseFloat(runningPulse.style.getPropertyValue('--flow-from'));
       const flowTo = parseFloat(runningPulse.style.getPropertyValue('--flow-to'));
-      check('folder lead line animates a single pulse dot into the card or hides it under reduced motion',
-        flowFrom > flowTo && (flowFrom - flowTo) >= circuitLength && (window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      const reducedPulse = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      check('folder lead line animates a single packet into the card or hides it under reduced motion',
+        flowTo > flowFrom && (flowTo - flowFrom) >= circuitLength && (reducedPulse
           ? pulseStyle.display === 'none'
-          : pulseStyle.strokeDasharray !== 'none' && pulseStyle.animationName === 'folder-task-pulse-flow'
+          : pulseStyle.animationName === 'folder-task-pulse-flow-y'
             && pulseStyle.animationIterationCount === 'infinite'));
+      const pad = document.querySelector('[data-folder-task-pad="side-b"]');
+      const circuit = document.querySelector('[data-folder-task-circuit="side-b"]');
+      const packets = [...circuit.querySelectorAll('.folder-task-packet')];
+      const travelOf = (el) => parseFloat(el.style.getPropertyValue('--flow-to')) - parseFloat(el.style.getPropertyValue('--flow-from'));
+      const padBounds = pad.getBoundingClientRect();
+      check('folder lead packet runs down the trunk then right into the card on one shared timeline and lands on a card-edge pad that flashes on arrival',
+        packets.length === 2
+        && packets.every((el) => el.parentElement.classList.contains('folder-task-lane') && getComputedStyle(el.parentElement).overflow === 'hidden')
+        && packets.every((el) => Math.abs(travelOf(el) - travelOf(runningPulse)) < 0.2
+          && el.style.getPropertyValue('--flow-duration') === runningPulse.style.getPropertyValue('--flow-duration'))
+        && Math.abs(padBounds.x + padBounds.width / 2 - cardBounds.x) <= 2.5
+        && Math.abs(padBounds.y + padBounds.height / 2 - (cardBounds.y + cardBounds.height / 2)) <= 2.5
+        && parseFloat(pad.style.getPropertyValue('--arrive-delay')) > 0
+        && parseFloat(pad.style.getPropertyValue('--arrive-delay')) < parseFloat(pad.style.getPropertyValue('--flow-duration'))
+        && (reducedPulse || getComputedStyle(pad).animationName === 'folder-task-pad-flash'));
+      check('folder pulse animates only compositor-friendly HTML layers: static SVG rails, packet keyframes limited to transform and opacity',
+        [...connector.querySelectorAll('*')].every((el) => getComputedStyle(el).animationName === 'none')
+        && [...document.styleSheets].flatMap((sheet) => { try { return [...sheet.cssRules]; } catch { return []; } })
+          .filter((rule) => rule instanceof CSSKeyframesRule && /^folder-task-/.test(rule.name))
+          .every((rule) => [...rule.cssRules].every((frame) => [...frame.style].every((prop) => prop === 'transform' || prop === 'opacity'))));
+      {
+        const target = row('b');
+        const rect = target.getBoundingClientRect();
+        target.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: rect.left + 20, clientY: rect.top + 5, pointerType: 'mouse' }));
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        const activeHud = document.querySelector('[data-hud-active="true"].hud-item');
+        check('sidebar rows follow macOS: no pointer spotlight or glow ring on hover, the selected row is a plain rounded fill without corner brackets or shadow',
+          target.style.getPropertyValue('--mx') === ''
+          && getComputedStyle(target, '::before').content === 'none'
+          && getComputedStyle(target, '::after').content === 'none'
+          && Boolean(activeHud)
+          && getComputedStyle(activeHud).backgroundImage === 'none'
+          && getComputedStyle(activeHud).boxShadow === 'none'
+          && getComputedStyle(activeHud).borderRadius === '8px');
+      }
       check('folder pulse renders clean monochrome without SVG gaussian blur or neon gradient',
         !connector.querySelector('feGaussianBlur') && !connector.querySelector('[filter]') && !connector.querySelector('linearGradient'));
       document.documentElement.dataset.windowHidden = 'true';
@@ -926,9 +1085,48 @@ app.whenReady().then(async () => {
       historySearch.focus(); await tick(50);
       check('history search box shows no focus outline or highlighted border', (getComputedStyle(historySearch).outlineStyle === 'none' || getComputedStyle(historySearch).outlineColor === 'rgba(0, 0, 0, 0)') && getComputedStyle(historySearch.parentElement).borderColor === borderBlurred);
       const drawerRect = document.querySelector('[role="dialog"]').getBoundingClientRect();
-      check('history drawer starts below the 44px top bar so the window controls stay clickable', drawerRect.top >= 44 && document.querySelector('.modal-overlay').getBoundingClientRect().top >= 44);
-      const cliSelect = document.querySelector('select[aria-label="按 CLI 筛选"]');
-      check('history CLI filter is a dropdown built from the CLIs present in the history', cliSelect && [...cliSelect.options].map(o => o.textContent).join('|') === '全部|Antigravity|Claude Code|Codex|Kimi Code|OpenCode|Pi');
+      window.historyDrawerStyle = { width: Math.round(drawerRect.width), search: getComputedStyle(historySearch.parentElement).padding + '|' + getComputedStyle(historySearch).fontSize };
+      {
+        const dlg = document.querySelector('[role="dialog"]');
+        const list = document.getElementById('history-list');
+        // 打开动画（缩放）进行中测得的尺寸不准，关掉动画后重新测量
+        dlg.style.animation = 'none'; await tick(50);
+        const box = dlg.getBoundingClientRect();
+        const midX = box.left + box.width / 2, midY = box.top + box.height / 2;
+        check('history opens as a centered fixed-height dialog in the new-project style with an in-dialog scrolling list',
+          Math.abs(midX - window.innerWidth / 2) <= 2 && Math.abs(midY - window.innerHeight / 2) <= 2
+          && Math.round(box.height) === Math.round(Math.min(800, window.innerHeight * 0.85))
+          && dlg.classList.contains('hud-surface') && !dlg.classList.contains('drawer-panel')
+          && getComputedStyle(list).overflowY === 'auto' && list.getBoundingClientRect().bottom <= box.bottom);
+      }
+      const cliPills = () => [...document.querySelectorAll('[role="radiogroup"][aria-label="按 CLI 筛选"] [data-history-cli]')];
+      check('history CLI filter pills are built from the CLIs present in the history, with counts',
+        cliPills().map(b => b.getAttribute('data-history-cli')).join('|') === 'all|agy|claude|codex|kimi|opencode|pi'
+        && cliPills()[0].textContent.includes('6') && cliPills()[0].getAttribute('aria-checked') === 'true');
+      cliPills().find(b => b.getAttribute('data-history-cli') === 'codex').click(); await tick(60);
+      check('clicking a CLI pill filters the list to that CLI', document.querySelectorAll('[data-history-index]').length === 1 && document.body.textContent.includes('Today one') && !document.body.textContent.includes('Pi session'));
+      cliPills()[0].click(); await tick(60);
+      const typeHistory = async (value) => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(historySearch, value);
+        historySearch.dispatchEvent(new Event('input', { bubbles: true }));
+        await tick(60);
+      };
+      await typeHistory('one');
+      check('history search highlights matching words in titles', [...document.querySelectorAll('mark.history-mark')].some(m => m.textContent.toLowerCase() === 'one'));
+      historySearch.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })); await tick(60);
+      historySearch.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })); await tick(60);
+      check('arrow keys move the active history row', document.querySelector('[data-history-index="1"]')?.getAttribute('data-hud-active') === 'true');
+      window.events = [];
+      historySearch.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); await tick(60);
+      check('Enter resumes the active history row', window.events.length === 1 && window.events[0].startsWith('resume:'));
+      await typeHistory('');
+      const clipboardWrites = [];
+      const originalClipboard = navigator.clipboard.writeText;
+      navigator.clipboard.writeText = async (text) => { clipboardWrites.push(text); };
+      document.querySelector('button[aria-label="复制恢复命令"]').click(); await tick(60);
+      navigator.clipboard.writeText = originalClipboard;
+      check('each history row can copy its resume command', clipboardWrites.length === 1 && clipboardWrites[0] === 'x');
+      window.events = [];
       [...document.querySelectorAll('button')].find(b => b.textContent.includes('Today one')).click();
       check('clicking a session resumes it', window.events.includes('resume:h1'));
       [...document.querySelectorAll('button')].find(b => b.textContent.includes('删除列表中全部')).click(); await tick();
@@ -1083,6 +1281,12 @@ app.whenReady().then(async () => {
       check('new task modal submits the chosen CLI with its default command', window.events.includes('create:claude:default:Task 5:claude:D:/GitHub/OneAI'));
 
       window.drawSettings(); await tick();
+      {
+        const surface = document.querySelector('[role="dialog"]');
+        check('panels carry no decorative accent hairlines or pointer glow (macOS sheets are plain material)',
+          Boolean(surface) && !surface.querySelector(':scope > .hud-surface-glow')
+          && getComputedStyle(surface, '::after').content === 'none');
+      }
       const terminalTab = [...document.querySelectorAll('[role="tab"]')].find(t => t.textContent.includes('终端'));
       terminalTab.click(); await tick(200);
       const minimapSwitch = () => document.querySelector('[role="switch"][aria-label="显示文件预览小地图"]');
@@ -1169,15 +1373,19 @@ app.whenReady().then(async () => {
       check('settings has an accounts tab', Boolean(tab));
       tab.click(); await tick(300);
       const section = name => document.querySelector('section[aria-label="' + name + ' 账号"]');
-      check('accounts page lists Codex, Claude Code and Kimi Code', ['Codex', 'Claude Code', 'Kimi Code'].every(n => section(n)));
-      check('accounts page shows only supported CLIs', !document.body.textContent.includes('Antigravity') && document.querySelectorAll('section[aria-label$="账号"]').length === 3);
+      check('accounts page lists Codex, Claude Code, Kimi Code and Grok Build', ['Codex', 'Claude Code', 'Kimi Code', 'Grok Build'].every(n => section(n)));
+      const agySection = document.querySelector('section[data-agy-account]');
+      check('accounts page offers add account for the four isolatable CLIs and only a switch for Antigravity', document.querySelectorAll('button[data-account-quick-add]').length === 4 && agySection && !agySection.querySelector('[data-account-quick-add]') && agySection.textContent.includes('只能切换'));
+      agySection.querySelector('button[data-agy-switch]').click(); await tick();
+      check('Antigravity switch account asks the app to start the switch flow', window.events.includes('agy-switch'));
       const guide = document.querySelector('[data-account-guide]');
       check('accounts page starts with a collapsed add-account guide', !guide.open && guide.querySelectorAll('li').length === 4);
       guide.querySelector('summary').click(); await tick();
       check('account guide opens on demand', guide.open);
       guide.querySelector('summary').click(); await tick();
       const setValue = (el, v) => { const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype; Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, v); el.dispatchEvent(new Event('input', { bubbles: true })); };
-      const addBtn = sec => [...section(sec).querySelectorAll('button')].find(b => b.textContent.includes('添加账号'));
+      const addBtn = sec => section(sec).querySelector('button[data-account-custom-add]');
+      const quickAddBtn = sec => section(sec).querySelector('button[data-account-quick-add]');
       const editor = () => document.querySelector('[aria-labelledby="account-editor-title"][role="dialog"]');
       const saveButton = () => editor().querySelector('button[form="account-editor-form"]');
       const submit = () => saveButton().click();
@@ -1219,6 +1427,8 @@ app.whenReady().then(async () => {
       const saved = window.currentAccounts();
       check('saved account is stored with its CLI, dir and env', saved.length === 1 && saved[0].cliId === 'codex' && saved[0].configDir === 'C:/Users/me/.codex-logged' && saved[0].env.includes('HTTPS_PROXY'));
       check('account row shows login status from the CLI', li() && li().textContent.includes('已登录') && li().textContent.includes('me@example.com'));
+      check('saving a new account from the form starts its login task right away', window.events.includes('login:alt'));
+      window.events = window.events.filter(e => e !== 'login:alt');
       check('save closes the editor and puts the new account login in view and in focus', !editor() && document.activeElement === loginButton() && loginButton().classList.contains('btn-primary') && loginButton().getBoundingClientRect().bottom <= document.querySelector('[role="tabpanel"]').getBoundingClientRect().bottom);
       addBtn('Codex').click(); await tick();
       await fill('ALT', 'C:/Users/me/.codex-other'); submit(); await tick();
@@ -1238,6 +1448,9 @@ app.whenReady().then(async () => {
       submit(); await tick(300);
       const kimi = window.currentAccounts().find(a => a.cliId === 'kimi');
       check('a Kimi account can be saved with just a name and shows not logged in', kimi?.configDir.replaceAll(String.fromCharCode(92), '/') === 'C:/Users/tester/.kimi-code-alt' && section('Kimi Code').textContent.includes('未登录'));
+      check('saving an account for a CLI that is not installed keeps the account but does not start a login', !window.events.includes('login:kimi-b') && section('Kimi Code').querySelector('[data-account-cli-missing]')?.textContent.includes('Kimi Code'));
+      quickAddBtn('Kimi Code').click(); await tick(300);
+      check('Add account for a CLI that is not installed creates nothing and explains why', window.currentAccounts().filter(a => a.cliId === 'kimi').length === 1 && !editor() && section('Kimi Code').querySelector('[data-account-cli-missing]'));
       addBtn('Kimi Code').click(); await tick();
       check('the next account suggestion skips directories assigned to existing accounts', dirValue() === 'C:/Users/tester/.kimi-code-alt-2');
       [...editor().querySelectorAll('button')].find(b => b.textContent.trim() === '取消').click(); await tick();
@@ -1248,14 +1461,27 @@ app.whenReady().then(async () => {
       check('delete asks for confirmation first and keeps confirm/cancel buttons within panel bounds', Boolean(confirmDeleteBtn) && Boolean(cancelDeleteBtn) && confirmDeleteBtn.getBoundingClientRect().right <= panelRect.right + 1 && cancelDeleteBtn.getBoundingClientRect().right <= panelRect.right + 1 && window.currentAccounts().length === 2);
       confirmDeleteBtn.click(); await tick();
       check('confirmed delete removes only that account', window.currentAccounts().length === 1 && window.currentAccounts()[0].cliId === 'kimi');
+      quickAddBtn('Grok Build').click(); await tick(300);
+      const grok = window.currentAccounts().find(a => a.cliId === 'grok');
+      check('Add account creates a Grok account with a default name and an unused directory without opening the form', !editor() && grok?.name === '账号 2' && grok.configDir.replaceAll(String.fromCharCode(92), '/') === 'C:/Users/tester/.grok-alt');
+      check('Add account immediately starts the login task for the new account', window.events.includes('login:账号 2'));
+      quickAddBtn('Grok Build').click(); await tick(300);
+      const grokAccounts = window.currentAccounts().filter(a => a.cliId === 'grok');
+      check('a second Add account picks the next name and directory', grokAccounts.length === 2 && grokAccounts[1].name === '账号 3' && grokAccounts[1].configDir.replaceAll(String.fromCharCode(92), '/') === 'C:/Users/tester/.grok-alt-2' && window.events.includes('login:账号 3'));
+      for (const account of grokAccounts) {
+        const row = document.querySelector('li[data-account-id="' + account.id + '"]');
+        row.querySelector('button[aria-label^="删除"]').click(); await tick();
+        [...row.querySelectorAll('button')].find(btn => btn.textContent.includes('确认删除')).click(); await tick();
+      }
+      check('auto-added accounts can be deleted like any other account', !window.currentAccounts().some(acc => acc.cliId === 'grok'));
       // 设置 → CLI：自动检测结果与自定义 CLI
       const cliTab = [...document.querySelectorAll('[role="tab"]')].find(t => t.textContent.trim() === 'CLI');
       check('settings has a CLI tab', Boolean(cliTab));
       cliTab.click(); await tick();
       const detectedRows = [...document.querySelectorAll('section[aria-label="自动检测的 CLI"] li')];
       const rowOf = id => document.querySelector('li[data-cli-id="' + id + '"]');
-      check('CLI page lists the known CLIs alphabetically without the system terminal', detectedRows.length === 4 && !rowOf('terminal') && detectedRows.map(li => li.getAttribute('data-cli-id')).join('|') === 'claude|codex|grok|opencode');
-      check('CLI page marks detected and missing CLIs', rowOf('codex').textContent.includes('已安装') && rowOf('opencode').textContent.includes('未检测到'));
+      check('CLI page lists only the installed known CLIs alphabetically, like the welcome page, without the system terminal', detectedRows.length === 3 && !rowOf('terminal') && !rowOf('opencode') && detectedRows.map(li => li.getAttribute('data-cli-id')).join('|') === 'claude|codex|grok');
+      check('CLI page marks the listed CLIs as installed', detectedRows.every(li => li.textContent.includes('已安装')) && !document.querySelector('[data-cli-list-empty]'));
       [...document.querySelectorAll('section[aria-label="自动检测的 CLI"] button')].find(b => b.textContent.includes('重新检测')).click();
       check('re-detect button asks the app to detect again', window.events.includes('redetect'));
       const redetectBtn = () => [...document.querySelectorAll('section[aria-label="自动检测的 CLI"] button')].find(b => b.textContent.includes('检测'));
@@ -1422,14 +1648,14 @@ app.whenReady().then(async () => {
       const fifthRect = installCardEls[4].getBoundingClientRect();
       const sixthRect = installCardEls[5].getBoundingClientRect();
       check('installable CLI list shows 5 cards and scrolls internally when more than 5 items exist', installListEl.scrollHeight > installListEl.clientHeight && getComputedStyle(installListEl).overflowY === 'auto' && fifthRect.bottom <= listRect.bottom + 1 && sixthRect.top >= listRect.bottom - 1);
-      check('Git and Node warnings stay hidden until a dependent CLI is checked while Pi, Gemini and OpenCode show Node requirement badges', !dialog().querySelector('[data-cli-git-warning]') && !dialog().querySelector('[data-cli-node-warning]') && dialog().querySelector('[data-cli-node-badge="pi"]')?.getAttribute('data-node-problem') === 'true' && dialog().querySelector('[data-cli-node-badge="pi"]')?.textContent.includes('22.19.0+') && dialog().querySelector('[data-cli-node-badge="gemini"]')?.textContent.includes('20.0.0+') && Boolean(dialog().querySelector('[data-cli-node-badge="opencode"]')));
+      check('Git and Node warnings stay hidden until a dependent CLI is checked while Pi, Gemini and OpenCode show Node requirement badges', !dialog().querySelector('[data-cli-prereq="git"]') && !dialog().querySelector('[data-cli-prereq="node"]') && dialog().querySelector('[data-cli-node-badge="pi"]')?.getAttribute('data-node-problem') === 'true' && dialog().querySelector('[data-cli-node-badge="pi"]')?.textContent.includes('22.19.0+') && dialog().querySelector('[data-cli-node-badge="gemini"]')?.textContent.includes('20.0.0+') && Boolean(dialog().querySelector('[data-cli-node-badge="opencode"]')));
       dialog().querySelector('#cli-install-check-kimi').click(); await tick();
-      check('checking Kimi without Git shows the Git for Windows warning naming Kimi Code and updates install button count', Boolean(dialog().querySelector('[data-cli-git-warning]')) && dialog().querySelector('[data-cli-git-warning]').textContent.includes('Kimi Code') && dialog().querySelector('[data-cli-install-start]')?.textContent.includes('1'));
+      check('checking Kimi without Git shows the auto-install Git notice naming Kimi Code and winget, and updates install button count', Boolean(dialog().querySelector('[data-cli-prereq="git"]')) && dialog().querySelector('[data-cli-prereq="git"]').textContent.includes('Kimi Code') && dialog().querySelector('[data-cli-prereq="git"]').textContent.includes('winget') && dialog().querySelector('[data-cli-install-start]')?.textContent.includes('1'));
       dialog().querySelector('#cli-install-check-cursor-agent').click(); await tick();
-      check('checking Cursor Agent without Git adds Cursor Agent to the Git warning', dialog().querySelector('[data-cli-git-warning]')?.textContent.includes('Cursor Agent'));
+      check('checking Cursor Agent without Git adds Cursor Agent to the Git warning', dialog().querySelector('[data-cli-prereq="git"]')?.textContent.includes('Cursor Agent'));
       dialog().querySelector('#cli-install-check-cursor-agent').click(); await tick();
       dialog().querySelector('#cli-install-check-pi').click(); await tick();
-      check('checking Pi without Node.js shows the Node.js warning with download link', Boolean(dialog().querySelector('[data-cli-node-warning]')) && dialog().querySelector('[data-cli-node-warning]').textContent.includes('22.19.0') && (dialog().querySelector('[data-cli-node-warning] button').click(), window.events.includes('open:https://nodejs.org/')));
+      check('checking Pi without Node.js shows the Node.js warning with download link', Boolean(dialog().querySelector('[data-cli-prereq="node"]')) && dialog().querySelector('[data-cli-prereq="node"]').textContent.includes('22.19.0') && (dialog().querySelector('[data-cli-prereq="node"] button').click(), window.events.includes('open:https://nodejs.org/')));
       dialog().querySelector('#cli-install-check-pi').click(); await tick();
       dialog().querySelector('[data-cli-select-all]').click(); await tick();
       check('select all checks every remaining installable CLI', dialog().querySelector('[data-cli-install-start]')?.textContent.includes('10') && dialog().querySelector('[data-cli-select-all]')?.textContent.includes('取消全选'));
@@ -1451,6 +1677,12 @@ app.whenReady().then(async () => {
       window.emitCliInstallEvent({ type: 'log', cliId: 'agy', chunk: 'Downloading Antigravity...' });
       await tick();
       check('live status and log stream update the active card and log viewer', dialog().querySelector('[data-installable-cli="agy"]')?.getAttribute('data-install-status') === 'installing' && dialog().querySelector('[data-cli-install-log]')?.textContent.includes('Downloading Antigravity'));
+      window.emitCliInstallEvent({ type: 'status', cliId: 'node', status: 'installing' });
+      await tick();
+      check('Node.js prerequisite shows its own install progress in the notice', dialog().querySelector('[data-cli-prereq="node"]')?.getAttribute('data-phase') === 'installing' && dialog().querySelector('[data-cli-prereq="node"] [data-cli-prereq-status]')?.textContent.includes('正在安装'));
+      window.emitCliInstallEvent({ type: 'status', cliId: 'node', status: 'error', error: 'winget not found' });
+      await tick();
+      check('failed prerequisite shows the error and keeps the manual download link', dialog().querySelector('[data-cli-prereq="node"] [data-cli-prereq-status]')?.textContent.includes('winget not found') && Boolean(dialog().querySelector('[data-cli-prereq="node"] button')));
       dialog().querySelector('[data-cli-install-cancel]').click(); await tick();
       check('clicking stop install requests cancellation', window.events.includes('cli-install-cancel'));
       window.emitCliInstallEvent({ type: 'status', cliId: 'agy', status: 'done', detectedAfterInstall: true });
@@ -1469,9 +1701,9 @@ app.whenReady().then(async () => {
       window.cliEnvFixture = { hasGit: true, hasNode: true, nodeVersion: '20.18.0', platform: 'win32' };
       window.drawOnboarding([{ id: 'codex', name: 'Codex', icon: 'codex' }, { id: 'claude', name: 'Claude Code', icon: 'claude' }], { mode: 'install', initialLanguage: 'zh-CN', resetKey: 'install-old-node' }); await tick();
       dialog().querySelector('#cli-install-check-gemini').click(); await tick();
-      check('Node.js 20.18.0 satisfies Gemini CLI 20.0.0+ without warning', !dialog().querySelector('[data-cli-node-warning]'));
+      check('Node.js 20.18.0 satisfies Gemini CLI 20.0.0+ without warning', !dialog().querySelector('[data-cli-prereq="node"]'));
       dialog().querySelector('#cli-install-check-pi').click(); await tick();
-      check('outdated Node.js triggers upgrade warning naming only Pi when both Gemini and Pi are checked', Boolean(dialog().querySelector('[data-cli-node-warning]')) && dialog().querySelector('[data-cli-node-warning]').textContent.includes('v20.18.0') && dialog().querySelector('[data-cli-node-warning]').textContent.includes('Pi') && !dialog().querySelector('[data-cli-node-warning]').textContent.includes('Gemini CLI'));
+      check('outdated Node.js triggers upgrade warning naming only Pi when both Gemini and Pi are checked', Boolean(dialog().querySelector('[data-cli-prereq="node"]')) && dialog().querySelector('[data-cli-prereq="node"]').textContent.includes('v20.18.0') && dialog().querySelector('[data-cli-prereq="node"]').textContent.includes('Pi') && !dialog().querySelector('[data-cli-prereq="node"]').textContent.includes('Gemini CLI'));
 
       // 恰好 5 款未安装时不出现内部滚动条
       window.drawOnboarding([
@@ -1676,6 +1908,46 @@ app.whenReady().then(async () => {
       window.clearRoot();
       window.electronAPI.onSessionData = () => () => {};
 
+      {
+        // 一键审核 / 交接的提示词队列：遇到信任目录确认暂停并交回提示词；带 gate 时等 gate 完成再发送
+        let emitQueue = null;
+        window.electronAPI.onSessionData = (callback) => { emitQueue = callback; return () => { emitQueue = null; }; };
+        window.ptyWrites = []; window.events = [];
+        window.electronAPI.writeSession = async (id, text) => { window.ptyWrites.push({ id, text }); return true; };
+        window.clearRoot(); window.drawTerm('queue-a'); await wait(400);
+        const sent = (text) => window.ptyWrites.some((w) => w.text.includes(text));
+        window.termRef.current.queuePromptOnReady('queue-a', 'REVIEW-PROMPT');
+        emitQueue({ id: 'queue-a', data: 'Do you trust the files in this folder?' });
+        await wait(2300);
+        check('queued prompt pauses on a trust-folder screen and hands the prompt back instead of pressing Enter',
+          !sent('REVIEW-PROMPT') && window.events.includes('blocked:auth:REVIEW-PROMPT'));
+        let releaseGate;
+        const gate = new Promise((resolve) => { releaseGate = resolve; });
+        window.termRef.current.queuePromptOnReady('queue-a', 'HANDOFF-PROMPT', { gate });
+        emitQueue({ id: 'queue-a', data: 'Ready for your next task' });
+        await wait(2300);
+        const heldWhileGated = !sent('HANDOFF-PROMPT');
+        releaseGate(true);
+        await wait(1000);
+        check('gated prompt waits for the gate (handoff file), then sends once the terminal is ready',
+          heldWhileGated && sent('HANDOFF-PROMPT') && window.ptyWrites.some((w) => w.text === String.fromCharCode(13)));
+        // 开启 bracketed paste 后，普通提示词包成粘贴，raw 提示词（agy 的 /logout）按键入方式原样写入
+        const ESC = String.fromCharCode(27);
+        emitQueue({ id: 'queue-a', data: ESC + '[?2004h' });
+        await wait(100);
+        window.ptyWrites = [];
+        window.termRef.current.queuePromptOnReady('queue-a', 'PASTED-PROMPT');
+        emitQueue({ id: 'queue-a', data: 'ready again' });
+        await wait(2400);
+        window.termRef.current.queuePromptOnReady('queue-a', '/logout', { raw: true });
+        emitQueue({ id: 'queue-a', data: 'ready for slash command' });
+        await wait(2400);
+        check('raw queued prompts are typed without bracketed paste while normal prompts are pasted',
+          window.ptyWrites.some((w) => w.text === ESC + '[200~PASTED-PROMPT' + ESC + '[201~') && window.ptyWrites.some((w) => w.text === '/logout'));
+        window.clearRoot();
+        window.electronAPI.onSessionData = () => () => {};
+      }
+
       window.ptyWrites = [];
       window.electronAPI.writeSession = async (id, text) => { window.ptyWrites.push({ id, text }); return true; };
       // 初次绘制会连续触发几次终端尺寸同步（也算用户动作），等它们过了回显窗口再按键；
@@ -1875,13 +2147,85 @@ app.whenReady().then(async () => {
       const ctxMenu = document.querySelector('[role="menu"]');
       const ctxStyle = ctxMenu && getComputedStyle(ctxMenu);
       check('sidebar context menu is capped to the window and scrolls', Boolean(ctxStyle) && ctxStyle.maxHeight !== 'none' && ctxStyle.overflowY === 'auto');
-      document.body.click(); await wait(60);
+      {
+        const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        const items = [...ctxMenu.children];
+        check('sidebar context menu unfolds from the click point with a scan line and staggered items',
+          ctxMenu.classList.contains('menu-unfold')
+          && ctxStyle.transformOrigin.split(' ').length === 2
+          && Math.abs(parseFloat(ctxStyle.left) + parseFloat(ctxStyle.transformOrigin.split(' ')[0]) - 80) <= 1
+          && (reduced || (ctxStyle.animationName === 'menu-unfold-in'
+            && getComputedStyle(ctxMenu, '::after').animationName === 'menu-scan'
+            && items.length > 1
+            && getComputedStyle(items[0]).animationName === 'menu-item-in'
+            && parseFloat(getComputedStyle(items[1]).animationDelay) > parseFloat(getComputedStyle(items[0]).animationDelay))));
+        document.body.click(); await wait(10);
+        const ghost = document.querySelector('.popover-exit[data-exit-ghost]');
+        check('closing the context menu leaves an inert exit ghost that plays the collapse animation and removes itself',
+          !document.querySelector('[role="menu"]')
+          && (reduced || (Boolean(ghost) && ghost.inert && ghost.getAttribute('aria-hidden') === 'true'
+            && !ghost.classList.contains('menu-unfold') && getComputedStyle(ghost).animationName === 'popover-exit'
+            && !ghost.querySelector('[role], [data-task-review-submenu], [data-task-handoff-submenu], [data-cli-menu-item]'))));
+        await wait(320);
+        check('exit ghost is cleaned up after the animation', !document.querySelector('[data-exit-ghost]'));
+
+        plusBtn.click(); await wait(100);
+        const palette = document.querySelector('[data-cli-radial-palette]');
+        const sectors = [...palette.querySelectorAll('[data-radial-sector]')];
+        const hub = palette.querySelector('.radial-palette-hub');
+        const opaque = (color) => !/rgba\(.*,\s*0?\.\d+\)$/.test(color) && color !== 'transparent' && !color.endsWith(', 0)');
+        check('folder + radial palette has opaque sectors and hub so the content below never shows through',
+          sectors.length > 0
+          && sectors.every((sector) => opaque(getComputedStyle(sector).fill) && getComputedStyle(sector).fillOpacity === '1')
+          && Boolean(hub) && opaque(getComputedStyle(hub).backgroundColor)
+          && getComputedStyle(hub).backdropFilter === 'none');
+        const slots = [...palette.querySelectorAll('.radial-palette-slot')];
+        check('radial palette expands a scan ring then pops sectors and flies icons out from the hub in a staggered sequence',
+          Boolean(palette.querySelector('.radial-palette-scan'))
+          && slots.every((slot) => slot.style.getPropertyValue('--fx') !== '' && slot.style.getPropertyValue('--fy') !== '')
+          && (reduced || (getComputedStyle(palette.querySelector('.radial-palette-scan')).animationName === 'radial-scan'
+            && getComputedStyle(sectors[0]).animationName === 'radial-sector-in'
+            && (sectors.length < 2 || parseFloat(getComputedStyle(sectors[1]).animationDelay) > parseFloat(getComputedStyle(sectors[0]).animationDelay))
+            && getComputedStyle(slots[0]).animationName === 'radial-slot-in')));
+        plusBtn.click(); await wait(10);
+        const paletteGhost = document.querySelector('.radial-palette-exit[data-exit-ghost]');
+        check('closing the radial palette collapses a ghost without replaying the entry animation',
+          !document.querySelector('[data-cli-radial-palette]')
+          && (reduced || (Boolean(paletteGhost) && paletteGhost.classList.contains('radial-palette-exit')
+            && !paletteGhost.classList.contains('radial-palette-enter'))));
+        await wait(320);
+      }
       const taskButton = document.querySelector('[data-task-id="side-a"] button[data-keep-focus]');
       taskButton.focus();
       taskButton.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 100, clientY: 200 }));
       await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
       const taskMenu = document.querySelector('[role="menu"]');
       const menuReceivedFocus = document.activeElement === taskMenu;
+      // 扫描光线播完后停在菜单底边内侧，不得撑出溢出；菜单本身不显示滚动条
+      await wait(520);
+      check('task context menu shows no scrollbar and its content does not overflow after the unfold animation',
+        Boolean(taskMenu) && taskMenu.scrollHeight <= taskMenu.clientHeight && taskMenu.offsetWidth - taskMenu.clientWidth - 2 <= 0
+        && getComputedStyle(taskMenu).scrollbarWidth === 'none');
+      taskMenu?.focus();
+      taskMenu?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }));
+      await wait(200);
+      {
+        // 隐藏窗口里过渡动画可能停在起点，这里只验证最终样式
+        const noTransition = document.createElement('style');
+        noTransition.textContent = '.ctx-menu-item, .cli-menu-neon-item { transition: none !important; }';
+        document.head.appendChild(noTransition);
+        const focused = document.activeElement;
+        const bg = focused ? getComputedStyle(focused).backgroundColor : '';
+        const ring = focused ? getComputedStyle(focused).boxShadow : '';
+        const radius = focused ? getComputedStyle(focused).borderRadius : '';
+        noTransition.remove();
+        const channels = bg.slice(bg.indexOf('(') + 1, bg.lastIndexOf(')')).split(',').map(Number);
+        const alpha = channels.length === 4 ? channels[3] : channels.length === 3 ? 1 : 0;
+        check('task menu item hover/focus matches the submenu style: inset rounded block, accent tint and thin accent ring',
+          Boolean(focused?.classList.contains('ctx-menu-item')) && alpha >= 0.12
+          && ring.includes('0px 0px 0px 1px') && radius === '8px');
+      }
+      taskMenu?.focus();
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
       await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
       check('Escape from expanded task menu restores focus to the task button', menuReceivedFocus && !document.querySelector('[role="menu"]') && document.activeElement === taskButton);
@@ -1908,27 +2252,32 @@ app.whenReady().then(async () => {
 
       const resizer = document.querySelector('#oneai-sidebar [role="separator"][aria-orientation="vertical"]');
       resizer?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, clientX: 320 }));
-      window.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: 380 }));
+      window.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: 350 }));
       window.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
       resizer?.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
       await wait(50);
-      check('sidebar resize handle updates width and double-click resets it', window.events.includes('resize:380') && window.events.includes('reset-width'));
+      check('sidebar resize handle updates width and double-click resets it', window.events.includes('resize:350') && window.events.includes('reset-width'));
+      resizer?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, clientX: 320 }));
+      window.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: 600 }));
+      window.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+      await wait(50);
+      check('sidebar width is capped at 360px when dragged further', window.events.includes('resize:360') && !window.events.some((e) => /^resize:(3[6-9][1-9]|3[7-9]d|[4-9]dd)$/.test(e)) && resizer?.getAttribute('aria-valuemax') === '360');
 
-      window.drawSidebar(false, 0, false, 410); await wait(50);
-      check('custom sidebar width applies cleanly', document.getElementById('oneai-sidebar').getBoundingClientRect().width === 410);
+      window.drawSidebar(false, 0, false, 340); await wait(50);
+      check('custom sidebar width applies cleanly', document.getElementById('oneai-sidebar').getBoundingClientRect().width === 340);
       const sidebar = document.getElementById('oneai-sidebar');
       const keyboardResizer = sidebar.querySelector('[role="separator"]');
       const initialResizeCount = window.events.filter(e => e.startsWith('resize:')).length;
-      keyboardResizer.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, clientX: 410 }));
-      window.dispatchEvent(new MouseEvent('mousemove', { clientX: 380 }));
-      const dragPreview = sidebar.getBoundingClientRect().width === 380;
+      keyboardResizer.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, clientX: 340 }));
+      window.dispatchEvent(new MouseEvent('mousemove', { clientX: 300 }));
+      const dragPreview = sidebar.getBoundingClientRect().width === 300;
       window.dispatchEvent(new Event('blur'));
-      window.dispatchEvent(new MouseEvent('mousemove', { clientX: 420 }));
+      window.dispatchEvent(new MouseEvent('mousemove', { clientX: 320 }));
       window.dispatchEvent(new MouseEvent('mouseup'));
-      check('sidebar resize blur cancels the preview and clears mouse listeners', dragPreview && sidebar.getBoundingClientRect().width === 410 && window.events.filter(e => e.startsWith('resize:')).length === initialResizeCount);
+      check('sidebar resize blur cancels the preview and clears mouse listeners', dragPreview && sidebar.getBoundingClientRect().width === 340 && window.events.filter(e => e.startsWith('resize:')).length === initialResizeCount);
       keyboardResizer.focus();
       keyboardResizer.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true }));
-      check('sidebar resize handle is focusable and supports arrow keys', document.activeElement === keyboardResizer && keyboardResizer.tabIndex === 0 && window.events.includes('resize:394'));
+      check('sidebar resize handle is focusable and supports arrow keys', document.activeElement === keyboardResizer && keyboardResizer.tabIndex === 0 && window.events.includes('resize:324'));
 
       window.events = [];
       window.drawSidebar(true); await wait(80);
@@ -1950,10 +2299,10 @@ app.whenReady().then(async () => {
       check('collapsed footer offers expand sidebar button', window.events.includes('toggle-collapse'));
 
       const hour = new Date().getHours();
-      window.drawSidebar(false, (26 - hour) % 24); await wait();
-      check('greeting follows the clock offset', document.getElementById('oneai-sidebar').textContent.includes('晚上好，注意休息'));
-      window.drawSidebar(false, (15 - hour + 24) % 24); await wait();
-      check('greeting updates when the clock offset changes', document.getElementById('oneai-sidebar').textContent.includes('下午好，聚精会神'));
+      window.drawHomeGreeting(undefined, (26 - hour) % 24); await wait();
+      check('greeting follows the clock offset', document.querySelector('[data-home-greeting]')?.textContent.includes('晚上好，注意休息'));
+      window.drawHomeGreeting(undefined, (15 - hour + 24) % 24); await wait();
+      check('greeting updates when the clock offset changes', document.querySelector('[data-home-greeting]')?.textContent.includes('下午好，聚精会神'));
       window.clearRoot();
       return checks;
     })()\`));
@@ -1967,6 +2316,16 @@ app.whenReady().then(async () => {
       const highlighted = () => [...document.querySelectorAll('pre div')].find(d => d.className.includes('bg-accent'));
       check('preview highlights the clicked line', reads === 1 && highlighted()?.textContent === 'two');
       check('preview text is selectable', getComputedStyle(document.querySelector('pre')).userSelect === 'text');
+      {
+        const pre = document.querySelector('pre');
+        const before = document.documentElement.style.getPropertyValue('--code-font-size');
+        document.documentElement.style.removeProperty('--code-font-size');
+        const fallback = getComputedStyle(pre).fontSize;
+        document.documentElement.style.setProperty('--code-font-size', '18px');
+        const followed = getComputedStyle(pre).fontSize;
+        if (before) document.documentElement.style.setProperty('--code-font-size', before); else document.documentElement.style.removeProperty('--code-font-size');
+        check('preview code font follows the terminal font size and defaults to 15px', fallback === '15px' && followed === '18px');
+      }
       window.drawPreview(2, 2); await wait();
       check('preview re-reads the file when clicked again', reads === 2);
       document.querySelector('button[aria-label="重新读取文件"]').click(); await wait();
@@ -1996,6 +2355,258 @@ app.whenReady().then(async () => {
       window.electronAPI.readPreviewFile = async () => ({ kind: 'text', path: 'huge.ts', content: overMax });
       window.drawPreview(1, 7); await wait();
       check('over-1MB preview skips syntax processing but retains text', !document.querySelector('pre span') && [...document.querySelectorAll('pre > div')].map(d => d.textContent === ' ' ? '' : d.textContent).join(String.fromCharCode(10)) === overMax);
+      // 1~10 MB 的文本（日志、数据、打包产物）只读预览：多行与压缩单行都要在合理时间内渲染出全部文字
+      const bigMulti = ('2026-01-01 12:00:00 INFO request handled path=/api/v1/items status=200' + String.fromCharCode(10)).repeat(116000);
+      window.electronAPI.readPreviewFile = async () => ({ kind: 'text', path: 'server.log', size: bigMulti.length, content: bigMulti });
+      let renderStart = performance.now();
+      window.drawPreview(1, 8);
+      const bigMultiText = () => [...document.querySelectorAll('pre > div')].map(d => d.textContent === ' ' ? '' : d.textContent).join(String.fromCharCode(10));
+      for (let i = 0; i < 200 && (document.querySelector('pre')?.textContent.length ?? 0) < bigMulti.length - 116000; i++) await wait(50);
+      const bigMultiMs = Math.round(performance.now() - renderStart);
+      window.events.push('big-multi-ms:' + bigMultiMs);
+      check('an 8 MB multi-line text file renders every line within 3 s and keeps them in order (' + bigMultiMs + ' ms)', bigMulti.length > 8 * 1000 * 1000 && bigMultiText() === bigMulti && bigMultiMs < 3000);
+      check('huge plain files render in chunks, with the target line still a real line element', document.querySelectorAll('[data-preview-chunk]').length > 100 && Boolean(document.querySelector('[data-preview-line="1"]')));
+      const bigOneLine = 'var a=1;'.repeat(400000);
+      window.electronAPI.readPreviewFile = async () => ({ kind: 'text', path: 'vendor.min.js', size: bigOneLine.length, content: bigOneLine });
+      renderStart = performance.now();
+      window.drawPreview(1, 9);
+      for (let i = 0; i < 200 && document.querySelector('pre')?.textContent.length !== bigOneLine.length; i++) await wait(50);
+      const bigOneLineMs = Math.round(performance.now() - renderStart);
+      check('a 3 MB minified single-line file renders within 10 s (' + bigOneLineMs + ' ms)', document.querySelector('pre')?.textContent.length === bigOneLine.length && bigOneLineMs < 10000);
+      const bigMd = '# title' + String.fromCharCode(10) + 'x'.repeat(2 * 1024 * 1024);
+      window.electronAPI.readPreviewFile = async () => ({ kind: 'text', path: 'big.md', size: bigMd.length, content: bigMd });
+      window.drawPreview(1, 11, true, 400, null, 'big.md'); await wait(150);
+      check('text files over 1 MB are preview-only (no edit button)', Boolean(document.querySelector('pre')) && !document.querySelector('button[aria-label="编辑文件"]'));
+      // 音频与视频：原生播放控件，加载元数据后显示时长与大小；解码失败给出提示而不是空白
+      const wavBytes = (() => {
+        const rate = 8000, samples = 4000, buf = new ArrayBuffer(44 + samples), v = new DataView(buf);
+        const str = (o, t) => { for (let i = 0; i < t.length; i++) v.setUint8(o + i, t.charCodeAt(i)); };
+        str(0, 'RIFF'); v.setUint32(4, 36 + samples, true); str(8, 'WAVE'); str(12, 'fmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+        v.setUint32(24, rate, true); v.setUint32(28, rate, true); v.setUint16(32, 1, true); v.setUint16(34, 8, true); str(36, 'data'); v.setUint32(40, samples, true);
+        for (let i = 0; i < samples; i++) v.setUint8(44 + i, 128);
+        return new Uint8Array(buf);
+      })();
+      const wavUrl = URL.createObjectURL(new Blob([wavBytes], { type: 'audio/wav' }));
+      window.electronAPI.readPreviewFile = async () => ({ kind: 'audio', path: 'voice.wav', size: wavBytes.length, url: wavUrl, mime: 'audio/wav' });
+      window.drawPreview(1, 12, true, 400, null, 'voice.wav');
+      for (let i = 0; i < 40 && !(document.querySelector('[data-media-facts]')?.textContent.includes('0:01')); i++) await wait(50);
+      check('audio files preview with a player and show their duration', Boolean(document.querySelector('[data-media-preview="audio"] audio[controls]')) && document.querySelector('[data-media-facts]').textContent.includes('0:01') && !document.querySelector('pre'));
+      window.electronAPI.readPreviewFile = async () => ({ kind: 'video', path: 'clip.mp4', size: 2048, url: 'blob:missing-video', mime: 'video/mp4' });
+      window.drawPreview(1, 13, true, 400, null, 'clip.mp4');
+      for (let i = 0; i < 40 && !document.querySelector('[data-media-failed]'); i++) await wait(50);
+      check('a video that cannot be decoded shows a readable notice instead of a blank player', document.querySelector('[data-media-preview="video"][data-media-failed] [data-external-notice]')?.textContent.includes('无法播放此文件') && document.querySelector('[data-media-failed]').textContent.includes('视频播放器或剪辑软件'));
+      // 压缩包：只有一个顶层文件夹时自动展开它，文件夹可折叠，筛选只渲染匹配项
+      const archiveEntries = [
+        { path: 'pkg', isDir: true, size: 0 },
+        { path: 'pkg/src', isDir: true, size: 0 },
+        { path: 'pkg/src/index.ts', isDir: false, size: 2048, compressedSize: 512 },
+        { path: 'pkg/README.md', isDir: false, size: 1024, compressedSize: 512 },
+        { path: 'pkg/docs/guide.md', isDir: false, size: 4096, compressedSize: 1024 },
+      ];
+      window.electronAPI.readPreviewFile = async () => ({ kind: 'archive', path: 'pkg.zip', size: 4000, archive: { format: 'zip', entries: archiveEntries, total: 5, truncated: false, encrypted: true } });
+      window.drawPreview(1, 14, true, 400, null, 'pkg.zip'); await wait(150);
+      const archiveRow = (p) => document.querySelector('[data-archive-entry="' + p + '"]');
+      check('archive preview shows format, counts, uncompressed size, ratio and the encrypted badge',
+        ['ZIP', '3 个文件', '3 个文件夹', '解压后 7.0 KB', '压缩率 71%', '已加密'].every((text) => document.querySelector('[data-archive-facts]')?.textContent.includes(text)));
+      check('a single top-level folder is expanded and its subfolders stay collapsed',
+        Boolean(archiveRow('pkg/README.md')) && Boolean(archiveRow('pkg/docs')) && !archiveRow('pkg/docs/guide.md') && archiveRow('pkg').getAttribute('aria-expanded') === 'true');
+      check('archive folders come first and show their total size', archiveRow('pkg').nextElementSibling.getAttribute('data-archive-entry') === 'pkg/docs' && archiveRow('pkg/docs').textContent.includes('4.0 KB'));
+      archiveRow('pkg/docs').click(); await wait(60);
+      check('clicking an archive folder expands it', Boolean(archiveRow('pkg/docs/guide.md')));
+      const archiveFilter = document.querySelector('input[aria-label="筛选压缩包内的文件"]');
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(archiveFilter, 'index');
+      archiveFilter.dispatchEvent(new Event('input', { bubbles: true })); await wait(120);
+      check('filtering an archive lists only matching paths with the keyword highlighted',
+        document.querySelectorAll('[data-archive-entry]').length === 1 && archiveRow('pkg/src/index.ts')?.querySelector('mark')?.textContent === 'index');
+      window.electronAPI.readPreviewFile = async () => ({ kind: 'archive', path: 'bad.rar', size: 10, archive: { format: 'rar', entries: [], total: 0, truncated: false, encrypted: false, error: 'Unrecognized archive format' } });
+      window.drawPreview(1, 15, true, 400, null, 'bad.rar'); await wait(150);
+      check('an unreadable archive shows the reason inside the preview', document.querySelector('[data-archive-error] [role="alert"]')?.textContent.includes('Unrecognized archive format'));
+      // 渲染异常只影响预览区：错误边界给出提示，面板其余部分照常可用
+      const errorsBeforeBoundary = window.uncaughtErrors.length;
+      window.electronAPI.readPreviewFile = async () => ({ kind: 'archive', path: 'weird.zip', size: 10, archive: null });
+      window.drawPreview(1, 16, true, 400, null, 'weird.zip'); await wait(150);
+      check('a preview that throws while rendering is contained by the error boundary', Boolean(document.querySelector('[data-preview-render-error]')) && Boolean(document.querySelector('button[aria-label="关闭预览"]')));
+      // React 开发模式会把错误边界已捕获的异常再报一次 window error：这是本条测试故意制造的，不计入全局「零未捕获错误」
+      window.uncaughtErrors.splice(errorsBeforeBoundary);
+      // HTML：默认显示沙箱页面，可切换到源码；页面模式不显示搜索与缩略图
+      window.electronAPI.readPreviewFile = async () => ({ kind: 'text', path: 'site/index.html', size: 40, content: '<h1>hello</h1>', pageUrl: 'about:blank' });
+      window.drawPreview(1, 17, true, 400, null, 'site/index.html'); await wait(150);
+      const pageFrame = document.querySelector('iframe[data-html-preview]');
+      const sandboxTokens = (pageFrame?.getAttribute('sandbox') || '').split(' ');
+      check('HTML files open as a sandboxed page without same-origin, top navigation or popups',
+        Boolean(pageFrame) && sandboxTokens.includes('allow-scripts') && !sandboxTokens.includes('allow-same-origin') && !sandboxTokens.some((token) => token.startsWith('allow-top-navigation') || token.startsWith('allow-popups'))
+        && !document.querySelector('button[aria-label="在文件中搜索"]'));
+      document.querySelector('[data-view-mode="source"]').click(); await wait(100);
+      check('switching an HTML preview to source removes the page and shows the code with search', !document.querySelector('iframe[data-html-preview]') && document.querySelector('pre')?.textContent.includes('<h1>hello</h1>') && Boolean(document.querySelector('button[aria-label="在文件中搜索"]')));
+      document.querySelector('[data-view-mode="rendered"]').click(); await wait(100);
+      check('switching back to page mode restores the sandboxed page', Boolean(document.querySelector('iframe[data-html-preview]')));
+      // Markdown：默认渲染，相对图片换成项目地址，外链新窗口打开，项目内链接不导航，页面不允许脚本
+      const nl = String.fromCharCode(10);
+      const mdSource = ['# 标题 One', '', '![图](img/a.png) [外链](https://example.com) [本地](other.md) [跳转](#标题-one)', '', '<script>window.parent.hacked = 1</script>', '', '~~~ts', 'const x = 1;', '~~~'].join(nl);
+      window.electronAPI.readPreviewFile = async () => ({ kind: 'text', path: 'docs/guide.md', size: mdSource.length, content: mdSource, pageUrl: 'oneai-html://tok/docs/guide.md' });
+      window.drawPreview(1, 18, true, 400, null, 'docs/guide.md'); await wait(150);
+      const mdFrame = document.querySelector('iframe[data-markdown-preview]');
+      const mdDoc = new DOMParser().parseFromString(mdFrame?.getAttribute('srcdoc') || '', 'text/html');
+      const mdSandbox = (mdFrame?.getAttribute('sandbox') || '').split(' ');
+      check('Markdown renders by default in a sandbox that allows no scripts and no same-origin access',
+        Boolean(mdFrame) && !mdSandbox.includes('allow-scripts') && !mdSandbox.includes('allow-same-origin') && !window.hacked && !document.querySelector('button[aria-label="在文件中搜索"]'));
+      check('Markdown images resolve against the file location and headings get anchor ids',
+        mdDoc.querySelector('img')?.getAttribute('src') === 'oneai-html://tok/docs/img/a.png' && mdDoc.querySelector('h1')?.id === '标题-one');
+      const mdLinks = [...mdDoc.querySelectorAll('a')];
+      check('external Markdown links open in a new window, in-page anchors stay, project links do not navigate',
+        mdLinks[0]?.getAttribute('target') === '_blank' && !mdLinks[1]?.hasAttribute('href') && decodeURIComponent(mdLinks[2]?.getAttribute('href') || '') === '#标题-one');
+      check('Markdown code blocks are syntax highlighted', Boolean(mdDoc.querySelector('pre code .hljs-keyword')));
+      check('a Markdown file with a single heading gets no outline', !mdDoc.querySelector('[data-markdown-outline]'));
+      document.querySelector('[data-view-mode="source"]').click(); await wait(100);
+      check('switching Markdown to source shows the raw text with search', !document.querySelector('iframe[data-markdown-preview]') && document.querySelector('pre')?.textContent.includes('# 标题 One') && Boolean(document.querySelector('button[aria-label="在文件中搜索"]')));
+      document.querySelector('[data-view-mode="rendered"]').click(); await wait(60);
+      // Markdown 大纲：两个以上标题时在正文右侧生成，按最高一级缩进，每项是页内锚点
+      const outlineSource = ['## 概览', '', 'a', '', '### 细节 <b>&</b>', '', 'b', '', '## 结论', '', 'c', '', '##### 太深'].join(nl);
+      window.electronAPI.readPreviewFile = async () => ({ kind: 'text', path: 'docs/outline.md', size: outlineSource.length, content: outlineSource, pageUrl: 'oneai-html://tok/docs/outline.md' });
+      window.drawPreview(1, 18, true, 400, null, 'docs/outline.md'); await wait(150);
+      const outlineDoc = new DOMParser().parseFromString(document.querySelector('iframe[data-markdown-preview]')?.getAttribute('srcdoc') || '', 'text/html');
+      const outlineLinks = [...outlineDoc.querySelectorAll('[data-markdown-outline] a')];
+      check('Markdown with several headings shows a right-side outline of h1-h4 linking to each heading',
+        Boolean(outlineDoc.querySelector('.md-layout > article.md-body + nav[data-markdown-outline]'))
+        && outlineLinks.map((a) => a.textContent).join('|') === '概览|细节 &|结论'
+        && outlineLinks.map((a) => a.dataset.level).join('|') === '1|2|1'
+        && outlineLinks.every((a) => outlineDoc.getElementById(a.getAttribute('href').slice(1)))
+        && !outlineDoc.querySelector('[data-markdown-outline] b'));
+      check('Markdown pages use about:srcdoc as base so outline anchors jump within the page, and code blocks wrap long lines',
+        outlineDoc.querySelector('head base')?.getAttribute('href') === 'about:srcdoc'
+        && /pre, pre code \{ white-space: pre-wrap;/.test(outlineDoc.querySelector('style')?.textContent || ''));
+      // CSV：RFC 4180 引号、表头固定；十万行级别只挂载可见行
+      const csv = ['name,note,qty', 'a,"has, comma",1', 'b,"two' + nl + 'lines",2', 'c,"say ""hi""",3'].join(nl);
+      window.electronAPI.readPreviewFile = async () => ({ kind: 'text', path: 'data.csv', size: csv.length, content: csv });
+      window.drawPreview(1, 19, true, 600, null, 'data.csv'); await wait(150);
+      const cellsOf = (row) => [...(document.querySelector('[data-table-row="' + row + '"]')?.querySelectorAll('.data-table-cell') || [])].map((cell) => cell.textContent);
+      check('CSV files open as a table with the first row as a fixed header',
+        Boolean(document.querySelector('[data-csv-preview] [data-table-header]')) && document.querySelector('[data-table-header]').textContent.includes('qty') && document.querySelector('[data-table-rows]')?.getAttribute('data-table-rows') === '3');
+      check('quoted CSV cells keep commas, line breaks and escaped quotes', cellsOf(2)[1] === 'has, comma' && cellsOf(3)[1] === 'two' + nl + 'lines' && cellsOf(4)[1] === 'say "hi"');
+      const bigCsv = ['id,value'].concat(Array.from({ length: 60000 }, (_, i) => i + ',' + 'v' + i)).join(nl);
+      window.electronAPI.readPreviewFile = async () => ({ kind: 'text', path: 'big.csv', size: bigCsv.length, content: bigCsv });
+      const csvStart = performance.now();
+      window.drawPreview(1, 20, true, 600, null, 'big.csv');
+      for (let i = 0; i < 60 && document.querySelector('[data-table-rows]')?.getAttribute('data-table-rows') !== '60000'; i++) await wait(50);
+      const csvMs = Math.round(performance.now() - csvStart);
+      check('a 60,000-row CSV opens within 2 s and mounts only the visible rows (' + csvMs + ' ms, ' + document.querySelectorAll('[data-table-row]').length + ' rows)',
+        document.querySelector('[data-table-rows]')?.getAttribute('data-table-rows') === '60000' && document.querySelectorAll('[data-table-row]').length < 120 && csvMs < 2000);
+      const tableScroller = document.querySelector('[data-csv-preview] .data-table');
+      tableScroller.scrollTop = 26 * 30000; tableScroller.dispatchEvent(new Event('scroll')); await wait(150);
+      const mountedRows = [...document.querySelectorAll('[data-csv-preview] [data-table-row]')].map((row) => Number(row.getAttribute('data-table-row')));
+      check('scrolling the table renders the rows at the new position (scrollTop ' + Math.round(tableScroller.scrollTop) + ', rows ' + mountedRows[0] + '-' + mountedRows.at(-1) + ')', mountedRows.includes(30001));
+      // PDF：交给内置 PDF 查看器（不加沙箱，否则查看器插件无法运行）
+      window.electronAPI.readPreviewFile = async () => ({ kind: 'pdf', path: 'paper.pdf', size: 2048, url: 'about:blank' });
+      window.drawPreview(1, 21, true, 600, null, 'paper.pdf'); await wait(120);
+      check('PDF files open in the built-in viewer frame', Boolean(document.querySelector('iframe[data-pdf-preview]')) && !document.querySelector('iframe[data-pdf-preview]').hasAttribute('sandbox'));
+      // Excel：工作表标签按需读取；只显示部分行时提示用 Excel / WPS 打开并提供按钮
+      const openedExternally = [];
+      window.electronAPI.openPreviewExternally = async (cwd, file) => { openedExternally.push(file); return true; };
+      window.electronAPI.readPreviewSheet = async (cwd, file, index) => ({ sheets: ['销售', '汇总'], active: index, data: { rows: [['总计', '12345.678']], truncatedRows: false, truncatedCols: false } });
+      window.electronAPI.readPreviewFile = async () => ({ kind: 'sheet', path: 'book.xlsx', size: 4096, workbook: { sheets: ['销售', '汇总'], active: 0, data: { rows: [['日期', '数量'], ['2026-01-02', '1']], totalRows: 1500, truncatedRows: true, truncatedCols: false } } });
+      window.drawPreview(1, 22, true, 600, null, 'book.xlsx'); await wait(150);
+      check('xlsx files show the first sheet as a table with sheet tabs', document.querySelector('[data-sheet-preview] [data-table-header]')?.textContent.includes('数量') && document.querySelectorAll('[data-sheet-tab]').length === 2);
+      check('a partially shown sheet suggests Excel or WPS and offers to open it',
+        document.querySelector('[data-external-notice]')?.textContent.includes('只显示前 2 行（共约 1500 行）') && document.querySelector('[data-external-notice]').textContent.includes('Excel 或 WPS 表格'));
+      document.querySelector('[data-open-external]').click(); await wait(60);
+      check('the open button hands the file to the default app', openedExternally[0] === 'book.xlsx');
+      document.querySelector('[data-sheet-tab="1"]').click(); await wait(120);
+      check('switching sheet tabs loads that sheet', document.querySelector('[data-sheet-tab="1"]').getAttribute('aria-selected') === 'true' && document.querySelector('[data-table-header]')?.textContent.includes('12345.678'));
+      // PPT：逐页文字，图片滚动到附近才读取
+      const deckImageReads = [];
+      window.electronAPI.readPreviewDeckImage = async (cwd, file, entry) => { deckImageReads.push(entry); return 'data:image/gif;base64,R0lGODlhAQABAIAAAP///wAAACH5BAEAAAAALAAAAAABAAEAAAICRAEAOw=='; };
+      window.electronAPI.readPreviewFile = async () => ({ kind: 'slides', path: 'deck.pptx', size: 4096, deck: { total: 2, truncated: false, aspect: 16 / 9, slides: [
+        { index: 1, title: '季度汇报', lines: ['青色团队'], images: [] },
+        { index: 2, title: '图片页', lines: [], images: ['ppt/media/image1.png'] },
+      ] } });
+      window.drawPreview(1, 23, true, 600, null, 'deck.pptx');
+      for (let i = 0; i < 40 && !document.querySelector('[data-slide-image="loaded"]'); i++) await wait(50);
+      check('pptx files list each slide with its title and text', document.querySelector('[data-slide="1"]')?.textContent.includes('季度汇报') && document.querySelector('[data-slide="1"]').textContent.includes('青色团队'));
+      check('slide images load on demand from the package', deckImageReads[0] === 'ppt/media/image1.png' && Boolean(document.querySelector('[data-slide="2"] [data-slide-image="loaded"] img')));
+      check('the slide preview explains that layout is not included and offers PowerPoint or WPS', document.querySelector('[data-deck-preview] [data-external-notice]')?.textContent.includes('PowerPoint 或 WPS 演示'));
+      // PPT 排版渲染：有 elements 时按页面坐标绘制，坐标与字号随画布宽度等比换算
+      deckImageReads.length = 0;
+      window.electronAPI.readPreviewFile = async () => ({ kind: 'slides', path: 'layout.pptx', size: 4096, deck: { total: 2, truncated: false, aspect: 16 / 9, slides: [
+        { index: 1, title: '版式页', lines: ['问 · 天空'], images: ['ppt/slides/media/image61.png'], background: { fill: '#F4F8FC' }, elements: [
+          { kind: 'shape', x: 0, y: 0, w: 1, h: 0.0594, geometry: 'rect', fill: '#0E3F8C' },
+          { kind: 'shape', x: 0.5, y: 0.1, w: 0.4, h: 0.12, geometry: 'roundRect', radius: 0.01, gradient: { angle: 135, stops: [{ pos: 0, color: '#FFFFFF' }, { pos: 1, color: '#E9F1FB' }] },
+            line: { color: '#B9CFED', width: 0.001 },
+            text: { anchor: 'middle', insets: [0.01, 0, 0.01, 0], wrap: true, paragraphs: [
+              { align: 'center', runs: [{ text: '问 · 天空', size: 0.02, color: '#0E3F8C', bold: true }] },
+              { bullet: '1.', runs: [{ text: '第一条', size: 0.015 }] },
+            ] } },
+          { kind: 'image', x: 0.03, y: 0.075, w: 0.5, h: 0.42, geometry: 'roundRect', radius: 0.01, image: 'ppt/slides/media/image61.png', crop: [0.1, 0, 0.1, 0] },
+          { kind: 'table', x: 0.05, y: 0.6, w: 0.4, h: 0.1, table: { colWidths: [0.25, 0.75], rows: [[
+            { text: { anchor: 'top', insets: [0, 0, 0, 0], wrap: true, paragraphs: [{ runs: [{ text: '甲', size: 0.012 }] }] } },
+            { fill: '#FFEEAA', text: { anchor: 'top', insets: [0, 0, 0, 0], wrap: true, paragraphs: [{ runs: [{ text: '乙', size: 0.012 }] }] } },
+          ]] } },
+          { kind: 'shape', x: 0.6, y: 0.3, w: 0.2, h: 0.1, geometry: 'path', fill: '#3D7BD9', paths: [{ w: 10, h: 10, d: 'M0 0L10 0L10 10Z' }] },
+        ] },
+        { index: 2, title: '旧页', lines: ['退回文字列表'], images: [] },
+      ] } });
+      window.drawPreview(1, 23.2, true, 800, null, 'layout.pptx');
+      for (let i = 0; i < 40 && !document.querySelector('[data-slide-canvas] [data-slide-image="loaded"]'); i++) await wait(50);
+      const canvas = document.querySelector('[data-slide="1"] [data-slide-canvas]');
+      const canvasW = canvas?.getBoundingClientRect().width ?? 0;
+      const els = canvas ? [...canvas.querySelectorAll(':scope > [data-slide-el]')] : [];
+      const near = (a, b) => Math.abs(a - b) < 1.5;
+      check('slides with layout data draw on a canvas with every element absolutely placed', Boolean(canvas) && canvasW > 100 && els.length === 5
+        && getComputedStyle(canvas).backgroundColor === 'rgb(244, 248, 252)');
+      const card = els[1]?.getBoundingClientRect();
+      const slideRect = canvas?.getBoundingClientRect();
+      check('element position and size scale with the canvas width (' + Math.round(card?.left - slideRect?.left) + ' vs ' + Math.round(canvasW * 0.5) + ')',
+        Boolean(card) && near(card.left - slideRect.left, canvasW * 0.5) && near(card.top - slideRect.top, canvasW * 0.1) && near(card.width, canvasW * 0.4));
+      const titleRun = [...els[1].querySelectorAll('span')].find((node) => node.textContent === '问 · 天空');
+      check('text keeps size, color, weight and alignment from the slide',
+        Boolean(titleRun) && near(parseFloat(getComputedStyle(titleRun).fontSize), canvasW * 0.02) && getComputedStyle(titleRun).color === 'rgb(14, 63, 140)'
+        && getComputedStyle(titleRun).fontWeight === '700' && titleRun.parentElement.style.textAlign === 'center'
+        && els[1].textContent.includes('1.第一条'));
+      check('gradients, borders and rounded corners are applied', getComputedStyle(els[1]).backgroundImage.startsWith('linear-gradient') && getComputedStyle(els[1]).borderTopStyle === 'solid'
+        && parseFloat(getComputedStyle(els[1]).borderTopLeftRadius) > 0);
+      const slideImg = els[2]?.querySelector('img');
+      check('images load from the package path on demand and honour the crop', deckImageReads.includes('ppt/slides/media/image61.png') && Boolean(slideImg)
+        && near(slideImg.getBoundingClientRect().width, canvasW * 0.5 / 0.8) && near(slideImg.getBoundingClientRect().left - els[2].getBoundingClientRect().left, -(canvasW * 0.5 / 0.8) * 0.1));
+      check('tables lay cells out by column width with their fills', els[3]?.querySelectorAll('.slide-el-cell').length === 2
+        && getComputedStyle(els[3].querySelectorAll('.slide-el-cell')[1]).backgroundColor === 'rgb(255, 238, 170)');
+      const pathSvg = els[4]?.querySelector('svg[data-slide-path]');
+      check('custom shapes draw their SVG path stretched to the element box instead of a filled rectangle', Boolean(pathSvg)
+        && pathSvg.querySelector('path')?.getAttribute('fill') === '#3D7BD9' && pathSvg.getAttribute('viewBox') === '0 0 10 10'
+        && near(pathSvg.getBoundingClientRect().width, canvasW * 0.2) && getComputedStyle(els[4]).backgroundColor === 'rgba(0, 0, 0, 0)');
+      check('slides without layout data fall back to the text list', document.querySelector('[data-slide="2"] .slide-lines')?.textContent.includes('退回文字列表') && !document.querySelector('[data-slide="2"] [data-slide-canvas]'));
+      check('the notice says the deck is shown with its page layout', document.querySelector('[data-deck-preview] [data-external-notice]')?.textContent.includes('按页面排版显示'));
+      // Word：标题、段落格式、编号列表、表格与按需读取的图片
+      deckImageReads.length = 0;
+      window.electronAPI.readPreviewFile = async () => ({ kind: 'document', path: 'report.docx', size: 4096, document: { truncated: false, blocks: [
+        { type: 'paragraph', style: 'title', runs: [{ text: '年度报告' }] },
+        { type: 'paragraph', align: 'center', runs: [{ text: '重点：', bold: true }, { text: '增长' }, { text: '官网', link: true }] },
+        { type: 'paragraph', list: { id: '3', level: 0, ordered: true }, runs: [{ text: '第一项' }] },
+        { type: 'paragraph', list: { id: '3', level: 0, ordered: true }, runs: [{ text: '第二项' }] },
+        { type: 'paragraph', list: { id: '5', level: 1, ordered: false }, runs: [{ text: '要点' }] },
+        { type: 'table', rows: [['季度', '收入'], ['Q1', '10\\\\n含税']] },
+        { type: 'paragraph', runs: [{ image: 'word/media/image1.png' }] },
+      ] } });
+      window.drawPreview(1, 23.5, true, 600, null, 'report.docx');
+      for (let i = 0; i < 40 && !document.querySelector('[data-document-preview] [data-slide-image="loaded"]'); i++) await wait(50);
+      const docView = document.querySelector('[data-document-preview]');
+      check('docx files render the title as a heading and keep run formatting',
+        docView?.querySelector('h1.docx-title')?.textContent === '年度报告' && docView.querySelector('.font-semibold')?.textContent === '重点：'
+        && docView.querySelector('.docx-link')?.textContent === '官网' && docView.querySelector('.font-semibold').parentElement.style.textAlign === 'center');
+      const docMarkers = [...docView.querySelectorAll('.docx-marker')].map((node) => node.textContent);
+      check('docx lists number ordered items and mark bullets (' + docMarkers.join(' ') + ')', docMarkers.join(' ') === '1. 2. ◦');
+      check('docx tables keep rows, cells and line breaks', docView.querySelectorAll('.docx-table tr').length === 2 && docView.querySelectorAll('.docx-table td')[3].textContent === '10\\\\n含税');
+      check('docx images load on demand from word/media', deckImageReads[0] === 'word/media/image1.png' && Boolean(docView.querySelector('.docx-image[data-slide-image="loaded"] img')));
+      check('the docx preview explains that page layout is not included and offers Word or WPS', docView.querySelector('[data-external-notice]')?.textContent.includes('页眉页脚'));
+      window.electronAPI.readPreviewFile = async () => ({ kind: 'document', path: 'broken.docx', size: 10, document: { blocks: [], truncated: false, error: '不是有效的 Word 文档，或文件已损坏' } });
+      window.drawPreview(1, 23.6, true, 600, null, 'broken.docx'); await wait(120);
+      check('a broken docx explains the error and offers to open it externally', document.querySelector('[data-external-notice]')?.textContent.includes('不是有效的 Word 文档') && Boolean(document.querySelector('[data-open-external]')));
+      // 超出上限与旧格式：说明原因、推荐软件、可一键用默认程序打开
+      window.electronAPI.readPreviewFile = async () => ({ kind: 'too-large', path: 'huge.mp4.pdf', size: 400 * 1024 * 1024, limit: 300 * 1024 * 1024 });
+      window.drawPreview(1, 24, true, 600, null, 'huge.mp4.pdf'); await wait(120);
+      check('files over the preview limit name the limit and suggest the right app',
+        document.querySelector('[data-external-notice]')?.textContent.includes('超过预览上限 300.0 MB') && document.querySelector('[data-external-notice]').textContent.includes('PDF 阅读器或浏览器') && Boolean(document.querySelector('[data-open-external]')));
+      window.electronAPI.readPreviewFile = async () => ({ kind: 'binary', path: 'setup.exe', size: 100 });
+      window.drawPreview(1, 25, true, 600, null, 'setup.exe'); await wait(120);
+      check('programs never get an open-with-default-app button', Boolean(document.querySelector('[data-external-notice]')) && !document.querySelector('[data-open-external]'));
       // 代码缩略图（minimap）
       const longText = Array.from({ length: 300 }, (_, i) => '  const value' + i + ' = ' + i + ';').join(String.fromCharCode(10));
       window.electronAPI.readPreviewFile = async () => ({ kind: 'text', path: 'long.ts', size: 9000, content: longText });
@@ -2153,8 +2764,7 @@ app.whenReady().then(async () => {
       // 项目目录树按钮与右侧抽屉
       window.events = [];
       window.draw(); await wait(80);
-      document.querySelector('header button[aria-label="项目目录树"]').click();
-      check('topbar project tree button triggers toggle', window.events.includes('file-tree'));
+      check('topbar no longer has a project tree button; folders in the sidebar open the tree', !document.querySelector('header button[aria-label="项目目录树"]'));
       window.events = [];
       window.electronAPI.writeClipboardText = async (text) => { window.events.push('clip:' + text); return true; };
       window.electronAPI.copyProjectFile = async (root, rel) => {
@@ -2174,6 +2784,13 @@ app.whenReady().then(async () => {
           { path: 'README.md', indexStatus: '?', worktreeStatus: '?', status: 'untracked' },
         ],
       });
+      const searchCalls = [];
+      window.electronAPI.searchProjectFiles = async (root, query) => {
+        searchCalls.push(query);
+        return query.toLowerCase().includes('button')
+          ? { ok: true, truncated: false, scanned: 42, matches: [{ name: 'Button.tsx', relPath: 'src/components/Button.tsx', fullPath: root + '/src/components/Button.tsx', isDir: false }] }
+          : { ok: true, truncated: false, scanned: 42, matches: [] };
+      };
       let dirListCalls = 0;
       window.electronAPI.listDirectory = async (rootPath, relDir = '') => {
         dirListCalls++;
@@ -2184,6 +2801,12 @@ app.whenReady().then(async () => {
               { name: 'components', relPath: 'src/components', fullPath: rootPath + '/src/components', isDir: true },
               { name: 'App.tsx', relPath: 'src/App.tsx', fullPath: rootPath + '/src/App.tsx', isDir: false },
             ],
+          };
+        }
+        if (relDir === 'src/components') {
+          return {
+            ok: true, rootPath, dirPath: rootPath + '/src/components',
+            entries: [{ name: 'Button.tsx', relPath: 'src/components/Button.tsx', fullPath: rootPath + '/src/components/Button.tsx', isDir: false }],
           };
         }
         if (relDir === 'big') {
@@ -2211,6 +2834,8 @@ app.whenReady().then(async () => {
       const rowOf = (rel) => document.querySelector('[data-tree-path="' + rel + '"]');
       const itemOf = (rel) => rowOf(rel).querySelector('button[role="treeitem"]');
       const branchSelect = treeDlg.querySelector('select[data-git-branch]');
+      const treeSearch = treeDlg.querySelector('input[placeholder="筛选已展开的文件与文件夹"]');
+      check('project tree drawer matches the history search box style', Boolean(window.historyDrawerStyle) && getComputedStyle(treeSearch.parentElement).padding + '|' + getComputedStyle(treeSearch).fontSize === window.historyDrawerStyle.search);
       check('project tree drawer renders below 44px topbar with title and a local branch selector', treeRect.top >= 44 && treeDlg.textContent.includes('OneAI') && branchSelect?.value === 'main' && [...branchSelect.options].some(option => option.value === 'feature/test'));
       const commitTrigger = treeDlg.querySelector('button[data-git-commit-trigger]');
       check('project tree toolbar shows Git commit button with change badge and fires onOpenGitCommit', Boolean(commitTrigger) && commitTrigger.querySelector('[data-git-change-count]')?.textContent === '2' && (commitTrigger.click(), window.events.includes('tree-open-commit')));
@@ -2237,6 +2862,35 @@ app.whenReady().then(async () => {
       setter.call(filterInput, '');
       filterInput.dispatchEvent(new Event('input', { bubbles: true }));
       await wait(60);
+      check('Git change marks: modified files show M and folders with changes show a dot',
+        rowOf('src/App.tsx').querySelector('[data-tree-git]')?.textContent === 'M'
+        && rowOf('src/App.tsx').querySelector('[data-tree-git]').getAttribute('data-tree-git') === 'modified'
+        && Boolean(rowOf('src').querySelector('[data-tree-git-dir]'))
+        && !rowOf('package.json').querySelector('[data-tree-git]') && !rowOf('node_modules').querySelector('[data-tree-git-dir]'));
+      treeDlg.querySelector('[data-tree-scope="project"]').click(); await wait(60);
+      const projectInput = () => treeDlg.querySelector('input[placeholder^="搜索整个项目"]');
+      check('switching the search scope to the whole project updates the placeholder', Boolean(projectInput()) && treeDlg.querySelector('[data-tree-scope="project"]').getAttribute('aria-checked') === 'true');
+      setter.call(projectInput(), 'button');
+      projectInput().dispatchEvent(new Event('input', { bubbles: true }));
+      await wait(450);
+      const searchHit = () => treeDlg.querySelector('[data-tree-search-result="src/components/Button.tsx"]');
+      check('whole-project search lists matches with their folder and hides the tree rows',
+        searchCalls.includes('button') && Boolean(searchHit()) && searchHit().textContent.includes('src/components') && !rowOf('package.json'));
+      check('search results highlight the keyword', searchHit().querySelector('mark')?.textContent === 'Button');
+      setter.call(projectInput(), 'nothing-here');
+      projectInput().dispatchEvent(new Event('input', { bubbles: true }));
+      await wait(450);
+      check('whole-project search shows an empty state when nothing matches', treeDlg.textContent.includes('没有匹配的文件或文件夹'));
+      setter.call(projectInput(), 'button');
+      projectInput().dispatchEvent(new Event('input', { bubbles: true }));
+      await wait(450);
+      window.events = window.events.filter((event) => !event.startsWith('tree-preview:'));
+      searchHit().click(); await wait(200);
+      check('clicking a search result previews the file, clears the search and expands its folders in the tree',
+        window.events.includes('tree-preview:D:/GitHub/OneAI|D:/GitHub/OneAI/src/components/Button.tsx')
+        && projectInput().value === '' && rowOf('src')?.querySelector('button[role="treeitem"]').getAttribute('aria-expanded') === 'true');
+      treeDlg.querySelector('[data-tree-scope="expanded"]').click(); await wait(60);
+      window.events = [];
       rowOf('src/App.tsx').querySelector('button[aria-label="插入路径到当前终端"]').click(); await wait(60);
       check('inline insert path triggers onInsertPath without closing the drawer', window.events.includes('tree-insert:src/App.tsx') && !window.events.includes('tree-close') && Boolean(document.querySelector('[role="dialog"]')));
       const relativeCopy = rowOf('src/App.tsx').querySelector('button[aria-label="复制相对路径"]');
@@ -2253,6 +2907,65 @@ app.whenReady().then(async () => {
       check('context menu lists file actions', treeMenu && ['预览文件', '插入路径到终端', '复制相对路径', '复制完整路径', '在资源管理器中显示'].every(label => treeMenu.textContent.includes(label)));
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); await wait(60);
       check('Esc closes context menu first while keeping drawer open', !document.querySelector('[role="menu"]') && !window.events.includes('tree-close') && Boolean(document.querySelector('[role="dialog"]')));
+      // 右键新建 / 重命名 / 删除：文件夹与空白处菜单、名称弹窗、删除前警告确认
+      {
+        const entryCalls = [];
+        let createResult = (root, relDir, name, kind) => ({ ok: true, relPath: (relDir ? relDir + '/' : '') + name, fullPath: root + '/' + (relDir ? relDir + '/' : '') + name, kind });
+        window.electronAPI.createProjectEntry = async (root, relDir, name, kind) => { entryCalls.push('create:' + relDir + '|' + name + '|' + kind); return createResult(root, relDir, name, kind); };
+        window.electronAPI.renameProjectEntry = async (root, relPath, newName) => { entryCalls.push('rename:' + relPath + '|' + newName); return { ok: true, relPath: 'src/' + newName, fullPath: root + '/src/' + newName, kind: 'file' }; };
+        window.electronAPI.trashProjectEntry = async (root, relPath) => { entryCalls.push('trash:' + relPath); return { ok: true, relPath, fullPath: root + '/' + relPath, kind: 'file' }; };
+        const setInput = (input, value) => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, value); input.dispatchEvent(new Event('input', { bubbles: true })); };
+        const nameDialog = () => document.querySelector('[data-tree-entry-dialog]');
+        const dialogByTitle = (title) => [...document.querySelectorAll('[role="dialog"]')].find((d) => document.getElementById(d.getAttribute('aria-labelledby') || '')?.textContent?.trim() === title);
+        const menuItem = (key) => document.querySelector('[role="menu"] [data-tree-menu="' + key + '"]');
+        const openMenu = (el) => el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 900, clientY: 220 }));
+
+        openMenu(rowOf('src')); await wait(60);
+        check('folder context menu offers new file, new folder, rename and delete',
+          ['new-file', 'new-folder', 'rename', 'delete'].every((key) => Boolean(menuItem(key))) && ['新建文件', '新建文件夹', '重命名', '删除'].every((label) => document.querySelector('[role="menu"]').textContent.includes(label)));
+        menuItem('new-folder').click(); await wait(80);
+        check('new folder opens a name dialog showing the target folder', Boolean(nameDialog()) && nameDialog().textContent.includes('src/') && document.activeElement === nameDialog().querySelector('input'));
+        createResult = () => ({ ok: false, error: '已存在同名文件或文件夹' });
+        setInput(nameDialog().querySelector('input'), 'lib');
+        nameDialog().requestSubmit(); await wait(80);
+        check('a failed create keeps the name dialog open with the error', entryCalls.includes('create:src|lib|dir') && Boolean(nameDialog()) && nameDialog().textContent.includes('已存在同名文件或文件夹'));
+        createResult = (root, relDir, name, kind) => ({ ok: true, relPath: relDir + '/' + name, fullPath: root + '/' + relDir + '/' + name, kind });
+        setInput(nameDialog().querySelector('input'), 'lib2');
+        nameDialog().requestSubmit(); await wait(120);
+        check('creating a folder inside the right-clicked folder closes the dialog and keeps the tree open', entryCalls.includes('create:src|lib2|dir') && !nameDialog() && Boolean(treeDlg.isConnected) && !window.events.includes('tree-close'));
+
+        openMenu(document.querySelector('[role="tree"]')); await wait(60);
+        const rootMenu = document.querySelector('[data-tree-root-menu]');
+        check('right-clicking the blank tree area offers only new file and new folder', Boolean(rootMenu) && rootMenu.querySelectorAll('[role="menuitem"]').length === 2 && Boolean(menuItem('new-file')) && Boolean(menuItem('new-folder')));
+        menuItem('new-file').click(); await wait(80);
+        check('new file from the blank area targets the project root', Boolean(nameDialog()) && nameDialog().textContent.includes('项目根目录'));
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); await wait(80);
+        check('Esc closes only the name dialog and keeps the project tree open', !nameDialog() && !window.events.includes('tree-close') && Boolean(treeDlg.isConnected));
+
+        openMenu(rowOf('src/App.tsx')); await wait(60);
+        check('file context menu offers rename and delete but not new items', Boolean(menuItem('rename')) && Boolean(menuItem('delete')) && !menuItem('new-file'));
+        menuItem('rename').click(); await wait(80);
+        const renameInput = nameDialog()?.querySelector('input');
+        check('rename prefills the current name and selects it without the extension', renameInput?.value === 'App.tsx' && renameInput.selectionStart === 0 && renameInput.selectionEnd === 3);
+        setInput(renameInput, 'Main.tsx');
+        nameDialog().requestSubmit(); await wait(120);
+        check('rename sends the entry and the new name', entryCalls.includes('rename:src/App.tsx|Main.tsx') && !nameDialog());
+
+        openMenu(rowOf('src/App.tsx')); await wait(60);
+        menuItem('delete').click(); await wait(100);
+        const deleteDialog = dialogByTitle('删除文件');
+        check('delete asks for confirmation with a warning that names the file and the Recycle Bin',
+          Boolean(deleteDialog) && deleteDialog.textContent.includes('src/App.tsx') && deleteDialog.textContent.includes('回收站') && Boolean(deleteDialog.querySelector('.btn-danger')) && !entryCalls.some((c) => c.startsWith('trash:')));
+        [...deleteDialog.querySelectorAll('button')].find((b) => b.textContent.trim() === '取消').click(); await wait(100);
+        check('cancelling the delete warning does not delete anything', !entryCalls.some((c) => c.startsWith('trash:')) && !dialogByTitle('删除文件'));
+        openMenu(rowOf('src/App.tsx')); await wait(60);
+        menuItem('delete').click(); await wait(100);
+        dialogByTitle('删除文件').querySelector('.btn-danger').click(); await wait(120);
+        check('confirming the delete warning moves the entry to the Recycle Bin', entryCalls.includes('trash:src/App.tsx') && Boolean(treeDlg.isConnected) && !window.events.includes('tree-close'));
+        delete window.electronAPI.createProjectEntry;
+        delete window.electronAPI.renameProjectEntry;
+        delete window.electronAPI.trashProjectEntry;
+      }
       itemOf('big').click(); await wait(120);
       check('truncated directory renders truncation notice', treeDlg.textContent.includes('仅显示前 1 / 650 项'));
       itemOf('src').click(); await wait(60);
@@ -2262,25 +2975,27 @@ app.whenReady().then(async () => {
       // Hidden Electron windows can freeze CSS entrance animations; measure the final layout.
       treeDlg.style.animation = 'none';
       document.querySelector('[aria-label="最大化目录树"]').click(); await wait();
-      check('project tree maximizes across available workspace and offers restore', document.querySelector('[aria-label="还原目录树"]') && Math.abs(treeDlg.getBoundingClientRect().left - 240) < 1 && Math.abs(treeDlg.getBoundingClientRect().width - (window.innerWidth - 240)) < 1);
+      const fileWs = () => document.querySelector('[data-file-workspace]');
+      const wsRect = fileWs()?.getBoundingClientRect();
+      check('project tree maximizes into the workspace area without restore or close buttons', Boolean(fileWs()) && !fileWs().querySelector('[aria-label="还原目录树"]') && !fileWs().querySelector('button[aria-label="关闭"]') && Math.abs(wsRect.left - 240) < 1 && Math.abs(wsRect.width - (window.innerWidth - 240)) < 1);
       const sidebarProbe = document.getElementById('tree-sidebar-probe');
       const sidebarRect = sidebarProbe.getBoundingClientRect();
       const sidebarHit = document.elementFromPoint(sidebarRect.x + 5, sidebarRect.y + 5);
-      check('maximized tree leaves sidebar clear and clickable outside overlay', treeDlg.parentElement.getBoundingClientRect().left === 240 && sidebarHit === sidebarProbe && treeDlg.getAttribute('aria-modal') !== 'true');
-      check('maximized tree uses workspace surface without modal backdrop or popover shadow', treeDlg.classList.contains('glass-surface') && !treeDlg.classList.contains('glass-popover') && !treeDlg.parentElement.classList.contains('modal-overlay') && getComputedStyle(treeDlg).boxShadow === 'none');
+      check('maximized tree is embedded in the workspace instead of a modal dialog', sidebarHit === sidebarProbe && !document.querySelector('[role="dialog"]') && !document.querySelector('.modal-overlay') && fileWs().parentElement.id === 'workspace-file-slot' && getComputedStyle(fileWs()).position === 'absolute');
       sidebarHit.click(); sidebarProbe.focus();
       const sidebarTab = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
       sidebarProbe.dispatchEvent(sidebarTab);
       check('maximized tree allows sidebar clicks and keyboard focus without closing', window.events.includes('sidebar-click') && !sidebarTab.defaultPrevented && document.activeElement === sidebarProbe);
       window.events = [];
       itemOf('package.json').click(); await wait();
-      check('maximized tree opens embedded preview without closing', Boolean(treeDlg.querySelector('aside[aria-label="文件预览"]')) && !window.events.includes('tree-close'));
-      document.querySelector('[aria-label="还原目录树"]').click(); await wait();
-      check('restoring project tree returns to narrow drawer', treeDlg.getBoundingClientRect().width < window.innerWidth);
-      document.querySelector('[aria-label="最大化目录树"]').click(); await wait();
+      check('maximized tree opens embedded preview without closing', Boolean(fileWs().querySelector('aside[aria-label="文件预览"]')) && !window.events.includes('tree-close'));
+      window.events = [];
+      fileWs().focus();
+      fileWs().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); await wait();
+      check('Escape inside the embedded workspace closes the project tree', window.events.includes('tree-close'));
       itemOf('notes.md').click(); await wait();
-      treeDlg.querySelector('[aria-label="编辑文件"]').click(); await wait();
-      const treeEditor = treeDlg.querySelector('textarea');
+      fileWs().querySelector('[aria-label="编辑文件"]').click(); await wait();
+      const treeEditor = fileWs().querySelector('textarea');
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(treeEditor, '# tree draft');
       treeEditor.dispatchEvent(new Event('input', { bubbles: true })); await wait();
       const originalReadPreview = window.electronAPI.readPreviewFile;
@@ -2291,7 +3006,7 @@ app.whenReady().then(async () => {
       check('switching sidebar project retains dirty embedded editor and its original file context', treeEditor.isConnected && treeEditor.value === '# tree draft' && treeReads.length === 0);
       let treeSavedCwd;
       window.electronAPI.savePreviewFile = async (cwd) => { treeSavedCwd = cwd; return { ok: true }; };
-      treeDlg.querySelector('[aria-label="保存文件"]').click(); await wait();
+      fileWs().querySelector('[aria-label="保存文件"]').click(); await wait();
       check('embedded draft saves against original project after sidebar project switch', treeSavedCwd === 'D:/GitHub/OneAI');
       window.electronAPI.readPreviewFile = originalReadPreview;
       window.electronAPI.savePreviewFile = originalSavePreview;
@@ -2300,13 +3015,33 @@ app.whenReady().then(async () => {
       const overlayDialog = document.querySelector('[aria-labelledby="tree-overlay-probe"]');
       overlayDialog.style.animation = 'none';
       const overlayRect = overlayDialog.getBoundingClientRect();
-      check('sidebar dialogs appear above maximized file workspace', overlayDialog.contains(document.elementFromPoint(overlayRect.x + overlayRect.width / 2, overlayRect.y + overlayRect.height / 2)));
+      check('sidebar dialogs appear above embedded file workspace', overlayDialog.contains(document.elementFromPoint(overlayRect.x + overlayRect.width / 2, overlayRect.y + overlayRect.height / 2)));
       const overlayButtons = overlayDialog.querySelectorAll('button');
       overlayButtons[overlayButtons.length - 1].focus();
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }));
       check('sidebar modal retains keyboard focus above nonmodal file workspace', document.activeElement === overlayButtons[0]);
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); await wait();
       check('Escape targets sidebar modal rather than underlying file workspace', window.events.includes('overlay-close') && !window.events.includes('tree-close'));
+      // 音视频不收起目录树：直接展开为左侧目录树、右侧播放器的分栏
+      window.drawHistory([]); await wait();
+      const treeListing = window.electronAPI.listDirectory;
+      const treePreview = window.electronAPI.readPreviewFile;
+      window.electronAPI.listDirectory = async (rootPath) => ({ ok: true, rootPath, dirPath: rootPath, entries: [
+        { name: 'promo.mp4', relPath: 'promo.mp4', fullPath: rootPath + '/promo.mp4', isDir: false },
+        { name: 'notes.md', relPath: 'notes.md', fullPath: rootPath + '/notes.md', isDir: false },
+      ] });
+      window.electronAPI.readPreviewFile = async (cwd, file) => ({ kind: 'video', path: file, size: 2048, url: 'blob:missing-video', mime: 'video/mp4' });
+      window.events = [];
+      window.drawFileTree(true, null, true, 'D:/MediaProject'); await wait(200);
+      const mediaDlg = document.querySelector('[role="dialog"]');
+      check('the project tree opens as a narrow drawer before choosing media', Boolean(mediaDlg?.querySelector('[aria-label="最大化目录树"]')));
+      mediaDlg.querySelector('[data-tree-path="promo.mp4"] button[role="treeitem"]').click(); await wait(300);
+      check('clicking a video keeps the tree on the left and plays it on the right instead of closing the drawer',
+        !window.events.includes('tree-close') && !window.events.some(event => event.startsWith('tree-preview:'))
+        && Boolean(document.querySelector('[data-file-workspace]')) && Boolean(document.querySelector('[data-tree-path="promo.mp4"]'))
+        && Boolean(document.querySelector('[data-file-workspace] aside[aria-label="文件预览"] [data-media-preview="video"]')));
+      window.electronAPI.listDirectory = treeListing;
+      window.electronAPI.readPreviewFile = treePreview;
       delete window.electronAPI.listDirectory;
       delete window.electronAPI.writeClipboardText;
       delete window.electronAPI.copyProjectFile;
@@ -2399,13 +3134,13 @@ app.whenReady().then(async () => {
       window.events = [];
       window.drawSidebar(false, 0, false, null, false); await wait(100);
       const navBtn = document.querySelector('[data-dashboard-nav]');
-      check('expanded sidebar shows 数据面板 in Simplified Chinese below brand header and triggers onOpenDashboard', Boolean(navBtn) && navBtn.textContent.trim() === '数据面板' && navBtn.getBoundingClientRect().top >= document.querySelector('aside > div').getBoundingClientRect().bottom - 1 && (navBtn.click(), window.events.includes('open-dashboard')));
+      check('expanded sidebar shows 数据面板 in Simplified Chinese below brand header and triggers onOpenDashboard', Boolean(navBtn) && navBtn.querySelector(':scope > span').textContent.trim() === '数据面板' && navBtn.getBoundingClientRect().top >= document.querySelector('aside > div').getBoundingClientRect().bottom - 1 && (navBtn.click(), window.events.includes('open-dashboard')));
       window.setUiLanguage('zh-TW');
       window.drawSidebar(false, 0, false, null, false); await wait(60);
-      check('expanded sidebar shows 數據面板 in Traditional Chinese', document.querySelector('[data-dashboard-nav]')?.textContent.trim() === '數據面板');
+      check('expanded sidebar shows 數據面板 in Traditional Chinese', document.querySelector('[data-dashboard-nav] > span')?.textContent.trim() === '數據面板');
       window.setUiLanguage('en');
       window.drawSidebar(false, 0, false, null, false); await wait(60);
-      check('expanded sidebar shows Dashboard in English', document.querySelector('[data-dashboard-nav]')?.textContent.trim() === 'Dashboard');
+      check('expanded sidebar shows Dashboard in English', document.querySelector('[data-dashboard-nav] > span')?.textContent.trim() === 'Dashboard');
       window.setUiLanguage('zh-CN');
       window.events = [];
       window.drawSidebar(false, 0, false, null, true); await wait(100);
@@ -2531,18 +3266,122 @@ app.whenReady().then(async () => {
       window.dispatchEvent(new Event('focus')); await wait(40);
       check('collapsed sidebar stops Git count refresh and hides change rows', reviewGitCalls === initialCountCalls && !document.querySelector('[data-folder-git-changes]'));
       sidebarCountFixture = false;
-      window.drawSidebar(false, 0, false, null, false, [], {
-        greetingMessages: { morning: '自定义早安', noon: '自定义午安', afternoon: '自定义下午', evening: '自定义晚安' },
-      }); await wait(80);
+      window.drawHomeGreeting({ morning: '自定义早安', noon: '自定义午安', afternoon: '自定义下午', evening: '自定义晚安' }); await wait(40);
+      check('start page greeting shows the custom message matching the active work period', (document.querySelector('[data-home-greeting]')?.textContent ?? '').startsWith('自定义'));
+      window.drawSidebar(false, 0, false, null, false, []); await wait(80);
       reviewGitCalls = 0;
-      const sidebarGreeting = document.querySelector('[data-sidebar-greeting]')?.textContent?.trim() || '';
-      check('sidebar displays custom greeting message matching the active work period', sidebarGreeting.startsWith('自定义'));
-      const brandTitleRow = document.querySelector('[data-sidebar-brand-title]');
-      const brandVersionEl = brandTitleRow?.querySelector('[data-sidebar-version]');
-      const brandNameEl = brandTitleRow?.querySelector('span');
-      check('sidebar version badge sits right after the OneAI title on the same brand row', Boolean(brandVersionEl && brandNameEl)
-        && brandVersionEl.getBoundingClientRect().left >= brandNameEl.getBoundingClientRect().right - 1
-        && !document.querySelector('[data-sidebar-greeting]')?.parentElement?.contains(brandVersionEl));
+      const sidebarHeader = document.querySelector('[data-sidebar-header]');
+      const brandName = sidebarHeader?.querySelector('[data-sidebar-brand-title] > span');
+      const brandVersion = sidebarHeader?.querySelector('[data-sidebar-version]');
+      check('sidebar brand area centers icon and app name, puts the mono version below, and draws no state arc',
+        brandName?.textContent === 'OneAI' && /^v[0-9]+[.][0-9]+[.][0-9]+$/.test(brandVersion?.textContent ?? '')
+        && brandVersion.getBoundingClientRect().top >= brandName.getBoundingClientRect().bottom - 1
+        && Math.abs((brandName.getBoundingClientRect().left + brandName.getBoundingClientRect().right) / 2 - (sidebarHeader.getBoundingClientRect().left + sidebarHeader.getBoundingClientRect().right) / 2) < 40
+        && getComputedStyle(brandVersion).fontFamily.toLowerCase().includes('mono')
+        && !sidebarHeader.querySelector('[data-sidebar-arc]')
+        && !sidebarHeader.querySelector('[data-sidebar-settings]')
+        && Boolean(sidebarHeader.querySelector('[data-home-greeting]'))
+        && sidebarHeader.querySelector('[data-home-greeting]').getBoundingClientRect().top >= brandVersion.getBoundingClientRect().bottom - 1
+        && !document.querySelector('aside').textContent.includes('All agents in one.'));
+      window.drawSidebar(false, 0, false, null, false, [], { greetingMessages: { morning: '自定义早安', noon: '自定义午安', afternoon: '自定义下午', evening: '自定义晚安' } }); await wait(40);
+      check('sidebar brand area shows the custom period greeting under the version', (sidebarHeader.isConnected ? sidebarHeader : document.querySelector('[data-sidebar-header]')).querySelector('[data-home-greeting]')?.textContent.startsWith('自定义'));
+      {
+        const runningLine = () => document.querySelector('#oneai-sidebar [data-sidebar-running]');
+        const projectsHead = () => document.querySelector('#oneai-sidebar [data-sidebar-projects-title]');
+        window.drawSidebar(false, 0, false, null, false, []); await wait(40);
+        check('a line under the projects title shows zero running tasks with a dim dot',
+          runningLine()?.textContent === '运行中任务（0）' && !runningLine().querySelector('.bg-success') && !runningLine().dataset.active
+          && Number(getComputedStyle(runningLine()).fontWeight) < 600
+          && runningLine().getBoundingClientRect().top >= projectsHead().getBoundingClientRect().bottom - 1
+          && !projectsHead().parentElement.parentElement.textContent.includes('个运行中'));
+        window.drawSidebar(false, 0, false, null, false, [], { homeBadge: 0 }); await wait(40);
+        check('the Home card shows no CLI update badge when every installed CLI is current', Boolean(document.querySelector('[data-home-nav]')) && !document.querySelector('[data-home-badge]'));
+        window.drawSidebar(false, 0, false, null, false, [], { homeBadge: 3 }); await wait(40);
+        check('the Home card shows the number of CLIs with updates and names it for screen readers',
+          document.querySelector('[data-home-nav] [data-home-badge]')?.textContent === '3' && document.querySelector('[data-home-nav]').getAttribute('aria-label') === '主页，3 个 CLI 有新版本');
+        window.drawSidebar(true, 0, false, null, false, [], { homeBadge: 3 }); await wait(40);
+        check('the collapsed Home button keeps a dot for CLI updates', Boolean(document.querySelector('[data-home-nav] [data-home-badge]')) && document.querySelector('[data-home-nav] [data-home-badge]').textContent === '');
+        {
+          const ups = [
+            { cliId: 'claude', name: 'Claude Code', currentVersion: '2.1.334', latestVersion: '2.1.336' },
+            { cliId: 'opencode', name: 'OpenCode', currentVersion: '2.4.3', latestVersion: '2.4.4' },
+          ];
+          const row = (id) => document.querySelector('[data-cli-update="' + id + '"]');
+          window.drawHomeStart([]); await wait(40);
+          check('the welcome page hides the CLI update section when nothing is outdated', !document.querySelector('[data-home-cli-updates]'));
+          window.drawHomeStart(ups); await wait(40);
+          const section = document.querySelector('[data-home-cli-updates]');
+          check('the welcome page lists outdated CLIs above the new-task section with current and latest versions',
+            Boolean(section) && section.textContent.includes('CLI 有新版本（2）') && row('claude').textContent.includes('2.1.334') && row('claude').textContent.includes('2.1.336')
+            && section.compareDocumentPosition([...document.querySelectorAll('.home-section-label')].find((el) => el.textContent === '新建任务')) === Node.DOCUMENT_POSITION_FOLLOWING);
+          window.events.length = 0;
+          row('opencode').querySelector('button').click();
+          document.querySelector('[data-home-cli-update-all]').click();
+          check('one-click update sends a single CLI or all listed CLIs', window.events.join('|') === 'cli-update:opencode|cli-update:claude,opencode');
+          window.drawHomeStart(ups, { claude: { phase: 'installing' }, opencode: { phase: 'queued' } }, true); await wait(40);
+          check('while updating, rows show progress, buttons are gone and Update all is hidden',
+            row('claude').textContent.includes('更新中') && row('opencode').textContent.includes('排队中') && !row('claude').querySelector('button') && !document.querySelector('[data-home-cli-update-all]'));
+          window.drawHomeStart(ups.slice(0, 1), { claude: { phase: 'error', error: 'exit 1' } }); await wait(40);
+          const retry = row('claude').querySelector('button');
+          check('a failed update offers retry with the error as tooltip, and a single update hides Update all',
+            retry?.textContent.includes('重试') && retry.title === 'exit 1' && !retry.disabled && !document.querySelector('[data-home-cli-update-all]'));
+        }
+        window.drawSidebar(false, 0, false, null, false, ['side-b']); await wait(40);
+        check('the running-task line counts running tasks and highlights its dot and text in bold green',
+          runningLine()?.textContent === '运行中任务（1）' && Boolean(runningLine().querySelector('.bg-success')) && runningLine().dataset.active === 'true'
+          && Number(getComputedStyle(runningLine()).fontWeight) >= 600
+          && getComputedStyle(runningLine()).color === getComputedStyle(runningLine().querySelector('.bg-success')).backgroundColor);
+      }
+      window.drawSidebar(false, 0, false, null, false, []); await wait(40);
+      reviewGitCalls = 0;
+      window.drawSidebar(false, 0, false, 240, false, []); await wait(60);
+      {
+        const sportsRow = [...document.querySelectorAll('#oneai-sidebar [data-folder-row]')].find((r) => r.dataset.folderKey.endsWith('sports'));
+        const nameEl = sportsRow?.querySelector('[data-folder-name] > span');
+        const narrowBranch = sportsRow?.querySelector('[data-git-branch]');
+        check('at the narrowest sidebar width the branch badge collapses to its icon and keeps the branch name for hover and screen readers',
+          narrowBranch?.dataset.compact === 'true' && narrowBranch.getBoundingClientRect().width <= 26 && narrowBranch.textContent === 'feature/x' && narrowBranch.title.includes('feature/x'));
+        const cards = [...document.querySelectorAll('.sidebar-nav-card')];
+        check('at the narrowest sidebar width the folder name keeps at least 3.5rem while the branch badge truncates first, and the entry cards stay inside the row',
+          nameEl?.textContent === 'sports' && nameEl.getBoundingClientRect().width >= 55
+          && cards.length === 1 && cards.every((c) => c.scrollWidth <= c.clientWidth + 1 && c.querySelector('svg').getBoundingClientRect().width > 0)
+          && document.querySelector('[data-sidebar-projects]').scrollWidth <= document.querySelector('[data-sidebar-projects]').clientWidth + 1);
+      }
+      window.drawSidebar(false, 0, false, null, false, []); await wait(40);
+      reviewGitCalls = 0;
+      {
+        const dash = document.querySelector('[data-dashboard-nav]');
+        const settings = document.querySelector('[data-sidebar-settings]');
+        check('the entry card row under the brand area has Dashboard but no Settings card (Settings lives in the footer)',
+          dash?.classList.contains('sidebar-nav-card') && !settings?.classList.contains('sidebar-nav-card')
+          && Boolean(settings?.closest('[data-sidebar-footer]'))
+          && !dash.parentElement.querySelector('[data-sidebar-settings]'));
+      }
+      // 侧栏里的 fixed 浮层（任务右键菜单、新建任务轮盘）不能被关进侧栏：祖先不得是容器、不得有 transform / contain / filter
+      {
+        const trapped = (el) => {
+          for (let node = el?.parentElement; node && node !== document.body; node = node.parentElement) {
+            const cs = getComputedStyle(node);
+            if (cs.containerType !== 'normal' || cs.transform !== 'none' || (cs.contain && cs.contain !== 'none') || cs.filter !== 'none') return node.id || node.className || node.tagName;
+          }
+          return null;
+        };
+        document.querySelector('[data-task-id="side-t"] button').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 200, clientY: 220 }));
+        await wait(80);
+        const taskMenu = document.querySelector('[role="menu"]');
+        const menuTrap = trapped(taskMenu);
+        document.body.click(); await wait(60);
+        const plusBtn = [...document.querySelectorAll('#oneai-sidebar [data-folder-row] button[aria-haspopup="menu"]')][0];
+        plusBtn?.click(); await wait(120);
+        const palette = document.querySelector('.radial-palette-enter');
+        const paletteTrap = trapped(palette);
+        const paletteStays = Boolean(palette?.isConnected);
+        document.body.click(); await wait(60);
+        check('task context menu and new-task radial palette are not trapped inside the sidebar (no container / transform / contain ancestor), so they float above the main area and stay open',
+          Boolean(taskMenu) && menuTrap === null && Boolean(palette) && paletteTrap === null && paletteStays
+          && getComputedStyle(document.getElementById('oneai-sidebar')).containerType === 'normal');
+      }
+      reviewGitCalls = 0;
       // 1) 系统终端任务不显示「一键审核」，也不触发 readGitStatus
       const sideTTaskBtn = document.querySelector('[data-task-id="side-t"] button');
       sideTTaskBtn.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 80, clientY: 220 }));
@@ -2644,6 +3483,10 @@ app.whenReady().then(async () => {
       const row = id => document.querySelector('[data-task-id="' + id + '"]');
       const running = id => row(id)?.querySelector('[data-task-neon="running"]');
       const api = window.electronAPI;
+      // 只有 workbench-shell-check 是 Git 仓库，用来核对目录树按自身文件夹取分支
+      const originalGetGitBranches = api.getGitBranches;
+      const isRepoFolder = (dir) => dir.toLowerCase().split(String.fromCharCode(92)).join('/') === 'd:/workbench-shell-check';
+      api.getGitBranches = async (dirs) => Object.fromEntries(dirs.map((d) => [d, isRepoFolder(d) ? 'main' : null]));
       const oldDateNow = Date.now;
       const oldSetInterval = window.setInterval;
       const oldClearInterval = window.clearInterval;
@@ -2694,9 +3537,10 @@ app.whenReady().then(async () => {
             { id: 'aider', name: 'Aider', command: 'aider' },
           ],
           selectWorkspaceDirectory: async () => cwd + '-second',
-          validateWorkspaceDirectory: async (dir) => ({ ok: Boolean(dir), path: dir }),
-          createProject: async ({ parentDir, name, initGit }) => {
-            window.__createdProjects = (window.__createdProjects || []).concat([{ parentDir, name, initGit }]);
+          // 「taken-app」视为已存在的同名文件夹；其余以 demo- 开头的新项目路径视为不存在
+          validateWorkspaceDirectory: async (dir) => ({ ok: Boolean(dir) && !/demo-/.test(dir), path: dir }),
+          createProject: async ({ parentDir, name, initGit, starterFiles }) => {
+            window.__createdProjects = (window.__createdProjects || []).concat([{ parentDir, name, initGit, starterFiles }]);
             const bs = String.fromCharCode(92);
             const sep = parentDir.includes('/') ? '/' : bs;
             let trimmed = parentDir;
@@ -2845,7 +3689,7 @@ app.whenReady().then(async () => {
           menuCliIds().slice(0, 3).join('|') === 'codex|qwen|aider' && pin('Qwen Code').getAttribute('aria-checked') === 'true'
             && document.querySelectorAll('aside [data-task-id]').length === taskCount);
         document.body.click(); await wait();
-        [...document.querySelectorAll('aside button')].find(button => button.textContent.trim() === '新建项目').click();
+        document.querySelector('[data-sidebar-new-project]').click();
         await wait();
         const projectDialog = () => document.querySelector('[role="dialog"][aria-labelledby="new-project-modal-title"]');
         check('clicking sidebar New project opens the create project modal', Boolean(projectDialog()));
@@ -2868,12 +3712,15 @@ app.whenReady().then(async () => {
         const dashboardNav = document.querySelector('[data-dashboard-nav]');
         const homeNav = document.querySelector('[data-home-nav]');
         const terminal = [...document.querySelectorAll('.xterm')].find(node => node.getClientRects().length);
-        check('home appears immediately to the right of Dashboard', dashboardNav.nextElementSibling === homeNav && homeNav.getBoundingClientRect().left >= dashboardNav.getBoundingClientRect().right);
+        check('Dashboard and Home sit in one row in that order and fill it', dashboardNav.nextElementSibling === homeNav && homeNav.getBoundingClientRect().left >= dashboardNav.getBoundingClientRect().right && !homeNav.nextElementSibling && Math.abs(homeNav.getBoundingClientRect().top - dashboardNav.getBoundingClientRect().top) < 1);
         document.querySelector('header button[aria-label="在终端中搜索"]').click(); await wait();
         homeNav.click(); await wait();
         check('Home from a task shows the start page and keeps the terminal mounted', homeNav.getAttribute('aria-current') === 'page' && document.querySelector('main h2')?.textContent === '开始一个任务' && !document.querySelector('main input[aria-label="在终端中搜索"]') && terminal?.isConnected && !terminal.getClientRects().length && killedSessions === 0);
+        check('the Home card shows the same selected state as Dashboard while on the start page',
+          homeNav.getAttribute('aria-current') === 'page' && homeNav.classList.contains('sidebar-nav-card-active') && !dashboardNav.classList.contains('sidebar-nav-card-active'));
         dashboardNav.click(); await wait();
-        check('Dashboard and Home have mutually exclusive active states', dashboardNav.getAttribute('aria-current') === 'page' && !homeNav.hasAttribute('aria-current'));
+        check('Dashboard and Home have mutually exclusive active states', dashboardNav.getAttribute('aria-current') === 'page' && !homeNav.hasAttribute('aria-current')
+          && dashboardNav.classList.contains('sidebar-nav-card-active') && !homeNav.classList.contains('sidebar-nav-card-active'));
         homeNav.click(); await wait();
         check('Home returns from Dashboard to the start page', homeNav.getAttribute('aria-current') === 'page' && !dashboardNav.hasAttribute('aria-current') && document.querySelector('main h2')?.getClientRects().length > 0);
         const homeNewProjectBtn = document.querySelector('[data-empty-new-project]');
@@ -2886,11 +3733,60 @@ app.whenReady().then(async () => {
         nameInput.dispatchEvent(new Event('input', { bubbles: true })); await wait();
         check('create project modal shows full target path preview',
           Boolean(projectDialog().querySelector('[data-project-preview-path]')?.textContent.includes('demo-project')));
-        [...projectDialog().querySelectorAll('button')].find(button => button.textContent.includes('创建项目')).click(); await wait();
+        const typeProjectName = async (value) => {
+          const input = projectDialog().querySelector('#new-project-name');
+          Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, value);
+          input.dispatchEvent(new Event('input', { bubbles: true }));
+          await settleTarget();
+        };
+        const targetStatus = () => projectDialog().querySelector('[data-project-target-status]')?.getAttribute('data-project-target-status');
+        const settleTarget = async () => {
+          await new Promise(resolve => setTimeout(resolve, 300));
+          for (let i = 0; i < 40 && targetStatus() === 'checking'; i++) await new Promise(resolve => setTimeout(resolve, 100));
+        };
+        const projectSubmit = () => projectDialog().querySelector('[data-project-submit]');
+        await settleTarget();
+        check('a free project path is reported as available [' + targetStatus() + ']', targetStatus() === 'available' && !projectSubmit().disabled);
+        await typeProjectName('bad:name');
+        check('invalid project names are flagged while typing and block submit', targetStatus() === 'invalid-name' && projectSubmit().disabled
+          && projectDialog().querySelector('#new-project-name').getAttribute('aria-invalid') === 'true');
+        await typeProjectName('taken-app');
+        check('an existing folder with the same name is detected before submit [' + targetStatus() + ']', targetStatus() === 'exists' && projectSubmit().disabled);
+        projectDialog().querySelector('[data-project-open-existing]')?.click(); await wait();
+        check('"open it instead" switches to the existing-folder mode with the path filled in',
+          projectDialog().querySelector('[data-project-mode="existing"]').getAttribute('aria-selected') === 'true'
+          && projectDialog().querySelector('#existing-project-dir').value.endsWith('taken-app'));
+        projectDialog().querySelector('[data-project-mode="create"]').click(); await wait();
+        await typeProjectName('demo-project');
+        projectDialog().querySelector('[data-project-option="readme"]').click();
+        projectDialog().querySelector('[data-project-option="agents"]').click(); await wait();
+        check('starter file cards toggle independently, even when clicked back to back',
+          projectDialog().querySelector('[data-project-option="readme"]').getAttribute('aria-checked') === 'true'
+          && projectDialog().querySelector('[data-project-option="agents"]').getAttribute('aria-checked') === 'true'
+          && projectDialog().querySelector('[data-project-option="gitignore"]').getAttribute('aria-checked') === 'false');
+        const startCli = projectDialog().querySelector('[data-project-start-cli] [data-project-cli]:not([data-project-cli=""])');
+        const startCliId = startCli.getAttribute('data-project-cli');
+        startCli.click(); await wait();
+        check('choosing a CLI to start turns the submit button into create-and-start',
+          startCli.getAttribute('aria-checked') === 'true' && projectSubmit().textContent.includes('创建并启动'));
+        const tasksBeforeCreate = document.querySelectorAll('aside [data-task-id]').length;
+        projectSubmit().click(); await new Promise(resolve => setTimeout(resolve, 300));
         check('submitting create project closes modal and adds folder to sidebar',
           !projectDialog()
-          && Boolean(window.__createdProjects?.some(item => item.name === 'demo-project' && item.initGit === true))
+          && Boolean(window.__createdProjects?.some(item => item.name === 'demo-project' && item.initGit === true && item.starterFiles?.join(',') === 'readme,agents'))
           && Boolean(document.querySelector('button[aria-label="在 demo-project 中新建任务"]')));
+        check('create-and-start launches the chosen CLI as a task in the new project',
+          document.querySelectorAll('aside [data-task-id]').length === tasksBeforeCreate + 1
+          && Boolean(document.querySelector('[data-task-id^="' + startCliId + '-task-"]')));
+        document.querySelector('[data-empty-new-project]')?.click(); await wait();
+        if (!projectDialog()) { document.querySelector('[data-sidebar-new-project]').click(); await wait(); }
+        check('the project dialog remembers starter files and the CLI choice for next time',
+          projectDialog().querySelector('[data-project-option="readme"]').getAttribute('aria-checked') === 'true'
+          && projectDialog().querySelector('[data-project-cli="' + startCliId + '"]').getAttribute('aria-checked') === 'true');
+        projectDialog().querySelector('[data-project-cli=""]').click(); await wait();
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); await wait();
+        if (projectDialog()) [...projectDialog().querySelectorAll('button')].find(button => button.textContent.trim() === '取消').click();
+        await wait();
         row('codex').querySelector('button').click(); await wait();
         check('selecting a task after Home brings back the same terminal', !homeNav.hasAttribute('aria-current') && terminal?.getClientRects().length > 0 && killedSessions === 0);
         document.querySelector('header button[aria-label="折叠左侧导航栏"]').click(); await wait();
@@ -2906,6 +3802,88 @@ app.whenReady().then(async () => {
         document.querySelector('button[aria-label="在 workbench-shell-check 中新建任务"]').click(); await wait();
         check('a fresh app mount restores the saved CLI pins and order',
           menuCliIds()[0] === 'qwen' && pin('Qwen Code').getAttribute('aria-checked') === 'true');
+        {
+          // 历史会话与项目目录树都是右侧抽屉：打开其中一个时关闭另一个，不得叠在一起
+          const dialogTitles = () => [...document.querySelectorAll('[role="dialog"]')].filter((d) => !d.closest('[data-exit-ghost]')).map((d) => document.getElementById(d.getAttribute('aria-labelledby') || '')?.textContent?.trim() || '');
+          const treeOpen = () => Boolean(document.querySelector('[role="dialog"] button[aria-label="最大化目录树"]'));
+          check('sidebar shows the Projects title with the open project count, a labeled History button and a labeled Settings button',
+            document.querySelector('[data-sidebar-projects-title]')?.textContent === '项目（' + document.querySelectorAll('#oneai-sidebar [data-folder-row]').length + '）'
+            && document.querySelector('[data-sidebar-history]')?.textContent.trim() === '历史'
+            && document.querySelector('[data-sidebar-settings]')?.textContent.trim() === '设置');
+          document.querySelector('[data-sidebar-history]').click(); await wait(400);
+          const historyFirst = dialogTitles().includes('历史会话');
+          document.querySelector('[data-folder-open-tree]').click(); await wait(500);
+          check('opening a folder project tree while history is open closes history instead of stacking drawers',
+            historyFirst && document.getElementById('workspace-file-slot')?.childElementCount > 0 && !dialogTitles().includes('历史会话'));
+          document.querySelector('[data-folder-open-tree]').click(); await wait(400);
+          window.dispatchEvent(new KeyboardEvent('keydown', { key: 'E', code: 'KeyE', ctrlKey: true, shiftKey: true, bubbles: true })); await wait(500);
+          check('Ctrl+Shift+E also opens the project tree maximized in the main area', document.getElementById('workspace-file-slot')?.childElementCount > 0 && !document.querySelector('.drawer-panel'));
+          document.querySelector('[data-sidebar-history]').click(); await wait(500);
+          check('opening history while the project tree is open closes the tree',
+            dialogTitles().includes('历史会话') && !treeOpen() && document.getElementById('workspace-file-slot')?.childElementCount === 0);
+          window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); await wait(300);
+          // 点侧栏文件夹名：目录树直接最大化占满右侧主区域（不弹抽屉），再点同一文件夹关闭
+          const slot = () => document.getElementById('workspace-file-slot');
+          const folderBtn = document.querySelector('[data-folder-open-tree]');
+          folderBtn.click(); await wait(500);
+          check('clicking a sidebar folder name shows its project tree maximized in the main area without a drawer dialog',
+            slot()?.childElementCount > 0 && !document.querySelector('[role="dialog"] button[aria-label="最大化目录树"]') && !document.querySelector('.drawer-panel'));
+          check('the maximized project tree has no standing hint bar above the status bar', slot()?.childElementCount > 0 && !slot().querySelector('[data-tree-status]'));
+          folderBtn.click(); await wait(500);
+          check('clicking the same folder name again closes the maximized project tree', slot()?.childElementCount === 0);
+          folderBtn.click(); await wait(500);
+          const taskCard = document.querySelector('#oneai-sidebar [data-task-id] button');
+          taskCard?.click(); await wait(500);
+          check('clicking a task card while the project tree fills the main area returns to that task CLI panel', Boolean(taskCard) && slot()?.childElementCount === 0);
+          // 目录树占满主区域时，点「主页」要关掉目录树并回到启动页
+          folderBtn.click(); await wait(500);
+          const treeShownBeforeHome = slot()?.childElementCount > 0;
+          document.querySelector('[data-home-nav]')?.click(); await wait(500);
+          check('clicking Home while the project tree fills the main area closes the tree and shows the start page',
+            treeShownBeforeHome && slot()?.childElementCount === 0 && document.querySelector('main h2')?.textContent === '开始一个任务' && document.querySelector('main h2').getClientRects().length > 0);
+          taskCard?.click(); await wait(500);
+          // 目录树占满主区域时，从文件夹「+」新建任务也要切回新任务的终端
+          folderBtn.click(); await wait(500);
+          const treeShownBeforeCreate = slot()?.childElementCount > 0;
+          const taskCountBefore = document.querySelectorAll('#oneai-sidebar [data-task-id]').length;
+          folderBtn.closest('[data-folder-row]').querySelector('button[aria-haspopup="menu"]').click(); await wait(300);
+          const newTaskItem = [...document.querySelectorAll('[role="menuitem"][data-cli-menu-item]')].pop();
+          newTaskItem?.click(); await wait(800);
+          check('creating a task from the folder plus while the project tree fills the main area switches to the new task CLI panel',
+            treeShownBeforeCreate && Boolean(newTaskItem) && document.querySelectorAll('#oneai-sidebar [data-task-id]').length === taskCountBefore + 1 && slot()?.childElementCount === 0);
+          // 当前任务在 Git 仓库里时，打开另一个非 Git 文件夹的目录树：不显示分支、不读取分支列表、不显示报错
+          {
+            const isRepoRow = (rowEl) => rowEl.dataset.folderKey.endsWith('workbench-shell-check');
+            const repoRow = [...document.querySelectorAll('#oneai-sidebar [data-folder-row]')].find(isRepoRow);
+            const repoTaskBtn = repoRow?.querySelector('[data-task-id] button');
+            repoTaskBtn?.click(); await wait(400);
+            // 用「新建项目 → 打开已有文件夹」再加一个非 Git 文件夹
+            if (![...document.querySelectorAll('#oneai-sidebar [data-folder-row]')].some((rowEl) => !isRepoRow(rowEl))) {
+              document.querySelector('[data-sidebar-new-project]')?.click(); await wait(200);
+              const dialog = document.querySelector('[role="dialog"][aria-labelledby="new-project-modal-title"]');
+              dialog?.querySelector('[data-project-mode="existing"]')?.click(); await wait(100);
+              [...(dialog?.querySelectorAll('button') || [])].find((button) => button.textContent.includes('浏览'))?.click(); await wait(100);
+              [...(dialog?.querySelectorAll('button') || [])].find((button) => button.textContent.includes('打开文件夹'))?.click(); await wait(300);
+            }
+            repoRow?.querySelector('[data-task-id] button')?.click(); await wait(400);
+            const listedRoots = [];
+            const originalList = api.listLocalGitBranches;
+            api.listLocalGitBranches = async (root) => { listedRoots.push(root); return { ok: false, error: 'fatal: not a git repository' }; };
+            const otherFolderBtn = [...document.querySelectorAll('#oneai-sidebar [data-folder-row]')]
+              .find((rowEl) => !isRepoRow(rowEl))?.querySelector('[data-folder-open-tree]');
+            otherFolderBtn?.click(); await wait(600);
+            const slotText = slot()?.textContent || '';
+            check('the project tree of a non-Git folder shows no branch and no branch error even when the current task is in a Git repository',
+              Boolean(repoTaskBtn) && Boolean(otherFolderBtn) && slot()?.childElementCount > 0
+              && !slot().querySelector('select[title^="Git 分支"], [title^="Git 分支"]') && !slotText.includes('无法读取本地 Git 分支') && listedRoots.length === 0);
+            otherFolderBtn?.click(); await wait(400);
+            const repoFolderBtn = repoRow?.querySelector('[data-folder-open-tree]');
+            repoFolderBtn?.click(); await wait(600);
+            check('the project tree of a Git folder still shows its own branch', Boolean(slot()?.querySelector('[title="Git 分支：main"]')));
+            repoFolderBtn?.click(); await wait(400);
+            api.listLocalGitBranches = originalList;
+          }
+        }
         window.clearRoot();
         // 高频创建、reset 并立即移除终端：xterm 5 Viewport 的 setTimeout / rAF 同步回调不得抛出 dimensions 异常
         const errorsBeforeDisposeStress = window.uncaughtErrors.length;
@@ -2934,6 +3912,7 @@ app.whenReady().then(async () => {
       } finally {
         window.clearRoot();
         window.electronAPI = api;
+        api.getGitBranches = originalGetGitBranches;
         Date.now = oldDateNow;
         window.setInterval = oldSetInterval;
         window.clearInterval = oldClearInterval;

@@ -333,11 +333,12 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({ directory, streams, hi
   if (tracks.length === 0) return null;
 
   return (
-    <div role="group" data-music-player aria-label={t('音乐播放器')} hidden={hidden} className="space-y-1.5 border-t border-line/70 bg-panel/45 px-3 py-2 text-xs text-fg-muted">
-      {/* 第一行：曲名与播放控制 */}
-      <div className="flex items-center gap-1.5">
+    <div role="group" data-music-player data-playing={playing && !error ? 'true' : undefined} aria-label={t('音乐播放器')} hidden={hidden} className="music-hud space-y-1.5 px-3 py-2 text-xs text-fg-muted">
+      {/* 第一行：频谱核心、曲名与播放控制 */}
+      <div className="flex items-center gap-2">
+        <span className="music-hud-core" aria-hidden="true">
         {playing ? (
-          <span className="flex h-4 w-[34px] shrink-0 items-center justify-center gap-[1px]" aria-hidden="true">
+          <span className="flex h-4 w-[26px] shrink-0 items-center justify-center gap-[1px]" aria-hidden="true">
             {Array.from({ length: BAR_COUNT }, (_, i) => (
               <span
                 key={i}
@@ -348,17 +349,24 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({ directory, streams, hi
             ))}
           </span>
         ) : (
-          <Music size={14} className="mx-[10px] shrink-0 text-fg-subtle" aria-hidden="true" />
+          <Music size={14} className="shrink-0 text-fg-subtle" aria-hidden="true" />
         )}
-        <span ref={titleBoxRef} className={`marquee-title-box min-w-0 flex-1 overflow-hidden whitespace-nowrap ${error ? 'text-danger' : ''}`} title={title}>
-          <span
-            ref={titleTextRef}
-            className={`marquee-text inline-block ${overflow > 0 ? 'is-overflow' : ''} ${playing && !error ? 'is-playing' : ''}`}
-            style={{ '--marquee-dist': `${overflow}px`, '--marquee-duration': `${Math.max(4, overflow / 20 + 3)}s` } as React.CSSProperties}
-          >{title}</span>
+        </span>
+        <span className="flex min-w-0 flex-1 flex-col">
+          <span ref={titleBoxRef} className={`marquee-title-box min-w-0 overflow-hidden whitespace-nowrap text-fg ${error ? 'text-danger' : ''}`} title={title}>
+            <span
+              ref={titleTextRef}
+              className={`marquee-text inline-block ${overflow > 0 ? 'is-overflow' : ''} ${playing && !error ? 'is-playing' : ''}`}
+              style={{ '--marquee-dist': `${overflow}px`, '--marquee-duration': `${Math.max(4, overflow / 20 + 3)}s` } as React.CSSProperties}
+            >{title}</span>
+          </span>
+          <span className="music-hud-meta" data-music-meta>
+            <span className={`music-hud-led ${playing && !error ? 'is-on' : ''}`} aria-hidden="true" />
+            {isLiveStream ? 'LIVE' : `${String(index + 1).padStart(2, '0')} / ${String(tracks.length).padStart(2, '0')}`}
+          </span>
         </span>
         <button type="button" className="icon-btn" onClick={() => step(-1)} title={t('上一首')} aria-label={t('上一首')}><SkipBack size={14} /></button>
-        <button type="button" className="icon-btn text-fg" onClick={toggle} title={playing ? t('暂停') : t('播放')} aria-label={playing ? t('暂停') : t('播放')}>
+        <button type="button" className="music-hud-play" onClick={toggle} title={playing ? t('暂停') : t('播放')} aria-label={playing ? t('暂停') : t('播放')}>
           {playing ? <Pause size={15} /> : <Play size={15} />}
         </button>
         <button type="button" className="icon-btn" onClick={() => step(1)} title={t('下一首')} aria-label={t('下一首')}><SkipForward size={14} /></button>

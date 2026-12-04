@@ -1,0 +1,180 @@
+import type { DirectoryTreeEntry } from './types';
+import type { GitChangeStatus } from '../../shared/types';
+import { T } from './i18n';
+
+/** 项目目录树的纯逻辑：缓存结构、扁平行计算、文件类型与 Git 变更标记（不依赖 React） */
+
+export interface DirState {
+  entries: DirectoryTreeEntry[];
+  loading?: boolean;
+  error?: string;
+  truncated?: boolean;
+  totalCount?: number;
+}
+
+export interface ProjectCache {
+  expanded: Set<string>;
+  dirs: Map<string, DirState>;
+}
+
+export type FlatRow =
+  | {
+      kind: 'entry';
+      key: string;
+      entry: DirectoryTreeEntry;
+      depth: number;
+      isExpanded: boolean;
+      isLoading: boolean;
+      parentPath: string;
+      dimmed: boolean;
+    }
+  | { kind: 'empty'; key: string; depth: number }
+  | { kind: 'error'; key: string; depth: number; message: string }
+  | { kind: 'truncated'; key: string; depth: number; shown: number; total: number };
+
+export interface ContextMenuState {
+  x: number;
+  y: number;
+  entry: DirectoryTreeEntry;
+  isExpanded: boolean;
+  /** 在目录树空白处右键：只提供在项目根目录新建 */
+  isRoot?: boolean;
+}
+
+export type FeedbackState = {
+  key: string;
+  kind: 'inserted' | 'copied-rel' | 'copied-full' | 'copied-file' | 'copy-failed';
+};
+
+export const MAX_CACHED_PROJECTS = 20;
+export const EMPTY_EXPANDED: ReadonlySet<string> = new Set();
+export const EMPTY_DIRS: ReadonlyMap<string, DirState> = new Map();
+
+export const CODE_EXTS = new Set([
+  'ts', 'tsx', 'js', 'jsx', 'mjs', 'cjs', 'mts', 'cts',
+  'py', 'rs', 'go', 'java', 'kt', 'kts', 'swift', 'c', 'cpp', 'cc', 'h', 'hpp', 'cs',
+  'css', 'scss', 'sass', 'less', 'html', 'htm', 'vue', 'svelte', 'astro',
+  'sh', 'bash', 'zsh', 'ps1', 'psm1', 'bat', 'cmd', 'sql', 'graphql', 'gql', 'rb', 'php', 'lua',
+]);
+export const IMAGE_EXTS = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp', 'ico', 'avif']);
+export const VIDEO_EXTS = new Set(['mp4', 'm4v', 'webm', 'mov', 'ogv', 'mkv', 'avi']);
+export const AUDIO_EXTS = new Set(['mp3', 'wav', 'ogg', 'm4a', 'flac', 'aac', 'opus']);
+
+export const SHEET_EXTS = new Set(['xlsx', 'xlsm', 'xls', 'csv', 'tsv']);
+export const SLIDE_EXTS = new Set(['pptx', 'pptm', 'ppt']);
+
+/** 需要较大版面的文件（音视频、PDF、表格、幻灯片）在目录树右侧分栏打开，而不是挤在终端旁的窄面板里 */
+export function opensInSplitView(filePath: string): boolean {
+  const ext = filePath.toLowerCase().split(/[\\/]/).pop()?.split('.').pop() ?? '';
+  return VIDEO_EXTS.has(ext) || AUDIO_EXTS.has(ext) || SHEET_EXTS.has(ext) || SLIDE_EXTS.has(ext) || ext === 'pdf';
+}
+export const JSON_EXTS = new Set(['json', 'jsonc', 'json5', 'yaml', 'yml', 'toml', 'xml']);
+export const TEXT_EXTS = new Set(['md', 'mdx', 'txt', 'rst', 'log']);
+export const ARCHIVE_EXTS = new Set(['zip', 'tar', 'gz', 'bz2', 'xz', 'zst', '7z', 'rar']);
+export const CONFIG_EXTS = new Set(['env', 'ini', 'cfg', 'conf', 'properties', 'lock', 'gitignore', 'gitattributes', 'npmrc', 'editorconfig']);
+export const CONFIG_NAMES = new Set(['dockerfile', 'makefile', 'gnumakefile', 'justfile', 'procfile', 'rakefile', 'gemfile']);
+
+/** Git 变更标记：文件显示字母，包含变更的文件夹显示圆点 */
+export const GIT_MARK_LETTER: Record<GitChangeStatus, string> = {
+  modified: 'M', added: 'A', deleted: 'D', renamed: 'R', untracked: 'U', conflicted: '!',
+};
+export const GIT_MARK_LABEL: Record<GitChangeStatus, string> = {
+  modified: T('已修改'), added: T('已暂存新增'), deleted: T('已删除'), renamed: T('已重命名'), untracked: T('未跟踪'), conflicted: T('有冲突'),
+};
+
+export interface GitMarks {
+  root: string;
+  files: Map<string, GitChangeStatus>;
+  dirs: Set<string>;
+}
+
+export function buildGitMarks(root: string, entries: Array<{ path: string; status: GitChangeStatus }>): GitMarks {
+  const files = new Map<string, GitChangeStatus>();
+  const dirs = new Set<string>();
+  for (const entry of entries) {
+    const rel = entry.path.replace(/\\/g, '/').replace(/\/$/, '');
+    files.set(rel, entry.status);
+    const parts = rel.split('/');
+    for (let i = 1; i < parts.length; i++) dirs.add(parts.slice(0, i).join('/'));
+  }
+  return { root, files, dirs };
+}
+
+/** 按已展开的目录与筛选关键词，把缓存的目录内容展开为扁平的行列表（筛选时保留命中项的上级目录） */
+export function buildFlatRows(dirs: ReadonlyMap<string, DirState>, expanded: ReadonlySet<string>, keyword: string): FlatRow[] {
+  const buildRows = (
+    relDir: string,
+    depth: number,
+    parentDimmed: boolean,
+  ): { rows: FlatRow[]; hasMatch: boolean } => {
+    const state = dirs.get(relDir);
+    if (!state) return { rows: [], hasMatch: false };
+    if (state.error) {
+      return {
+        rows: [{ kind: 'error', key: `err:${relDir}`, depth, message: state.error }],
+        hasMatch: false,
+      };
+    }
+    if (state.entries.length === 0) {
+      if (!keyword && !state.loading) {
+        return { rows: [{ kind: 'empty', key: `empty:${relDir}`, depth }], hasMatch: false };
+      }
+      return { rows: [], hasMatch: false };
+    }
+
+    const rows: FlatRow[] = [];
+    let hasMatch = false;
+    for (const entry of state.entries) {
+      const selfMatch = !keyword
+        || entry.name.toLowerCase().includes(keyword)
+        || entry.relPath.toLowerCase().includes(keyword);
+      // 只向真正的下级目录递归：异常的目录列表若把上级目录列为子项，也不会无限展开
+      const isChildPath = relDir === '' || entry.relPath.startsWith(relDir + '/');
+      const isExpanded = entry.isDir && isChildPath && expanded.has(entry.relPath);
+      const entryDimmed = Boolean(parentDimmed || entry.dimmed);
+      if (isExpanded) {
+        const child = buildRows(entry.relPath, depth + 1, entryDimmed);
+        if (!keyword || selfMatch || child.hasMatch) {
+          if (selfMatch || child.hasMatch) hasMatch = true;
+          rows.push({
+            kind: 'entry',
+            key: entry.relPath,
+            entry,
+            depth,
+            isExpanded: true,
+            isLoading: Boolean(dirs.get(entry.relPath)?.loading),
+            parentPath: relDir,
+            dimmed: entryDimmed,
+          });
+          rows.push(...child.rows);
+        }
+      } else if (selfMatch) {
+        hasMatch = true;
+        rows.push({
+          kind: 'entry',
+          key: entry.relPath,
+          entry,
+          depth,
+          isExpanded: false,
+          isLoading: false,
+          parentPath: relDir,
+          dimmed: entryDimmed,
+        });
+      }
+    }
+
+    if (state.truncated && !keyword) {
+      rows.push({
+        kind: 'truncated',
+        key: `trunc:${relDir}`,
+        depth,
+        shown: state.entries.length,
+        total: state.totalCount ?? state.entries.length,
+      });
+    }
+
+    return { rows, hasMatch };
+  };
+
+  return buildRows('', 0, false).rows;
+}

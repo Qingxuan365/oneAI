@@ -15,26 +15,27 @@ export const AppLogo: React.FC<AppLogoProps> = ({ size = 20, className = '' }) =
       xmlns="http://www.w3.org/2000/svg"
       className={`shrink-0 ${className}`}
     >
-      {/* 极客暗黑质感圆角矩形底座 */}
-      <rect width="32" height="32" rx="7.5" fill="#0E121A" stroke="#263145" strokeWidth="1.2" />
-      {/* 霓虹蓝绿流光终端提示符 >_ */}
-      <path
-        d="M8.5 10L14.5 16L8.5 22"
-        stroke="url(#onedesktop-terminal-glow)"
-        strokeWidth="2.5"
-        strokeLinecap="round"
+      {/* 深色圆角底座 */}
+      <rect x="0.5" y="0.5" width="31" height="31" rx="7.5" fill="url(#oneai-logo-bg)" stroke="#123A40" />
+      {/* 青绿渐变六边芯片外框 */}
+      <polygon
+        points="16,3.6 26.7,9.8 26.7,22.2 16,28.4 5.3,22.2 5.3,9.8"
+        fill="#0B2328"
+        stroke="url(#oneai-logo-hex)"
+        strokeWidth="2"
         strokeLinejoin="round"
       />
-      <path
-        d="M16.5 22H23.5"
-        stroke="url(#onedesktop-terminal-glow)"
-        strokeWidth="2.5"
-        strokeLinecap="round"
-      />
+      {/* 芯片中心的终端提示符 >_ */}
+      <path d="M11.6 12.4L15.4 16L11.6 19.6" stroke="#ECFEFF" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M17 19.6H21" stroke="#ECFEFF" strokeWidth="2.3" strokeLinecap="round" />
       <defs>
-        <linearGradient id="onedesktop-terminal-glow" x1="8.5" y1="10" x2="23.5" y2="22" gradientUnits="userSpaceOnUse">
-          <stop stopColor="#38BDF8" />
-          <stop offset="1" stopColor="#34D399" />
+        <linearGradient id="oneai-logo-bg" x1="0" y1="0" x2="32" y2="32" gradientUnits="userSpaceOnUse">
+          <stop stopColor="#06141A" />
+          <stop offset="1" stopColor="#020608" />
+        </linearGradient>
+        <linearGradient id="oneai-logo-hex" x1="5.3" y1="3.6" x2="26.7" y2="28.4" gradientUnits="userSpaceOnUse">
+          <stop stopColor="#34D399" />
+          <stop offset="1" stopColor="#06B6D4" />
         </linearGradient>
       </defs>
     </svg>

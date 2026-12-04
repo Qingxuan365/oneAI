@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { ArrowRightLeft, X } from 'lucide-react';
 import { InlineQuotaText } from './InlineQuotaText';
 import { SystemStatsText } from './SystemStatsText';
 import { QuotaData, TaskStatus } from '../types';
@@ -33,6 +34,8 @@ interface StatusBarProps {
   onHandoffTask?: () => void;
   /** 暂时忽略当前任务的交接提醒 */
   onDismissHandoffHint?: () => void;
+  /** 当前任务账号额度用尽：accountName 为接力账号，null 表示没有其他可用账号 */
+  relayHint?: { accountName: string | null; onRelay: () => void; onDismiss: () => void };
   /** 传入当前语言，使 React.memo 在切换语言时同步重绘 */
   language?: string;
 }
@@ -120,7 +123,7 @@ const StatusClock: React.FC<{ showDate: boolean; clockOffsetHours: number; langu
     <div
       id="oneai-statusbar-clock"
       data-clock-mode={showDate ? 'full' : 'time'}
-      className="pointer-events-none shrink-0 whitespace-nowrap font-mono text-ui tabular-nums tracking-wide text-fg-subtle"
+      className="pointer-events-none shrink-0 whitespace-nowrap text-ui tabular-nums text-fg-faint"
     >
       {showDate && <span className="statusbar-clock-date">{date} </span>}
       <span>{time}</span>
@@ -149,18 +152,19 @@ export const StatusBar: React.FC<StatusBarProps> = React.memo(({
   modelPickerDisabled,
   onHandoffTask,
   onDismissHandoffHint,
+  relayHint,
   language,
 }) => {
   return (
     <footer id="oneai-statusbar" aria-label={t('状态栏')} className="statusbar flex h-16 shrink-0 select-none flex-col bg-canvas px-[18px] py-0.5">
       <div className="statusbar-limits-row flex min-h-0 flex-1 items-center gap-3 overflow-hidden">
         {taskStatus && taskTitle && (
-          <span id="oneai-statusbar-task" title={taskTitle} className="max-w-[9rem] shrink truncate whitespace-nowrap font-mono text-ui text-fg">
+          <span id="oneai-statusbar-task" title={taskTitle} className="max-w-[9rem] shrink truncate whitespace-nowrap text-ui font-medium text-fg">
             {taskTitle}
           </span>
         )}
         {taskStatus && (
-          <span id="oneai-statusbar-status" data-task-status={taskStatus} title={TASK_STATUS_META[taskStatus].hint} className="flex shrink-0 items-center gap-1.5 whitespace-nowrap font-mono text-ui text-fg-muted">
+          <span id="oneai-statusbar-status" data-task-status={taskStatus} title={TASK_STATUS_META[taskStatus].hint} className="flex shrink-0 items-center gap-1.5 whitespace-nowrap text-ui text-fg-muted">
             <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${TASK_STATUS_META[taskStatus].dot}`} aria-hidden="true" />
             <span lang="en" className="text-fg">{t(STATUS_LABELS[taskStatus], undefined, 'en')}</span>
           </span>
@@ -174,6 +178,30 @@ export const StatusBar: React.FC<StatusBarProps> = React.memo(({
         <div id="oneai-statusbar-usage" className="min-w-0 flex-1 overflow-hidden">
           {showQuota && <InlineQuotaText row="usage" quota={quota} onRefresh={onRefreshQuota} onHandoffTask={onHandoffTask} onDismissHandoffHint={onDismissHandoffHint} language={language} />}
         </div>
+        {relayHint && (
+          <span data-quota-relay-hint className="inline-flex min-w-0 max-w-[18rem] shrink items-center gap-0.5 rounded border border-danger/40 bg-danger/10 px-1.5 py-px font-sans text-2xs leading-tight whitespace-nowrap text-danger">
+            <button
+              type="button"
+              onClick={relayHint.onRelay}
+              title={relayHint.accountName
+                ? t('当前账号额度已用完，点击用「{account}」新开任务交接继续', { account: relayHint.accountName })
+                : t('当前账号额度已用完，且没有其他可用账号，点击添加账号')}
+              className="inline-flex min-w-0 items-center gap-1 rounded-sm hover:underline focus-visible:outline focus-visible:outline-1 focus-visible:outline-accent"
+            >
+              <ArrowRightLeft size={11} className="shrink-0" aria-hidden="true" />
+              <span className="truncate">{relayHint.accountName ? t('额度用尽 · 用 {account} 接力', { account: relayHint.accountName }) : t('额度用尽 · 添加账号')}</span>
+            </button>
+            <button
+              type="button"
+              onClick={relayHint.onDismiss}
+              title={t('暂时忽略此提醒')}
+              aria-label={t('忽略额度用尽提醒')}
+              className="ml-0.5 inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-sm opacity-75 hover:opacity-100 focus-visible:outline focus-visible:outline-1 focus-visible:outline-accent"
+            >
+              <X size={10} aria-hidden="true" />
+            </button>
+          </span>
+        )}
         <SystemStatsText language={language} />
       </div>
     </footer>

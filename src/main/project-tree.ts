@@ -1,36 +1,16 @@
 import { ipcMain } from 'electron';
-import { execFile } from 'node:child_process';
+import { execFile } from './exec-worker';
 import fs from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { isPathInside, isSamePath } from './fs-utils';
 import type { DirectoryListResult, DirectoryTreeEntry } from '../shared/types';
 import { t } from './i18n';
+import { DIMMED_DIR_NAMES } from './project-ignore';
+import { createProjectSearch } from './project-search';
 
 export const MAX_DIR_ENTRIES = 500;
 
-const DIMMED_DIR_NAMES = new Set([
-  'node_modules',
-  '.git',
-  'dist',
-  'dist-electron',
-  'build',
-  'out',
-  'release',
-  'target',
-  '.next',
-  '.nuxt',
-  '.vite',
-  '.cache',
-  '.turbo',
-  '.tmp',
-  '__pycache__',
-  '.venv',
-  'venv',
-  'coverage',
-  '.idea',
-  '.vscode',
-]);
 
 const naturalCollator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 const execFileAsync = promisify(execFile);
@@ -198,4 +178,6 @@ export async function copyProjectFile(rootPath: string, relPath: string): Promis
 export function setupProjectTree() {
   ipcMain.handle('fs:list-dir', (_event, rootPath: string, relDir?: string) => listProjectDirectory(rootPath, relDir));
   ipcMain.handle('fs:copy-project-file', (_event, rootPath: string, relPath: string) => copyProjectFile(rootPath, relPath));
+  const searchProject = createProjectSearch();
+  ipcMain.handle('fs:search-project', (_event, rootPath: string, query: string) => searchProject(rootPath, query));
 }

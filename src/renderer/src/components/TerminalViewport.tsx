@@ -8,12 +8,14 @@ import '@xterm/xterm/css/xterm.css';
 import { RestartSessionOptions, TaskSession, ThemeId } from '../types';
 import { TerminalSearchBar } from './TerminalSearchBar';
 import { t } from '../i18n';
-import { hasVisibleOutput, isTerminalProtocolReply, noteUserActivity } from '../taskStatus';
+import { isTerminalProtocolReply } from '../taskStatus';
 import { extractPathMatches, PathMatchItem, quoteTerminalPath } from '../../../shared/paths';
-
-// 发给 PTY 的键盘输入与尺寸变化都记一笔，紧随其后的回显 / 重绘输出不算任务在干活（见 taskStatus.ts 的 USER_ECHO_MS）
-const writePty = (id: string, data: string) => { noteUserActivity(id); return window.electronAPI?.writeSession(id, data); };
-const resizePty = (id: string, cols: number, rows: number) => { noteUserActivity(id); return window.electronAPI?.resizeSession(id, cols, rows); };
+import { resizePty, writePty, type QueuedPromptBlockReason, type TerminalInstance } from '../terminalSession';
+import { disposeTerminalSafely, getLogicalLine, matchToLinkRange, readTerminalText, sanitizeTerminalData, type LogicalLine } from '../terminalBuffer';
+import { attachImeAnchor, findDrawnCursorAnchor, IME_ANCHOR_FINDERS } from '../terminalImeAnchor';
+import { resolveXtermTheme } from '../terminalThemes';
+import { useTerminalSearch } from '../hooks/useTerminalSearch';
+import { useQueuedPrompts } from '../hooks/useQueuedPrompts';
 
 export { extractPathMatches };
 export type { PathMatchItem };
@@ -26,23 +28,15 @@ export interface TerminalViewportRef {
   exportActiveTerminalLog: (mode: 'copy' | 'save') => Promise<{ success: boolean; filePath?: string; canceled?: boolean; error?: string }>;
   insertTextToActiveTerminal: (text: string) => boolean;
   runCommandInActiveTerminal: (taskId: string, command: string) => Promise<boolean>;
-  queuePromptOnReady: (taskId: string, prompt: string) => void;
+  /** 新任务就绪后自动投递提示词；gate 未完成前只等待不发送（如交接时等原会话写好交接文件） */
+  queuePromptOnReady: (taskId: string, prompt: string, options?: { gate?: Promise<unknown>; raw?: boolean }) => void;
+  /** 立即把单行提示词投递到指定任务的终端并回车，返回是否写入成功 */
+  sendPromptToTask: (taskId: string, prompt: string) => Promise<boolean>;
 }
 
-/** 把终端里实际渲染出来的文字（含回滚区）导出为纯文本，折行的物理行合并为一行。 */
-function readTerminalText(term: Terminal): string {
-  const buf = term.buffer.active;
-  const lines: string[] = [];
-  for (let y = 0; y < buf.length; y++) {
-    const line = buf.getLine(y);
-    if (!line) continue;
-    const text = line.translateToString(true);
-    if (line.isWrapped && lines.length > 0) lines[lines.length - 1] += text;
-    else lines.push(text);
-  }
-  while (lines.length > 0 && !lines[lines.length - 1].trim()) lines.pop();
-  return lines.join('\n');
-}
+export type { QueuedPromptBlockReason } from '../terminalSession';
+export { attachImeAnchor, IME_ANCHOR_FINDERS } from '../terminalImeAnchor';
+export { disposeTerminalSafely, getLogicalLine, matchToLinkRange, sanitizeTerminalData } from '../terminalBuffer';
 
 interface TerminalViewportProps {
   theme: ThemeId;
@@ -66,48 +60,8 @@ interface TerminalViewportProps {
   onPreviewFile?: (cwd: string, filePath: string, line?: number) => void;
   /** 传入当前语言，使 React.memo 在切换语言时同步重绘搜索栏与悬浮按钮 */
   language?: string;
-}
-
-interface LogicalLine {
-  text: string;
-  /** text 中每个 UTF-16 单元对应的终端单元格：1 起始的列、行号和占用列数（中文为 2） */
-  cells: Array<{ x: number; y: number; w: number }>;
-}
-
-/** 合并因终端宽度折行的物理行，并记录字符与单元格的对应关系，供链接识别按真实列号定位。 */
-export function getLogicalLine(term: Terminal, bufferLineNumber: number): LogicalLine | null {
-  const buf = term.buffer.active;
-  const reusableCell = buf.getNullCell();
-  let start = bufferLineNumber - 1;
-  while (start > 0 && buf.getLine(start)?.isWrapped) start--;
-  let text = '';
-  const cells: LogicalLine['cells'] = [];
-  for (let y = start; ; y++) {
-    const line = buf.getLine(y);
-    if (!line || (y > start && !line.isWrapped)) break;
-    for (let x = 0; x < line.length; x++) {
-      const cell = line.getCell(x, reusableCell);
-      if (!cell || cell.getWidth() === 0) continue;
-      const chars = cell.getChars() || ' ';
-      const width = cell.getWidth();
-      for (let i = 0; i < chars.length; i++) {
-        text += chars[i];
-        cells.push({ x: x + 1, y: y + 1, w: width });
-      }
-    }
-  }
-  return text ? { text, cells } : null;
-}
-
-/** 把 text 中 [start, start+length) 的匹配换算为 xterm 链接范围（end 为闭区间）；匹配不在 bufferLineNumber 行上时返回 null。 */
-export function matchToLinkRange(logical: LogicalLine, start: number, length: number, bufferLineNumber: number) {
-  const first = logical.cells[start];
-  const last = logical.cells[start + length - 1];
-  if (!first || !last || bufferLineNumber < first.y || bufferLineNumber > last.y) return null;
-  return {
-    start: { x: first.x, y: first.y },
-    end: { x: last.x + last.w - 1, y: last.y },
-  };
+  /** 排队的提示词因 CLI 等待确认或长时间无输出而未发送时回调，由外层提示用户并保留提示词 */
+  onQueuedPromptBlocked?: (taskId: string, prompt: string, reason: QueuedPromptBlockReason) => void;
 }
 
 /**
@@ -127,473 +81,6 @@ const ECHO_FLUSH_MAX_LENGTH = 4 * 1024;
 // 输入法重复提交同一段文本时，两次到达的间隔通常只有几十毫秒
 const DUPLICATE_INPUT_WINDOW_MS = 300;
 
-const SEARCH_DECORATIONS = {
-  matchBackground: '#b58900',
-  matchOverviewRuler: '#b58900',
-  activeMatchBackground: '#e8590c',
-  activeMatchColorOverviewRuler: '#e8590c',
-};
-
-/**
- * Kimi Code 隐藏真实光标，并把它停在输入行最右端或底部状态栏，输入法组合文字和候选框会跟到那里。
- * 仅对 Kimi 任务生效：按输入框底边框找到其上一行的文字末尾，作为输入法的定位点。
- * 找不到输入框时不干预，保持 xterm 默认行为。
- */
-function findKimiInputAnchor(term: Terminal): { row: number; col: number } | null {
-  const buf = term.buffer.active;
-  const reusableCell = buf.getNullCell();
-  for (let y = term.rows - 1; y >= 1; y--) {
-    const border = buf.getLine(buf.viewportY + y);
-    const text = border?.translateToString(true).trim() ?? '';
-    if (text.length < 8 || !/^[╰└╚]?[─━═╌┄-]{6,}[╯┘╝]?$/.test(text)) continue;
-    const line = buf.getLine(buf.viewportY + y - 1);
-    if (!line) return null;
-    let col = 0;
-    for (let x = 0; x < line.length; x++) {
-      const cell = line.getCell(x, reusableCell);
-      const ch = cell?.getChars() ?? '';
-      if (cell && ch && ch !== ' ' && ch !== '│' && ch !== '┃') col = x + Math.max(cell.getWidth(), 1);
-    }
-    return { row: y - 1, col };
-  }
-  return null;
-}
-
-/**
- * Pi 隐藏真实光标，在输入框里画一个反色空格作为光标，真实光标则停在行尾之外。
- * 输入框夹在两条整行横线之间：自下而上找到相邻两条横线，取其间的反色单元格作为定位点。
- */
-function findPiInputAnchor(term: Terminal): { row: number; col: number } | null {
-  const buf = term.buffer.active;
-  const reusableCell = buf.getNullCell();
-  const isBorder = (y: number) => /^[─━═]{20,}$/.test(buf.getLine(buf.viewportY + y)?.translateToString(true).trim() ?? '');
-  let lower = -1;
-  for (let y = term.rows - 1; y >= 0; y--) {
-    if (!isBorder(y)) continue;
-    if (lower >= 0) {
-      for (let r = y + 1; r < lower; r++) {
-        const line = buf.getLine(buf.viewportY + r);
-        for (let x = 0; line && x < line.length; x++) {
-          if (line.getCell(x, reusableCell)?.isInverse()) return { row: r, col: x };
-        }
-      }
-    }
-    lower = y;
-  }
-  return null;
-}
-
-type InputAnchorFinder = (term: Terminal) => { row: number; col: number } | null;
-
-/**
- * 通用规则：多数 TUI（Claude Code、Qwen Code 等基于 Ink 的 CLI）会隐藏真实光标，在输入框里画一个反色单元格当光标，
- * 真实光标停在屏幕末尾，输入法组合文字因此跑到输入框后面。真实光标隐藏时，自下而上取第一个孤立的反色单元格；
- * 光标可见（如 Codex）或找不到时返回 null，保持 xterm 默认行为。
- */
-function findDrawnCursorAnchor(term: Terminal): { row: number; col: number } | null {
-  const core = (term as unknown as { _core?: { coreService?: { isCursorHidden?: boolean } } })._core;
-  if (!core?.coreService?.isCursorHidden) return null;
-  const buf = term.buffer.active;
-  const reusableCell = buf.getNullCell();
-  for (let y = term.rows - 1; y >= 0; y--) {
-    const line = buf.getLine(buf.viewportY + y);
-    if (!line) continue;
-    for (let x = 0; x < line.length; x++) {
-      if (!line.getCell(x, reusableCell)?.isInverse()) continue;
-      if (x > 0 && line.getCell(x - 1, reusableCell)?.isInverse()) continue;
-      if (line.getCell(x + 1, reusableCell)?.isInverse()) continue;
-      return { row: y, col: x };
-    }
-  }
-  return null;
-}
-
-/** 各 CLI 专用的输入法定位点查找方式，未列出的 CLI 使用 findDrawnCursorAnchor 通用规则。 */
-export const IME_ANCHOR_FINDERS: Record<string, InputAnchorFinder> = {
-  kimi: findKimiInputAnchor,
-  pi: findPiInputAnchor,
-};
-
-export function attachImeAnchor(term: Terminal, host: HTMLElement, find: InputAnchorFinder): () => void {
-  const textarea = term.textarea;
-  const root = term.element;
-  if (!textarea || !root) return () => {};
-  // xterm 在重绘、光标移动和组合输入的延时回调里都会把 textarea 的内联 left/top 写回真实光标，
-  // 输入法恰好在这些回写之后读取位置。这里不再和它抢写内联样式，
-  // 改由 index.css 的 .ime-anchored 规则用 !important 读取下面两个变量，xterm 的回写因此不生效。
-  let screen: HTMLElement | null = null;
-  let screenWidth = 0;
-  let screenHeight = 0;
-  let resizeObserver: ResizeObserver | null = null;
-  let rafId = 0;
-  let lastLeft = '';
-  let lastTop = '';
-  let wasAnchored = false;
-
-  const ensureScreen = () => {
-    if (screen) return screen;
-    screen = host.querySelector<HTMLElement>('.xterm-screen');
-    if (screen && typeof ResizeObserver !== 'undefined') {
-      resizeObserver = new ResizeObserver(() => {
-        if (!screen) return;
-        screenWidth = screen.clientWidth;
-        screenHeight = screen.clientHeight;
-      });
-      resizeObserver.observe(screen);
-    }
-    return screen;
-  };
-
-  const placeNow = () => {
-    rafId = 0;
-    if (host.style.display === 'none') return;
-    const targetScreen = ensureScreen();
-    const width = screenWidth || targetScreen?.clientWidth || 0;
-    const height = screenHeight || targetScreen?.clientHeight || 0;
-    const anchor = width > 0 ? find(term) : null;
-    if (!targetScreen || !anchor || !width) {
-      if (wasAnchored) {
-        root.classList.remove('ime-anchored');
-        wasAnchored = false;
-        lastLeft = '';
-        lastTop = '';
-      }
-      return;
-    }
-    const left = `${(anchor.col * width) / term.cols}px`;
-    const top = `${(anchor.row * height) / term.rows}px`;
-    if (left !== lastLeft) {
-      root.style.setProperty('--ime-left', left);
-      lastLeft = left;
-    }
-    if (top !== lastTop) {
-      root.style.setProperty('--ime-top', top);
-      lastTop = top;
-    }
-    if (!wasAnchored) {
-      root.classList.add('ime-anchored');
-      wasAnchored = true;
-    }
-  };
-
-  const schedulePlace = () => {
-    if (host.style.display === 'none' || document.activeElement !== textarea) return;
-    if (!rafId) rafId = requestAnimationFrame(placeNow);
-  };
-
-  const renderDisposable = term.onRender(schedulePlace);
-  const cursorDisposable = term.onCursorMove(schedulePlace);
-  textarea.addEventListener('focus', placeNow);
-  textarea.addEventListener('compositionstart', placeNow);
-  textarea.addEventListener('compositionupdate', placeNow);
-  return () => {
-    if (rafId) cancelAnimationFrame(rafId);
-    resizeObserver?.disconnect();
-    renderDisposable.dispose();
-    cursorDisposable.dispose();
-    textarea.removeEventListener('focus', placeNow);
-    textarea.removeEventListener('compositionstart', placeNow);
-    textarea.removeEventListener('compositionupdate', placeNow);
-  };
-}
-
-interface TerminalInstance {
-  term: Terminal;
-  fitAddon: FitAddon;
-  searchAddon: SearchAddon;
-  webglAddon?: WebglAddon;
-  disposeImeAnchor?: () => void;
-  container: HTMLDivElement;
-  pendingData: string;
-  flushTimer: NodeJS.Timeout | null;
-  lastFlushAt: number;
-  flush: () => void;
-  /** 滚动到底部时记录的 baseY，用来判断上翻期间是否有新输出 */
-  bottomMark: number;
-  snapshotLoaded: boolean;
-  lastSeq: number;
-  earlyChunks: Array<{ data: string; seq?: number }>;
-  pendingExitCode?: number;
-  resetStoppedHint: () => void;
-  inputVersion: number;
-}
-
-const DARK_TERMINAL_THEME = {
-  background: '#161618', foreground: '#f5f5f7', cursor: '#409cff', selectionBackground: '#0a84ff40',
-  black: '#48484a', red: '#ff453a', green: '#30d158', yellow: '#ffd60a', blue: '#409cff',
-  magenta: '#bf5af2', cyan: '#64d2ff', white: '#d1d1d6', brightBlack: '#636366',
-  brightRed: '#ff6961', brightGreen: '#4cd964', brightYellow: '#ffe620', brightBlue: '#70b5ff',
-  brightMagenta: '#da8fff', brightCyan: '#8ce0ff', brightWhite: '#ffffff',
-};
-
-const LIGHT_TERMINAL_THEME = {
-  background: '#ffffff', foreground: '#1d1d1f', cursor: '#007aff', selectionBackground: '#007aff38',
-  black: '#1d1d1f', red: '#d70015', green: '#248a3d', yellow: '#a86800', blue: '#0071e3',
-  magenta: '#8944ab', cyan: '#0071a4', white: '#6e6e73', brightBlack: '#525257',
-  brightRed: '#b80012', brightGreen: '#1e7a34', brightYellow: '#8f5800', brightBlue: '#007aff',
-  brightMagenta: '#af52de', brightCyan: '#007aff', brightWhite: '#1d1d1f',
-};
-
-const BEAN_TERMINAL_THEME = {
-  background: '#cce8cf', foreground: '#223226', cursor: '#0e5e8a', selectionBackground: '#0e5e8a38',
-  black: '#223226', red: '#b91c28', green: '#146e32', yellow: '#7a5200', blue: '#0e5e8a',
-  magenta: '#6e40be', cyan: '#0b6b70', white: '#4c6250', brightBlack: '#3f5a45',
-  brightRed: '#9a1520', brightGreen: '#0f5a28', brightYellow: '#6a4600', brightBlue: '#0a4c70',
-  brightMagenta: '#5a30a0', brightCyan: '#085a5e', brightWhite: '#223226',
-};
-
-const PARCHMENT_TERMINAL_THEME = {
-  background: '#f4ecd8', foreground: '#3b3126', cursor: '#1e64a0', selectionBackground: '#1e64a038',
-  black: '#3b3126', red: '#be2828', green: '#28733c', yellow: '#8a5a00', blue: '#1e64a0',
-  magenta: '#7846b4', cyan: '#16707a', white: '#6b5a46', brightBlack: '#5a4c3a',
-  brightRed: '#9a1c1c', brightGreen: '#1e5a2e', brightYellow: '#734a00', brightBlue: '#14508a',
-  brightMagenta: '#60388f', brightCyan: '#105a63', brightWhite: '#3b3126',
-};
-
-const DUSK_TERMINAL_THEME = {
-  background: '#1e1b18', foreground: '#e2d8c6', cursor: '#e0a85a', selectionBackground: '#e0a85a38',
-  black: '#4a433a', red: '#e8786e', green: '#8cc36e', yellow: '#e8b850', blue: '#7fa8d0',
-  magenta: '#be96dc', cyan: '#78c0b4', white: '#cdc2af', brightBlack: '#7a705f',
-  brightRed: '#f0948a', brightGreen: '#a4d488', brightYellow: '#f0cc78', brightBlue: '#9cc0e2',
-  brightMagenta: '#d0b0e8', brightCyan: '#94d2c8', brightWhite: '#f2eadb',
-};
-
-const NORD_TERMINAL_THEME = {
-  background: '#2e3440', foreground: '#d8dee9', cursor: '#88c0d0', selectionBackground: '#88c0d040',
-  black: '#3b4252', red: '#d77882', green: '#a3be8c', yellow: '#ebcb8b', blue: '#81a1c1',
-  magenta: '#b48ead', cyan: '#88c0d0', white: '#e5e9f0', brightBlack: '#6a7690',
-  brightRed: '#e0919a', brightGreen: '#b5cf9f', brightYellow: '#f2d9a3', brightBlue: '#9bb6d0',
-  brightMagenta: '#c4a3bd', brightCyan: '#8fbcbb', brightWhite: '#eceff4',
-};
-
-const LAVENDER_TERMINAL_THEME = {
-  background: '#ece8f4', foreground: '#2c263e', cursor: '#4252b2', selectionBackground: '#4252b238',
-  black: '#2c263e', red: '#b9233c', green: '#1e6e46', yellow: '#8a5a00', blue: '#4252b2', magenta: '#703eb4', cyan: '#136a78', white: '#5c5476',
-  brightBlack: '#544c6e', brightRed: '#951a2f', brightGreen: '#17593a', brightYellow: '#734a00', brightBlue: '#323f96',
-  brightMagenta: '#5a3092', brightCyan: '#0e5560', brightWhite: '#2c263e',
-};
-
-const MIST_TERMINAL_THEME = {
-  background: '#e4e9ee', foreground: '#212a34', cursor: '#146096', selectionBackground: '#14609638',
-  black: '#212a34', red: '#be2832', green: '#186c3c', yellow: '#8e5c00', blue: '#146096', magenta: '#7046b4', cyan: '#12687a', white: '#526070',
-  brightBlack: '#485664', brightRed: '#9a1c26', brightGreen: '#125a31', brightYellow: '#764c00', brightBlue: '#0e4e7c',
-  brightMagenta: '#5a3892', brightCyan: '#0e5463', brightWhite: '#212a34',
-};
-
-const FOREST_TERMINAL_THEME = {
-  background: '#181f1b', foreground: '#d6e2d6', cursor: '#7ec896', selectionBackground: '#7ec89638',
-  black: '#5b7062', red: '#e87c76', green: '#8ccd82', yellow: '#e2be64', blue: '#7fb0d8', magenta: '#b896d8', cyan: '#78c8b8', white: '#c4d2c4',
-  brightBlack: '#7a8e7e', brightRed: '#f0968f', brightGreen: '#a6dc9c', brightYellow: '#ecd085', brightBlue: '#9cc4e4',
-  brightMagenta: '#cdb0e6', brightCyan: '#96d8ca', brightWhite: '#eef5ee',
-};
-
-const INK_TERMINAL_THEME = {
-  background: '#161a26', foreground: '#d8deec', cursor: '#8aaaf0', selectionBackground: '#8aaaf038',
-  black: '#5a6890', red: '#ec7a80', green: '#82c88c', yellow: '#e6be64', blue: '#8aaaf0', magenta: '#ba98e2', cyan: '#78c4d4', white: '#c4cce0',
-  brightBlack: '#808aa6', brightRed: '#f4949a', brightGreen: '#9cd8a4', brightYellow: '#f0d086', brightBlue: '#a6c0f6',
-  brightMagenta: '#d0b2ee', brightCyan: '#96d6e2', brightWhite: '#f0f3fa',
-};
-
-const DARCULA_TERMINAL_THEME = {
-  background: '#2b2b2b', foreground: '#a9b7c6', cursor: '#bbbbbb', selectionBackground: '#21428399',
-  black: '#555555', red: '#ff6b68', green: '#a8c023', yellow: '#d6bf55', blue: '#5394ec',
-  magenta: '#ae8abe', cyan: '#299999', white: '#bbbbbb', brightBlack: '#787878',
-  brightRed: '#ff8785', brightGreen: '#bdd74a', brightYellow: '#ffc66d', brightBlue: '#589df6',
-  brightMagenta: '#c3a3d2', brightCyan: '#3dbcbc', brightWhite: '#ffffff',
-};
-
-const MATERIAL_TERMINAL_THEME = {
-  background: '#263238', foreground: '#eeffff', cursor: '#ffcc00', selectionBackground: '#546e7a66',
-  black: '#546e7a', red: '#f07178', green: '#c3e88d', yellow: '#ffcb6b', blue: '#82aaff',
-  magenta: '#c792ea', cyan: '#89ddff', white: '#b0bec5', brightBlack: '#78909c',
-  brightRed: '#ff5370', brightGreen: '#d1f0a5', brightYellow: '#ffe08a', brightBlue: '#a1bfff',
-  brightMagenta: '#dab4f2', brightCyan: '#a9e8ff', brightWhite: '#ffffff',
-};
-
-const MONOKAI_TERMINAL_THEME = {
-  background: '#272822', foreground: '#f8f8f2', cursor: '#f8f8f0', selectionBackground: '#49483e',
-  black: '#75715e', red: '#f92672', green: '#a6e22e', yellow: '#e6db74', blue: '#66d9ef',
-  magenta: '#ae81ff', cyan: '#a1efe4', white: '#cfcfc2', brightBlack: '#8f8b77',
-  brightRed: '#ff5c93', brightGreen: '#bdeb4f', brightYellow: '#f4ea9a', brightBlue: '#8fe3f5',
-  brightMagenta: '#c4a5ff', brightCyan: '#bcf5ee', brightWhite: '#f9f8f5',
-};
-
-const MARIANA_TERMINAL_THEME = {
-  background: '#2e3842', foreground: '#d8dee9', cursor: '#f9ae58', selectionBackground: '#596673b3',
-  black: '#647382', red: '#ee6a6f', green: '#a3ce9e', yellow: '#fab763', blue: '#6699cc',
-  magenta: '#c594c5', cyan: '#5fb4b4', white: '#d8dee9', brightBlack: '#a6acb9',
-  brightRed: '#f58b8f', brightGreen: '#b9dcb5', brightYellow: '#fcc98a', brightBlue: '#86b1da',
-  brightMagenta: '#d6b0d6', brightCyan: '#7fc7c7', brightWhite: '#ffffff',
-};
-
-const BREAKERS_TERMINAL_THEME = {
-  background: '#fcfdfd', foreground: '#333333', cursor: '#449999', selectionBackground: '#d8dcdfb3',
-  black: '#333333', red: '#d63a44', green: '#4f8c48', yellow: '#b87a1f', blue: '#3f7fbf',
-  magenta: '#8f5288', cyan: '#2f8484', white: '#6b6b6b', brightBlack: '#666666',
-  brightRed: '#b8222c', brightGreen: '#3e7d38', brightYellow: '#9a6410', brightBlue: '#2f69a5',
-  brightMagenta: '#774471', brightCyan: '#236b6b', brightWhite: '#333333',
-};
-
-const SOLARIZED_DARK_TERMINAL_THEME = {
-  background: '#042029', foreground: '#839496', cursor: '#819090', selectionBackground: '#124455',
-  black: '#586e75', red: '#dc322f', green: '#859900', yellow: '#b58900', blue: '#268bd2',
-  magenta: '#d33682', cyan: '#2aa198', white: '#eee8d5', brightBlack: '#657b83',
-  brightRed: '#e8584f', brightGreen: '#9bb300', brightYellow: '#d0a000', brightBlue: '#4aa5e8',
-  brightMagenta: '#e0589a', brightCyan: '#3fbfb5', brightWhite: '#fdf6e3',
-};
-
-const SOLARIZED_LIGHT_TERMINAL_THEME = {
-  background: '#fdf6e3', foreground: '#586e75', cursor: '#073642', selectionBackground: '#d9d2b8',
-  black: '#073642', red: '#dc322f', green: '#6b7d00', yellow: '#9a7400', blue: '#1f78b6',
-  magenta: '#d33682', cyan: '#1f8a82', white: '#657b83', brightBlack: '#586e75',
-  brightRed: '#cb4b16', brightGreen: '#5a6b00', brightYellow: '#7d5e00', brightBlue: '#1a68a0',
-  brightMagenta: '#6c71c4', brightCyan: '#176b64', brightWhite: '#073642',
-};
-
-const COBALT_TERMINAL_THEME = {
-  background: '#002240', foreground: '#ffffff', cursor: '#ffffff', selectionBackground: '#b36539bf',
-  black: '#3b5f8a', red: '#ff628c', green: '#3ad900', yellow: '#ffdd00', blue: '#0088ff',
-  magenta: '#d08cff', cyan: '#5ce1e6', white: '#d6e4f5', brightBlack: '#6c8db5',
-  brightRed: '#ff8aa8', brightGreen: '#6ff03a', brightYellow: '#ffee80', brightBlue: '#4da8ff',
-  brightMagenta: '#e0b0ff', brightCyan: '#8cf0f3', brightWhite: '#ffffff',
-};
-
-const IDEA_CLASSIC_LIGHT_TERMINAL_THEME = {
-  background: '#ffffff', foreground: '#080808', cursor: '#000000', selectionBackground: '#a6d2ff',
-  black: '#000000', red: '#c7222d', green: '#4a9249', yellow: '#a46704', blue: '#2470b3',
-  magenta: '#7444d4', cyan: '#077a7f', white: '#6e6e6e', brightBlack: '#808080',
-  brightRed: '#db3b4b', brightGreen: '#369650', brightYellow: '#c27d04', brightBlue: '#3574f0',
-  brightMagenta: '#834df0', brightCyan: '#039ba1', brightWhite: '#080808',
-};
-
-const IDEA_LIGHT_TERMINAL_THEME = {
-  background: '#ffffff', foreground: '#080808', cursor: '#080808', selectionBackground: '#a6d2ff',
-  black: '#27282e', red: '#db3b4b', green: '#208a3c', yellow: '#a46704', blue: '#3369d6',
-  magenta: '#7444d4', cyan: '#077a7f', white: '#6c707e', brightBlack: '#818594',
-  brightRed: '#ad2b38', brightGreen: '#1f7536', brightYellow: '#8a5600', brightBlue: '#315fbd',
-  brightMagenta: '#643cb8', brightCyan: '#096a6e', brightWhite: '#080808',
-};
-
-const IDEA_DARK_TERMINAL_THEME = {
-  background: '#1e1f22', foreground: '#bcbec4', cursor: '#ced0d6', selectionBackground: '#2e436e',
-  black: '#4e5157', red: '#db5c5c', green: '#5fad65', yellow: '#f2c55c', blue: '#548af7',
-  magenta: '#a571e6', cyan: '#42b1a4', white: '#bcbec4', brightBlack: '#6f737a',
-  brightRed: '#e37774', brightGreen: '#73bd79', brightYellow: '#f5d273', brightBlue: '#6b9bfa',
-  brightMagenta: '#b589ec', brightCyan: '#60c0b5', brightWhite: '#dfe1e5',
-};
-
-const IDEA_CONTRAST_TERMINAL_THEME = {
-  background: '#131314', foreground: '#ffffff', cursor: '#ffffff', selectionBackground: '#3333ff',
-  black: '#808080', red: '#fa3232', green: '#54b33e', yellow: '#ffbf66', blue: '#33ccff',
-  magenta: '#ff96ff', cyan: '#37cccc', white: '#ffffff', brightBlack: '#b3b3b3',
-  brightRed: '#ff5a5a', brightGreen: '#6fd458', brightYellow: '#ffd08a', brightBlue: '#66d9ff',
-  brightMagenta: '#ffb3ff', brightCyan: '#5fe0e0', brightWhite: '#ffffff',
-};
-
-const KIRO_DARK_TERMINAL_THEME = {
-  background: '#211d25', foreground: '#f2f1f4', cursor: '#b080ff', selectionBackground: '#b080ff40',
-  black: '#4a464f', red: '#ff8080', green: '#80ffb5', yellow: '#fff2b3', blue: '#8dc8fb',
-  magenta: '#8e47ff', cyan: '#80f4ff', white: '#d0cdd6', brightBlack: '#938f9b',
-  brightRed: '#ffa3a3', brightGreen: '#a3ffc9', brightYellow: '#fff7cc', brightBlue: '#a9d9fc',
-  brightMagenta: '#b080ff', brightCyan: '#a3f8ff', brightWhite: '#ffffff',
-};
-
-const KIRO_LIGHT_TERMINAL_THEME = {
-  background: '#f2f1f4', foreground: '#352f3d', cursor: '#7138cc', selectionBackground: '#7138cc33',
-  black: '#352f3d', red: '#993333', green: '#367c53', yellow: '#a38400', blue: '#2d6a9f',
-  magenta: '#8e47ff', cyan: '#0a7f8a', white: '#6b6573', brightBlack: '#938f9b',
-  brightRed: '#7a2626', brightGreen: '#2a6342', brightYellow: '#806800', brightBlue: '#235480',
-  brightMagenta: '#7138cc', brightCyan: '#086772', brightWhite: '#352f3d',
-};
-
-// One Dark：色值取自 Atom 编辑器的 One Dark 主题（MIT），亮色取自 One Dark Pro 的终端配色
-const ONE_DARK_TERMINAL_THEME = {
-  background: '#282c34', foreground: '#abb2bf', cursor: '#528bff', selectionBackground: '#528bff40',
-  black: '#3f4451', red: '#e06c75', green: '#98c379', yellow: '#e5c07b', blue: '#61afef',
-  magenta: '#c678dd', cyan: '#56b6c2', white: '#d7dae0', brightBlack: '#7f848e',
-  brightRed: '#ff7b86', brightGreen: '#b1e18b', brightYellow: '#efb074', brightBlue: '#67cdff',
-  brightMagenta: '#e48bff', brightCyan: '#63d4e0', brightWhite: '#ffffff',
-};
-
-const TERMINAL_THEMES: Record<ThemeId, typeof DARK_TERMINAL_THEME> = {
-  light: LIGHT_TERMINAL_THEME,
-  dark: DARK_TERMINAL_THEME,
-  bean: BEAN_TERMINAL_THEME,
-  parchment: PARCHMENT_TERMINAL_THEME,
-  dusk: DUSK_TERMINAL_THEME,
-  nord: NORD_TERMINAL_THEME,
-  lavender: LAVENDER_TERMINAL_THEME,
-  mist: MIST_TERMINAL_THEME,
-  forest: FOREST_TERMINAL_THEME,
-  ink: INK_TERMINAL_THEME,
-  darcula: DARCULA_TERMINAL_THEME,
-  material: MATERIAL_TERMINAL_THEME,
-  monokai: MONOKAI_TERMINAL_THEME,
-  mariana: MARIANA_TERMINAL_THEME,
-  breakers: BREAKERS_TERMINAL_THEME,
-  'solarized-dark': SOLARIZED_DARK_TERMINAL_THEME,
-  'solarized-light': SOLARIZED_LIGHT_TERMINAL_THEME,
-  cobalt: COBALT_TERMINAL_THEME,
-  'idea-classic-light': IDEA_CLASSIC_LIGHT_TERMINAL_THEME,
-  'idea-light': IDEA_LIGHT_TERMINAL_THEME,
-  'idea-dark': IDEA_DARK_TERMINAL_THEME,
-  'idea-contrast': IDEA_CONTRAST_TERMINAL_THEME,
-  'kiro-dark': KIRO_DARK_TERMINAL_THEME,
-  'kiro-light': KIRO_LIGHT_TERMINAL_THEME,
-  'one-dark': ONE_DARK_TERMINAL_THEME,
-};
-
-/**
- * 净化终端数据流中的伪光标泄露：
- * Windows ConPTY 在将后台渲染缓冲区切片推送到客户端时，常因 60Hz 定时器边界，
- * 在局部擦除或星空粒子重绘后（如 \x1b[9;1H）、输出目标输入行光标（\x1b[11;3H）之前，
- * 误插 \x1b[?25h（即刻显示光标）。这会导致光标在输入框各处高频横移乱跳。
- * 此处移除无字符紧随定位的光标开启指令，保持隐藏状态直至真正定位到用户输入行。
- */
-export function sanitizeTerminalData(data: string): string {
-  let res = data.replace(/\x1b\[\?25l(\x1b\[\d+;\d+H)\x1b\[\?25h/g, '\x1b[?25l$1');
-  res = res.replace(/(\x1b\[\d+;\d+H)\x1b\[\?25h(?=\s*\x1b\[0\s*q|\s*\x1b\[\?2026l)/g, '$1');
-  return res;
-}
-
-/**
- * xterm 5 的 Viewport 在构造器（setTimeout）与 reset()（requestAnimationFrame）中排入了
- * 不可取消的 syncScrollArea / _innerRefresh 回调；term.dispose() 清空渲染器后若回调再触发，
- * 读取 _renderService.dimensions 会抛出 TypeError。销毁前先短路回调并取消挂起刷新帧。
- */
-export function disposeTerminalSafely(term: Terminal): void {
-  try {
-    const viewport = (term as unknown as {
-      _core?: {
-        viewport?: {
-          syncScrollArea?: () => void;
-          _innerRefresh?: () => void;
-          _refreshAnimationFrame?: number | null;
-        };
-      };
-    })._core?.viewport;
-    if (viewport) {
-      if (typeof viewport._refreshAnimationFrame === 'number') {
-        cancelAnimationFrame(viewport._refreshAnimationFrame);
-        viewport._refreshAnimationFrame = null;
-      }
-      viewport.syncScrollArea = () => {};
-      viewport._innerRefresh = () => {};
-    }
-  } catch {
-    // ignore
-  }
-  try {
-    term.dispose();
-  } catch {
-    // ignore
-  }
-}
-
-function resolveXtermTheme(theme: ThemeId, transparentBackground: boolean) {
-  const base = TERMINAL_THEMES[theme];
-  return transparentBackground ? { ...base, background: 'rgba(0, 0, 0, 0)' } : base;
-}
 
 export const TerminalViewport = React.memo(forwardRef<TerminalViewportRef, TerminalViewportProps>(({
   theme,
@@ -609,9 +96,12 @@ export const TerminalViewport = React.memo(forwardRef<TerminalViewportRef, Termi
   hidden = false,
   emptyState,
   onPreviewFile,
+  onQueuedPromptBlocked,
 }, ref) => {
   const onPreviewFileRef = useRef(onPreviewFile);
   onPreviewFileRef.current = onPreviewFile;
+  const onQueuedPromptBlockedRef = useRef(onQueuedPromptBlocked);
+  onQueuedPromptBlockedRef.current = onQueuedPromptBlocked;
   const containerRef = useRef<HTMLDivElement>(null);
   const linkClickRef = useRef(linkClick);
   linkClickRef.current = linkClick;
@@ -631,13 +121,10 @@ export const TerminalViewport = React.memo(forwardRef<TerminalViewportRef, Termi
     });
   }, [theme, transparentBackground]);
 
-  // 搜索栏状态
-  const [isSearchOpen, setIsSearchOpen] = useState(false);
-  const [searchQuery, setSearchQuery] = useState('');
-  const [matchCase, setMatchCase] = useState(false);
-  const [useRegex, setUseRegex] = useState(false);
-  const [searchResult, setSearchResult] = useState<{ index: number; count: number } | null>(null);
-  const [searchInvalid, setSearchInvalid] = useState(false);
+  const {
+    isSearchOpen, setIsSearchOpen, searchQuery, matchCase, useRegex, setSearchResult, searchResultText,
+    handleSearchChange, handleToggleMatchCase, handleToggleRegex, handleFindNext, handleFindPrevious, handleCloseSearch,
+  } = useTerminalSearch(instancesRef, activeTaskId);
   // 复制成功的短提示；上翻时「回到底部」按钮及是否有新输出
   const [notice, setNotice] = useState<string | null>(null);
   const noticeTimerRef = useRef<number | null>(null);
@@ -684,6 +171,9 @@ export const TerminalViewport = React.memo(forwardRef<TerminalViewportRef, Termi
   tasksRef.current = tasks;
   const activeTaskIdRef = useRef(activeTaskId);
   activeTaskIdRef.current = activeTaskId;
+  const { pendingPromptsRef, cancelQueuedPrompt, noteQueuedPromptOutput, queuePromptOnReady, sendPromptToTask } = useQueuedPrompts({
+    instancesRef, tasksRef, activeTaskIdRef, hiddenRef, onQueuedPromptBlockedRef,
+  });
 
   // 点过顶栏、侧栏按钮后焦点留在按钮上，直接打字进不了终端：此时按下可输入字符就把焦点交还当前终端。
   // 空格和回车留给按钮本身；有弹窗或菜单打开、焦点在输入框时不干预。
@@ -739,94 +229,6 @@ export const TerminalViewport = React.memo(forwardRef<TerminalViewportRef, Termi
     };
   }, []);
 
-  // 搜索栏跨任务共用：切换任务时清掉旧终端的高亮，并在新终端重新搜索当前关键字
-  const prevSearchTaskRef = useRef<string | null>(activeTaskId);
-  useEffect(() => {
-    const prev = prevSearchTaskRef.current;
-    prevSearchTaskRef.current = activeTaskId;
-    if (prev === activeTaskId) return;
-    if (prev) instancesRef.current.get(prev)?.searchAddon.clearDecorations();
-    setSearchResult(null);
-    setSearchInvalid(false);
-    if (isSearchOpen && searchQuery.trim() && activeTaskId) {
-      runSearch('next', searchQuery, matchCase, useRegex, false, activeTaskId);
-    }
-  }, [activeTaskId]);
-
-  const getActiveSearchAddon = () => {
-    if (!activeTaskId) return null;
-    return instancesRef.current.get(activeTaskId)?.searchAddon || null;
-  };
-
-  // 统一执行搜索：带高亮与匹配计数；正则输入到一半不合法时不抛错，只提示。
-  const runSearch = (
-    direction: 'next' | 'previous',
-    query: string,
-    caseSensitive: boolean,
-    regex: boolean,
-    incremental: boolean,
-    taskId: string | null = activeTaskId,
-  ) => {
-    const searchAddon = taskId ? instancesRef.current.get(taskId)?.searchAddon : null;
-    if (!searchAddon) return;
-    if (!query.trim()) {
-      searchAddon.clearDecorations();
-      setSearchResult(null);
-      setSearchInvalid(false);
-      return;
-    }
-    try {
-      const options = { caseSensitive, regex, incremental, decorations: SEARCH_DECORATIONS };
-      const found = direction === 'next' ? searchAddon.findNext(query, options) : searchAddon.findPrevious(query, options);
-      setSearchInvalid(false);
-      if (!found) setSearchResult({ index: -1, count: 0 });
-    } catch {
-      searchAddon.clearDecorations();
-      setSearchInvalid(true);
-      setSearchResult(null);
-    }
-  };
-
-  const searchResultText = searchInvalid
-    ? t('正则无效')
-    : searchResult
-      ? searchResult.count === 0 ? t('无结果') : searchResult.index >= 0 ? `${searchResult.index + 1}/${searchResult.count}` : `${searchResult.count}+`
-      : '';
-
-  const handleSearchChange = (query: string) => {
-    setSearchQuery(query);
-    runSearch('next', query, matchCase, useRegex, true);
-  };
-
-  const handleToggleMatchCase = () => {
-    const next = !matchCase;
-    setMatchCase(next);
-    runSearch('next', searchQuery, next, useRegex, true);
-  };
-
-  const handleToggleRegex = () => {
-    const next = !useRegex;
-    setUseRegex(next);
-    runSearch('next', searchQuery, matchCase, next, true);
-  };
-
-  const handleFindNext = () => runSearch('next', searchQuery, matchCase, useRegex, false);
-
-  const handleFindPrevious = () => runSearch('previous', searchQuery, matchCase, useRegex, false);
-
-  const handleCloseSearch = () => {
-    const searchAddon = getActiveSearchAddon();
-    searchAddon?.clearDecorations();
-    setIsSearchOpen(false);
-    setSearchResult(null);
-    setSearchInvalid(false);
-    if (activeTaskId) {
-      const term = instancesRef.current.get(activeTaskId)?.term;
-      // 搜索用选区标记当前匹配；不清掉的话，之后第一次 Ctrl+C 会被当成复制而吞掉中断信号
-      term?.clearSelection();
-      term?.focus();
-    }
-  };
 
   // 清理指定终端屏幕与主进程缓冲区，避免快捷键使用过期的活动任务 ID。
   const clearTerminal = (taskId: string) => {
@@ -931,78 +333,6 @@ export const TerminalViewport = React.memo(forwardRef<TerminalViewportRef, Termi
     return submitted === true;
   };
 
-  const pendingPromptsRef = useRef<Map<string, {
-    prompt: string;
-    sawOutput: boolean;
-    seenInTasks: boolean;
-    queuedAt: number;
-    baselineInputVersion: number | null;
-    quietTimer: number | null;
-    maxTimer: number | null;
-  }>>(new Map());
-
-  const cancelQueuedPrompt = (taskId: string) => {
-    const pending = pendingPromptsRef.current.get(taskId);
-    if (!pending) return;
-    if (pending.quietTimer !== null) window.clearTimeout(pending.quietTimer);
-    if (pending.maxTimer !== null) window.clearTimeout(pending.maxTimer);
-    pendingPromptsRef.current.delete(taskId);
-  };
-
-  const flushQueuedPrompt = async (taskId: string) => {
-    const pending = pendingPromptsRef.current.get(taskId);
-    if (!pending) return;
-    cancelQueuedPrompt(taskId);
-    const instance = instancesRef.current.get(taskId);
-    if (!instance) return;
-    if (pending.baselineInputVersion !== null && instance.inputVersion !== pending.baselineInputVersion) return;
-    const inputVersion = ++instance.inputVersion;
-    const input = instance.term.modes.bracketedPasteMode ? `\x1b[200~${pending.prompt}\x1b[201~` : pending.prompt;
-    if (await writePty(taskId, input) !== true) return;
-    await new Promise<void>((resolve) => window.setTimeout(resolve, 250));
-    if (instancesRef.current.get(taskId) !== instance || instance.inputVersion !== inputVersion) return;
-    await writePty(taskId, '\r');
-    if (activeTaskIdRef.current === taskId && !hiddenRef.current) instance.term.focus();
-  };
-
-  const noteQueuedPromptOutput = (taskId: string, data: string) => {
-    if (pendingPromptsRef.current.size === 0) return;
-    const pending = pendingPromptsRef.current.get(taskId);
-    if (!pending) return;
-    // 只采样前 512 字符判断是否含可见输出，避免对 64 KB 大块 PTY 输出做全量正则替换
-    const sample = data.length > 512 ? data.slice(0, 512) : data;
-    if (!hasVisibleOutput(sample)) return;
-    const instance = instancesRef.current.get(taskId);
-    if (pending.baselineInputVersion === null && instance) {
-      pending.baselineInputVersion = instance.inputVersion;
-    }
-    pending.sawOutput = true;
-    if (pending.quietTimer !== null) window.clearTimeout(pending.quietTimer);
-    pending.quietTimer = window.setTimeout(() => { void flushQueuedPrompt(taskId); }, 1800);
-  };
-
-  const queuePromptOnReady = (taskId: string, prompt: string) => {
-    const trimmed = prompt.trim();
-    if (!taskId || !trimmed) return;
-    cancelQueuedPrompt(taskId);
-    const instance = instancesRef.current.get(taskId);
-    const entry = {
-      prompt: trimmed,
-      sawOutput: false,
-      seenInTasks: tasksRef.current.some((item) => item.id === taskId),
-      queuedAt: Date.now(),
-      baselineInputVersion: instance ? instance.inputVersion : null,
-      quietTimer: null as number | null,
-      maxTimer: null as number | null,
-    };
-    entry.maxTimer = window.setTimeout(() => {
-      const current = pendingPromptsRef.current.get(taskId);
-      if (!current) return;
-      if (current.sawOutput) void flushQueuedPrompt(taskId);
-      else cancelQueuedPrompt(taskId);
-    }, 15_000);
-    pendingPromptsRef.current.set(taskId, entry);
-  };
 
   // 暴露给外层 Topbar 控制
   useImperativeHandle(ref, () => ({
@@ -1014,6 +344,7 @@ export const TerminalViewport = React.memo(forwardRef<TerminalViewportRef, Termi
     insertTextToActiveTerminal,
     runCommandInActiveTerminal,
     queuePromptOnReady,
+    sendPromptToTask,
   }));
 
   // 动态更新所有已有终端的字体大小、行高与光标样式，实时触发自适应排版
@@ -1879,7 +1210,7 @@ export const TerminalViewport = React.memo(forwardRef<TerminalViewportRef, Termi
       )}
       {/* 没有可显示的活动任务时（含任务都在隐藏分组、或未选中任何任务）显示启动引导，避免中间空白 */}
       {!tasks.some((task) => task.id === activeTaskId) && (
-        <div className="absolute inset-0 flex flex-col items-center justify-center overflow-y-auto p-6 select-none">
+        <div className="absolute inset-0 flex flex-col items-center justify-center overflow-y-auto overflow-x-hidden p-6 select-none">
           {emptyState || <p className="text-sm text-fg-faint">{t('暂无运行中的 CLI 任务')}</p>}
         </div>
       )}

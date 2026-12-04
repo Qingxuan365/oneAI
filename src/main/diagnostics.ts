@@ -2,10 +2,12 @@ import { app, ipcMain, BrowserWindow } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import { Worker } from 'node:worker_threads';
+import { StallProfiler } from './stall-profiler';
 
 /**
  * 卡顿诊断日志：记录主进程事件循环阻塞、耗时过长的 IPC 处理（同步部分）以及渲染进程无响应 / 崩溃，
  * 写入 userData/logs/oneai-diag.log（超过 1 MB 时轮转为 .old），用于定位偶现的整窗「未响应」。
+ * 阻塞较长时由 stall-profiler 附上阻塞时段内最耗时的函数，并在同目录保存 stall-*.cpuprofile。
  */
 const MAX_LOG_BYTES = 1024 * 1024;
 const SLOW_IPC_MS = 100;
@@ -56,12 +58,15 @@ export function startDiagnostics(): void {
       try { listener(...args); } finally { track(channel, startedAt); }
     })) as typeof ipcMain.on;
 
+  const profiler = new StallProfiler(path.dirname(getLogFile()), write);
+  void profiler.start();
   let expected = Date.now() + LAG_CHECK_MS;
   setInterval(() => {
     const now = Date.now();
     const lag = now - expected;
     expected = now + LAG_CHECK_MS;
     if (lag >= LAG_REPORT_MS) write(`[event-loop] main thread blocked ~${lag}ms; recent ipc: ${recentIpc.join(' ')}`);
+    void profiler.tick(lag);
   }, LAG_CHECK_MS).unref();
 
   write(`[start] OneAI ${app.getVersion()} pid=${process.pid}`);

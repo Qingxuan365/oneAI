@@ -23,7 +23,7 @@ interface InlineQuotaTextProps {
 
 type Tone = 'warn' | 'bad' | 'plain';
 const TONE_TEXT: Record<Tone, string> = { warn: 'text-warning', bad: 'text-danger', plain: 'text-fg' };
-const TONE_FILL: Record<Tone, string> = { warn: 'bg-warning', bad: 'bg-danger', plain: 'bg-fg-muted' };
+const TONE_FILL: Record<Tone, string> = { warn: 'bg-warning', bad: 'bg-danger', plain: 'bg-accent' };
 const FIVE_HOUR_LABEL = '5h limit:';
 const WEEKLY_LABEL = 'Weekly limit:';
 const resetTimeFormatter = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
@@ -39,6 +39,14 @@ function formatQuotaReset(resetAt: number | undefined, weekly: boolean): string 
     : t('resets {time}', { time });
 }
 
+// 额度剩余配色：< 5% 红色，< 20% 黄色，其余正文色；状态栏只在越过阈值时才出现颜色
+function quotaTone(remaining: number | null): Tone {
+  if (remaining === null) return 'plain';
+  if (remaining < 5) return 'bad';
+  if (remaining < 20) return 'warn';
+  return 'plain';
+}
+
 // 上下文占用百分比配色：>= 85 红色，65-84 黄色，< 65 正文色
 function ctxTone(pct?: number): Tone {
   if (pct === undefined) return 'plain';
@@ -47,7 +55,7 @@ function ctxTone(pct?: number): Tone {
   return 'plain';
 }
 
-/** 额度填剩余比例，上下文填占用比例。未知时只画轨道。 */
+/** 额度填剩余比例，上下文填占用比例。参照 macOS 进度条画成圆角细条；未知时只画轨道。 */
 const UsageBar = ({ value, tone = 'plain', label }: { value: number | null; tone?: Tone; label: string }) => (
   <span
     role="progressbar"
@@ -55,25 +63,13 @@ const UsageBar = ({ value, tone = 'plain', label }: { value: number | null; tone
     aria-valuemin={0}
     aria-valuemax={100}
     aria-valuenow={value ?? undefined}
-    className="quota-bar quota-terminal-bar inline-flex w-20 shrink-0 items-center align-middle"
+    className="quota-bar inline-flex w-16 shrink-0 items-center align-middle"
   >
-    <span aria-hidden="true" className="text-fg-subtle">[</span>
-    <span aria-hidden="true" className="quota-terminal-track relative h-3.5 flex-1 overflow-hidden">
-      {value !== null && <span className={`absolute inset-y-0 left-0 ${TONE_FILL[tone]}`} style={{ width: `${Math.max(0, Math.min(100, value))}%` }} />}
+    <span aria-hidden="true" className="quota-track relative h-1 flex-1 overflow-hidden rounded-full bg-fg-faint/25">
+      {value !== null && <span className={`absolute inset-y-0 left-0 rounded-full ${TONE_FILL[tone]}`} style={{ width: `${Math.max(0, Math.min(100, value))}%` }} />}
     </span>
-    <span aria-hidden="true" className="text-fg-subtle">]</span>
   </span>
 );
-
-// 推理思考等级（low | medium | high | xhigh | max）配色
-function effortColor(effort: string): string {
-  const eff = effort.toLowerCase();
-  if (eff === 'low') return 'text-accent bg-accent/10 border-accent/30';
-  if (eff === 'medium') return 'text-success bg-success/10 border-success/30';
-  if (eff === 'high') return 'text-warning bg-warning/10 border-warning/30';
-  if (eff === 'xhigh' || eff === 'max') return 'text-violet bg-violet/10 border-violet/30';
-  return 'text-fg-muted bg-fg-faint/10 border-line-strong';
-}
 
 function formatTokens(n: number): string {
   if (n >= 1e9) return `${(n / 1e9).toFixed(1)}B`;
@@ -139,7 +135,7 @@ export const InlineQuotaText: React.FC<InlineQuotaTextProps> = React.memo(({ quo
   if (!quota) {
     if (row === 'usage') return null;
     return (
-      <div className="flex items-center gap-3 font-mono text-ui text-fg-faint">
+      <div className="flex items-center gap-3 text-ui tabular-nums text-fg-faint">
         {modelButton}
         <span>{t(FIVE_HOUR_LABEL)} --</span>
         <span>{t(WEEKLY_LABEL)} --</span>
@@ -154,7 +150,7 @@ export const InlineQuotaText: React.FC<InlineQuotaTextProps> = React.memo(({ quo
     return (
       <div className="flex items-center gap-2 text-ui text-fg-faint">
         {modelButton}
-        <span className="rounded border border-line-strong bg-muted px-1.5 py-0.5 text-ui text-fg-muted">{quota.cliName}</span>
+        <span className="rounded-full bg-muted px-2 py-0.5 text-2xs text-fg-muted">{quota.cliName}</span>
         <span className="quota-detail">{quota.message || t('未检测到本地 CLI 或配置')}</span>
         {refreshButton(t('刷新 {name} 状态', { name: quota.cliName }))}
       </div>
@@ -181,9 +177,9 @@ export const InlineQuotaText: React.FC<InlineQuotaTextProps> = React.memo(({ quo
   const ctxTitle = ctxDetail ? `${sessionLabel} · ${ctxDetail}${quota.ctxEstimated ? ` · ${t('按最近请求估算')}` : ''}` : missingUsageTitle;
   const ctxNode = (hasCtx || showMissingUsage) && (
     <span className="quota-ctx flex items-center gap-1.5 whitespace-nowrap" title={ctxTitle}>
-      <span className="text-fg-subtle">Ctx: </span>
+      <span className="text-fg-faint">Ctx: </span>
       {quota.ctxPercent !== undefined && <UsageBar value={quota.ctxPercent} tone={ctxTone(quota.ctxPercent)} label={t('上下文占用')} />}
-      <span className={hasCtx ? TONE_TEXT[ctxTone(quota.ctxPercent)] : 'text-fg-faint'}>{ctxValue}</span>
+      <span className={hasCtx ? `font-medium ${TONE_TEXT[ctxTone(quota.ctxPercent)]}` : 'text-fg-faint'}>{ctxValue}</span>
     </span>
   );
 
@@ -247,21 +243,21 @@ export const InlineQuotaText: React.FC<InlineQuotaTextProps> = React.memo(({ quo
 
     // 最近活跃会话的累计用量；空间不足时先将明细折为总计，再整段由 .quota-usage 收起
     return (
-      <div className="quota-usage flex items-center gap-5 whitespace-nowrap font-mono text-ui text-fg-muted">
+      <div className="quota-usage flex items-center gap-5 whitespace-nowrap text-ui tabular-nums text-fg-subtle">
         {/* 数据不属于当前任务时的来源标签，随整行一起收起，不单独隐藏，避免把别的会话用量误当成当前任务 */}
         {quota.sessionScope === 'latest' && <span lang="en" className="text-warning" title={sessionLabel}>{t('最近', undefined, 'en')}</span>}
         {(hasTokens || showMissingUsage) && (
           <span title={tokensTitle}>
-            <span className="text-fg-subtle">Tokens: </span>
+            <span className="text-fg-faint">Tokens: </span>
             {hasBreakdown ? (
               <>
                 <span className="quota-tokens-breakdown">
-                  in <span className="text-fg">{formatTokens(quota.tokenInput ?? 0)}</span>, out <span className="text-fg">{formatTokens(quota.tokenOutput ?? 0)}</span>, cache <span className="text-fg">{formatTokens(quota.tokenCache ?? 0)}</span>
+                  in <span className="text-fg-muted">{formatTokens(quota.tokenInput ?? 0)}</span>, out <span className="text-fg-muted">{formatTokens(quota.tokenOutput ?? 0)}</span>, cache <span className="text-fg-muted">{formatTokens(quota.tokenCache ?? 0)}</span>
                 </span>
-                <span className="quota-tokens-compact text-fg" aria-hidden="true">{formatTokens(totalTokens)}</span>
+                <span className="quota-tokens-compact text-fg-muted" aria-hidden="true">{formatTokens(totalTokens)}</span>
               </>
             ) : hasTokens ? (
-              <span className="text-fg">{formatTokens(quota.tokens!)}</span>
+              <span className="text-fg-muted">{formatTokens(quota.tokens!)}</span>
             ) : (
               <>
                 <span className="quota-tokens-breakdown text-fg-faint">in --, out --, cache --</span>
@@ -272,14 +268,14 @@ export const InlineQuotaText: React.FC<InlineQuotaTextProps> = React.memo(({ quo
         )}
         {(hasCache || showMissingUsage) && (
           <span title={hasCache ? t('{session}缓存命中率：{percent}%', { session: sessionLabel, percent: quota.cacheHitPercent! }) : missingUsageTitle}>
-            <span className="text-fg-subtle">Cache: </span>
-            <span className={hasCache ? 'text-fg' : 'text-fg-faint'}>{hasCache ? `${quota.cacheHitPercent}%` : '--'}</span>
+            <span className="text-fg-faint">Cache: </span>
+            <span className={hasCache ? 'text-fg-muted' : 'text-fg-faint'}>{hasCache ? `${quota.cacheHitPercent}%` : '--'}</span>
           </span>
         )}
         {hasCost && (
           <span title={t('{session}累计费用（美元）', { session: sessionLabel })}>
-            <span className="text-fg-subtle">Cost: </span>
-            <span className="text-fg">${quota.costUsd!.toFixed(2)}</span>
+            <span className="text-fg-faint">Cost: </span>
+            <span className="font-medium text-fg">${quota.costUsd!.toFixed(2)}</span>
           </span>
         )}
         {ctxNode}
@@ -299,16 +295,16 @@ export const InlineQuotaText: React.FC<InlineQuotaTextProps> = React.memo(({ quo
   ].join(' · ');
 
   return (
-    <div className="quota-limits flex items-center gap-5 font-mono text-ui text-fg-muted" title={modelTitle}>
+    <div className="quota-limits flex items-center gap-5 text-ui tabular-nums text-fg-muted" title={modelTitle}>
       {/* 空间不足时先截断模型名，给额度留出完整的显示宽度。 */}
       {(quota.model || modelButton) && (
         <span className="quota-model-info flex min-w-0 items-center gap-1.5">
           {modelButton || <span className="quota-model truncate">
-            <span className="text-fg-subtle">Model: </span>
+            <span className="text-fg-faint">Model: </span>
             <span className="text-fg">{quota.model}</span>
           </span>}
           {quota.effort && (
-            <span className={`quota-model-effort shrink-0 rounded border px-1.5 py-px text-ui lowercase tracking-wider ${effortColor(quota.effort)}`}>
+            <span className="quota-model-effort shrink-0 rounded-full bg-muted px-2 py-px text-2xs lowercase text-fg-muted">
               {quota.effort}
             </span>
           )}
@@ -320,20 +316,20 @@ export const InlineQuotaText: React.FC<InlineQuotaTextProps> = React.memo(({ quo
         const resetTooltip = resetLabel ?? (reset !== '--' ? reset : undefined);
         return (
           <span key={label} className="quota-window flex shrink-0 items-center gap-1.5 whitespace-nowrap" title={t('{label} 额度剩余 {percent}{reset}', { label, percent: remaining === null ? t('未知') : `${remaining}%`, reset: resetTooltip ? t('，{reset}', { reset: resetTooltip }) : '' })}>
-            <span className="text-fg-subtle">
+            <span className="text-fg-faint">
               <span className="quota-window-label">{t(title)}</span>
               <span className="quota-window-short">{label}:</span>
             </span>
-            <UsageBar value={remaining} label={t(title)} />
-            <span className={remaining === null ? 'text-fg-faint' : 'text-fg'}>{remaining === null ? '--' : t('{percent}% left', { percent: remaining })}</span>
-            {resetLabel && <span className="quota-reset text-fg-subtle">({resetLabel})</span>}
+            <UsageBar value={remaining} tone={quotaTone(remaining)} label={t(title)} />
+            <span data-quota-tone={quotaTone(remaining)} className={remaining === null ? 'text-fg-faint' : `font-medium ${TONE_TEXT[quotaTone(remaining)]}`}>{remaining === null ? '--' : t('{percent}% left', { percent: remaining })}</span>
+            {resetLabel && <span className="quota-reset text-fg-faint">({resetLabel})</span>}
           </span>
         );
       })}
 
       {/* 额外辅助消息 */}
       {quota.message && (
-        <span className="quota-detail text-fg-subtle">{quota.message}</span>
+        <span className="quota-detail text-fg-faint">{quota.message}</span>
       )}
 
       {refreshButton(t('立即刷新 {name} 额度', { name: quota.cliName }))}
