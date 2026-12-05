@@ -2,9 +2,9 @@
 
 ### 项目脚本与批注
 
-在「新建项目 → 视频创作」选择 **Remotion 动画**或 **OpenChatCut 剪辑**。动画项目从 `script.md` 开始，也可运行 Remotion 脚手架。剪辑项目用 `edit-brief.md` 登记素材、目标规格和剪辑要求，顶栏「项目脚本 → OpenChatCut」可启动 Windows 默认位置的本地编辑器。使用编辑器「设置 → MCP」给任务中的 Agent 配好连接后，可提交时间线草稿。确认后把 MP4 导出到 OneAI 项目的 `out/`，用成片库和时间点批注复核。
+在「新建项目 → 视频创作」选择 **Remotion 动画**或 **OpenChatCut 剪辑**。动画项目从 `script.md` 开始，也可运行 Remotion 脚手架。剪辑项目用 `edit-brief.md` 登记素材、目标规格和剪辑要求，项目卡片上的「项目脚本 → OpenChatCut」可启动 Windows 默认位置的本地编辑器。使用编辑器「设置 → MCP」给任务中的 Agent 配好连接后，可提交时间线草稿。确认后把 MP4 导出到 OneAI 项目的 `out/`，用成片库和时间点批注复核。
 
-从顶栏打开「项目脚本」，可在新的系统终端任务里运行项目 `package.json` 中的脚本。也可以在项目根目录用 `oneai.json` 定义动作，例如 `{"actions":[{"label":"质检","command":"npm run qa"}]}`。Remotion 项目还可以打开 Studio、用本地 CLI 读取合成清单、渲染指定合成和导出指定帧。清单读取失败时可直接输入合成 ID。Studio 启动后可点任务行的本机端口打开。
+有可用脚本或 Remotion 动作时，侧栏项目卡片的图钉右边会显示「项目脚本」按钮。点击后可在新的系统终端任务里运行项目 `package.json` 中的脚本。也可以在项目根目录用 `oneai.json` 定义动作，例如 `{"actions":[{"label":"质检","command":"npm run qa"}]}`。Remotion 项目还可以打开 Studio、用本地 CLI 读取合成清单、渲染指定合成和导出指定帧。清单读取失败时可直接输入合成 ID。Studio 启动后可点任务行的本机端口打开。
 
 写作项目可在 Markdown 预览里选中文字后点「添加批注」。视频创作项目可暂停后点「添加批注」，也可在播放器获得焦点时按 `Ctrl + Shift + M`。视频批注记录时间点和当时的字幕。帧号从 0 开始，按检测到的固定帧率或手动填写的帧率计算。没有帧率时记录时间点。需要截图时，先勾选「打点时附上当前画面」。
 

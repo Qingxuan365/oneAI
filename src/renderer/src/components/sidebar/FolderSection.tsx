@@ -1,8 +1,9 @@
-import { ChevronRight, FileDiff, Folder, FolderOpen, FolderTree, Globe, GripVertical, Pin, Plus } from 'lucide-react';
+import { ChevronRight, FileDiff, Folder, FolderOpen, FolderTree, Globe, GripVertical, Pin, Plus, SquareTerminal } from 'lucide-react';
 import { FolderEntry, TaskSession } from '../../types';
 import { folderKey, folderName } from '../../workspaceState';
 import { localUrl } from '../../taskMeta';
 import { t } from '../../i18n';
+import { useProjectActionManifest } from '../../hooks/useProjectActions';
 import { TaskRow } from './TaskRow';
 import { FolderTaskPulses } from './FolderTaskPulses';
 import { BranchBadge } from './BranchBadge';
@@ -22,6 +23,9 @@ export function FolderSection({ folder, folderTasks, ctx }: FolderSectionProps) 
   const { draggedFolder, setDraggedFolder, folderDropTarget, setFolderDropTarget, folderDropPosition, setFolderDropPosition, draggedTask } = ctx.drag;
   const key = folderKey(folder.path);
   const name = folderName(folder.path);
+  const projectActions = useProjectActionManifest(ctx.onOpenProjectScripts ? folder.path : undefined);
+  const hasProjectScripts = Boolean(projectActions && (projectActions.actions.length > 0 || projectActions.remotion));
+  const compactActions = compactBranches && hasProjectScripts;
   const hasActiveChild = !isDashboardActive && folderTasks.some((task) => task.id === activeTaskId);
   const unreadCount = folderTasks.filter((task) => task.id !== activeTaskId && unreadTaskIds?.has(task.id)).length;
   const errorCount = folderTasks.filter((task) => task.status === 'error').length;
@@ -81,7 +85,7 @@ export function FolderSection({ folder, folderTasks, ctx }: FolderSectionProps) 
             : null;
           setMenu({ x: e.clientX, y: e.clientY, kind: 'folder', folderPath: folder.path });
         }}
-        data-folder-head className={`hud-item group flex items-center gap-0.5 rounded-lg pl-0.5 pr-1 text-ui transition-colors hover:bg-hover/50 ${hasActiveChild ? 'text-fg' : 'text-fg-muted'}`}
+        data-folder-head className={`hud-item group flex items-center gap-0.5 rounded-lg pl-0.5 pr-1 text-ui transition-colors hover:bg-hover/50 ${hasActiveChild ? 'text-fg' : 'text-fg-muted'} ${compactActions ? '[&>.icon-btn]:w-5' : ''}`}
       >
         <button type="button" draggable data-keep-focus
           onDragStart={(e) => {
@@ -99,7 +103,7 @@ export function FolderSection({ folder, folderTasks, ctx }: FolderSectionProps) 
             const neighbor = folders[index + (e.key === 'ArrowUp' ? -1 : 1)];
             if (neighbor) onReorderFolder(folder.path, neighbor.path);
           }}
-          className="flex h-12 w-5 shrink-0 cursor-grab items-center justify-center rounded-sm text-fg-faint opacity-0 transition-opacity hover:text-accent focus-visible:opacity-100 group-hover:opacity-60 active:cursor-grabbing"
+          className={`flex h-12 shrink-0 cursor-grab items-center justify-center rounded-sm text-fg-faint opacity-0 transition-opacity hover:text-accent focus-visible:opacity-100 group-hover:opacity-60 active:cursor-grabbing ${compactBranches ? 'w-3.5' : 'w-5'}`}
           title={t('拖动排序 {name}；或按 Alt + 上下方向键', { name })}
           aria-label={t('排序 {name}，按 Alt 加上下方向键移动', { name })}
         ><GripVertical size={14} /></button>
@@ -127,8 +131,8 @@ export function FolderSection({ folder, folderTasks, ctx }: FolderSectionProps) 
 ${folder.isExpanded ? t('折叠 {name}', { name }) : t('展开 {name}', { name })}`}
           className="flex h-12 min-w-0 flex-1 flex-col justify-center gap-0.5 rounded-sm text-left"
         >
-          <span className="flex min-w-0 items-center gap-2">
-            <span data-folder-title className="min-w-[3.5rem] truncate font-semibold text-fg">{name}</span>
+          <span className="flex w-full min-w-0 items-center gap-2 overflow-hidden">
+            <span data-folder-title className="min-w-[min(3.5rem,100%)] truncate font-semibold text-fg">{name}</span>
             {workflowOf && <WorkflowBadge workflow={workflowOf(folder.path)} />}
             <BranchBadge branch={gitBranches[key]} compact={compactBranches} />
           </span>
@@ -165,6 +169,18 @@ ${folder.isExpanded ? t('折叠 {name}', { name }) : t('展开 {name}', { name }
         >
           <Pin size={14} className={folder.pinned ? 'fill-current' : undefined} />
         </button>
+
+        {ctx.onOpenProjectScripts && hasProjectScripts && (
+          <button
+            type="button"
+            onClick={() => ctx.onOpenProjectScripts?.(folder.path)}
+            className="icon-btn h-7 w-6 rounded-lg enabled:hover:text-accent"
+            title={t('项目脚本')}
+            aria-label={t('项目脚本')}
+          >
+            <SquareTerminal size={14} aria-hidden="true" />
+          </button>
+        )}
 
         {/* 目录树：悬停或键盘聚焦时显示，点击在主区域打开该文件夹的目录树 */}
         {onOpenFolderTree && (

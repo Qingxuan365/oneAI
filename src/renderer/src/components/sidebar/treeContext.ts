@@ -42,6 +42,7 @@ export interface SidebarTreeContext {
   onToggleFolder: (folderPath: string) => void;
   /** 文件夹行悬停出现的目录树按钮：打开以该文件夹为根的目录树，再点同一文件夹则关闭 */
   onOpenFolderTree?: (folderPath: string) => void;
+  onOpenProjectScripts?: (folderPath: string) => void;
   /** 折叠窄条点文件夹：展开侧栏并展开、定位到该文件夹 */
   onRevealFolder?: (folderPath: string) => void;
   /** 侧栏较窄时分支徽标只显示图标，把宽度留给文件夹名 */

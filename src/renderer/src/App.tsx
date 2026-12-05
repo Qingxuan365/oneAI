@@ -124,7 +124,7 @@ export const App: React.FC = () => {
   } = useWorkspace();
   // 项目类型：手动设置优先，其余自动识别（Remotion 依赖 → 视频创作）
   const { workflowOf } = useProjectWorkflows(folders);
-  const [scriptProject, setScriptProject] = useState<{ cwd: string; folder: string } | null>(null);
+  const [scriptProject, setScriptProject] = useState<string | null>(null);
   // 待查看：后台任务输出停下或进程退出后，在侧栏标记，切换过去查看或重新开始运行后清除（不持久化）
   const [unreadTaskIds, setUnreadTaskIds] = useState<ReadonlySet<string>>(() => new Set());
   // 「待我处理」等待开始时间（任务 id → 时间戳）：用于按等待时长排序
@@ -736,7 +736,7 @@ export const App: React.FC = () => {
     if (!scriptProject) return false;
     const visibleCommand = btoa(Array.from(new TextEncoder().encode(command), (byte) => String.fromCharCode(byte)).join(''));
     const result = await handleCreateTask('terminal', label, `Write-Host ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${visibleCommand}')))\n${command}`,
-      scriptProject.cwd, undefined, undefined, false, scriptProject.folder);
+      scriptProject);
     if (!result.success) await notify(t('任务启动失败'), result.error || t('终端启动失败'));
     return result.success;
   };
@@ -1518,6 +1518,7 @@ ${entry.cwd}`,
         onSelectTask={handleSelectTaskFromSidebar}
         onToggleFolder={handleToggleFolder}
         onOpenFolderTree={handleOpenFolderTree}
+        onOpenProjectScripts={setScriptProject}
         onReorderFolder={reorderFolder}
         onToggleFolderPin={toggleFolderPin}
         workflowOf={workflowOf}
@@ -1560,8 +1561,6 @@ ${entry.cwd}`,
           emptyFolder={emptyFolder}
           accountName={activeTask?.accountId ? (settings.accounts.find((a) => a.id === activeTask.accountId)?.name ?? t('账号已删除')) : undefined}
           onOpenSearch={handleOpenSearch}
-          onOpenScripts={!isDashboardOpen && (activeTask || folders.some((folder) => folderKey(folder.path) === folderKey(workspacePath)))
-            ? () => setScriptProject({ cwd: activeTaskCwd, folder: workspacePath }) : undefined}
           onOpenArtifacts={!isDashboardOpen && artifactCwd ? artifacts.show : undefined}
           newArtifactCount={artifacts.count}
           reviewQueue={reviewDelivery.batches.length > 0 && <ReviewDeliveryQueue
@@ -1578,7 +1577,7 @@ ${entry.cwd}`,
           onExportLogs={handleExportLogs}
         />
 
-        {scriptProject && <ScriptActions key={scriptProject.cwd} cwd={scriptProject.cwd} onClose={() => setScriptProject(null)} onRun={handleRunProjectAction} />}
+        {scriptProject && <ScriptActions key={scriptProject} cwd={scriptProject} onClose={() => setScriptProject(null)} onRun={handleRunProjectAction} />}
         {artifacts.open && artifactCwd && <Suspense fallback={null}>
           <ArtifactShelf key={artifactCwd} cwd={artifactCwd} output={artifacts.output} scan={artifacts.scan}
             onChangeOutput={artifacts.changeOutput} onClose={artifacts.close}

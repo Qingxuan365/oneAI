@@ -79,6 +79,7 @@ export interface SidebarProps {
   onSelectTask: (taskId: string) => void;
   onToggleFolder: (folderPath: string) => void;
   onOpenFolderTree?: (folderPath: string) => void;
+  onOpenProjectScripts?: (folderPath: string) => void;
   onReorderFolder: (sourcePath: string, targetPath: string) => void;
   /** 置顶或取消置顶文件夹 */
   onToggleFolderPin: (folderPath: string) => void;
@@ -164,6 +165,7 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
   onSelectTask,
   onToggleFolder,
   onOpenFolderTree,
+  onOpenProjectScripts,
   onReorderFolder,
   onToggleFolderPin,
   workflowOf,
@@ -258,7 +260,7 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
     folders, isDashboardActive, activeTaskId, unreadTaskIds, summaries, taskModels, clockOffsetHours, taskOrder, gitBranches, gitChanges,
     worktreeStats, ports, onOpenUrl: openUrl,
     cliOf, accountOf, rename, drag, menu, setMenu, menuTriggerRef, openNewMenu,
-    onSelectTask, onCloseTask, onRenameTask, onReorderTask, onReorderFolder, onToggleFolderPin, onToggleFolder, onOpenFolderTree, workflowOf,
+    onSelectTask, onCloseTask, onRenameTask, onReorderTask, onReorderFolder, onToggleFolderPin, onToggleFolder, onOpenFolderTree, onOpenProjectScripts, workflowOf,
     onRevealFolder: revealFolder, compactBranches: isNarrow,
   };
   const contextMenu = (

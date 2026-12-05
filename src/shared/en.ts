@@ -1590,7 +1590,7 @@ export const EN: Record<string, string> = {
   '渲染合成': 'Render composition',
   '导出静帧': 'Export still',
   '写作项目中选中文字即可批注。视频项目中可在播放器获得焦点时按 Ctrl+Shift+M 打点。保存批注后可确认目标和提示词，并在「批注投递」查看进度和复核结果。': 'Select text to annotate a writing project. In a video project, focus the player and press Ctrl+Shift+M to mark a frame. Confirm the task and prompt, then follow progress and approve results in Review deliveries.',
-  '从顶栏运行项目脚本，每次在项目目录新开系统终端。Remotion 项目还可打开 Studio、渲染合成和导出静帧。': 'Run project scripts from the top bar in a new system terminal. Remotion projects can also open Studio, render compositions and export stills.',
+  '有可用脚本的项目会在侧栏图钉右边显示入口，脚本在项目目录的新系统终端中运行。Remotion 项目还可打开 Studio、渲染合成和导出静帧。': 'Projects with available scripts show a button to the right of the sidebar pin. Scripts run in a new system terminal in the project directory. Remotion projects can also open Studio, render compositions and export stills.',
   '批注已插入任务输入框，改前快照已保存。': 'Notes inserted and the original draft saved as a snapshot.',
   '批注已插入任务输入框，改前快照保存失败。': 'Notes inserted, but the original draft snapshot could not be saved.',
   '无法预览该版本。': 'This version could not be previewed.',
