@@ -18,6 +18,7 @@ import { useTaskRuntimeInfo } from '../hooks/useTaskRuntimeInfo';
 import { useSidebarMenu } from '../hooks/useSidebarMenu';
 import { usePersistentState } from '../hooks/usePersistentState';
 import type { SidebarTreeContext } from './sidebar/treeContext';
+import type { TaskModel } from '../taskModel';
 import type { ReviewOptions } from '../reviewPrompt';
 import { SidebarContextMenu } from './sidebar/SidebarContextMenu';
 import { CollapsedTaskStrip } from './sidebar/CollapsedTaskStrip';
@@ -43,10 +44,8 @@ export interface SidebarProps {
   gitChangesTick?: number;
   /** 任务行第二行：任务会话里最近一条用户消息；text 为 null 表示新会话，缺省表示尚未读到（仅 Claude / Codex / Kimi 任务显示这一行） */
   summaries?: Record<string, { text: string | null; costUsd?: number; sessionId?: string }>;
-  /** 各任务当前使用的模型名（任务 id → 模型） */
-  taskModels?: Record<string, string>;
-  /** 「新会话 · 时间」与品牌区提示语使用的时钟偏移（小时），与状态栏时钟一致 */
-  clockOffsetHours?: number;
+  /** 各任务当前的模型和推理等级 */
+  taskModels?: Record<string, TaskModel>;
   /** 工作时间段（HH:MM），驱动品牌区按时段切换的提示语 */
   workStartTime?: string;
   workEndTime?: string;
@@ -141,7 +140,6 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
   gitChangesTick = 0,
   summaries = {},
   taskModels = {},
-  clockOffsetHours = 0,
   workStartTime,
   workEndTime,
   greetingMessages,
@@ -257,7 +255,7 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
   } : undefined;
 
   const treeCtx: SidebarTreeContext = {
-    folders, isDashboardActive, activeTaskId, unreadTaskIds, summaries, taskModels, clockOffsetHours, taskOrder, gitBranches, gitChanges,
+    folders, isDashboardActive, activeTaskId, unreadTaskIds, summaries, taskModels, taskOrder, gitBranches, gitChanges,
     worktreeStats, ports, onOpenUrl: openUrl,
     cliOf, accountOf, rename, drag, menu, setMenu, menuTriggerRef, openNewMenu,
     onSelectTask, onCloseTask, onRenameTask, onReorderTask, onReorderFolder, onToggleFolderPin, onToggleFolder, onOpenFolderTree, onOpenProjectScripts, workflowOf,
@@ -411,7 +409,7 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
   return (
     <aside ref={asideRef} id="oneai-sidebar" style={width ? { width } : undefined} className={`glass-surface relative flex ${width ? '' : 'w-80'} border-r border-line/70 flex-col h-full select-none shrink-0 text-fg-muted`}>
       <SidebarHeader updateState={updateState} updateBadge={updateBadge} onOpenUpdate={onOpenUpdate}
-        greeting={<HomeGreeting clockOffsetHours={clockOffsetHours} workStartTime={workStartTime} workEndTime={workEndTime} greetingMessages={greetingMessages} />} />
+        greeting={<HomeGreeting workStartTime={workStartTime} workEndTime={workEndTime} greetingMessages={greetingMessages} />} />
 
       {/* 入口卡片一行排开：数据面板、运行中与主页；设置在底栏 */}
       <div className={`sidebar-nav-cards grid shrink-0 gap-1.5 px-2.5 pb-2 pt-1 ${[onOpenDashboard, onOpenRunning, onOpenHome].filter(Boolean).length >= 3 ? 'grid-cols-3' : 'grid-cols-2'}`}>

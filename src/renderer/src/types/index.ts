@@ -147,7 +147,7 @@ export interface CliDef {
   name: string;            // 显示名称，如 "Codex", "Kimi Code"
   icon: string;            // 品牌专属 Logo，未内置的 CLI 回退为通用终端图标
   defaultCommand: string;  // 默认拉起命令模版
-  custom?: boolean;        // 用户在「设置 → CLI」里自定义的 CLI：启动时整条命令交给 PowerShell 解析
+  custom?: boolean;        // 用户在「设置 → CLI 更新」里自定义的 CLI：启动时整条命令交给 PowerShell 解析
   sessionFormat?: SessionFormat; // 自定义 CLI 复用的内置会话格式，用于读取任务摘要
 }
 
@@ -222,7 +222,6 @@ export interface AppSettings {
   musicDirectory: string; // 顶栏音乐播放目录，空字符串表示系统「音乐」目录
   musicPlayerVisible: boolean; // 侧栏底部是否显示音乐播放器，默认 false
   musicStreams: MusicStream[]; // 用户添加的在线音乐（音频直链、电台流、.m3u / .pls 歌单），默认空；「恢复默认设置」不会清空
-  clockOffsetHours: number; // 状态栏时钟相对系统时间增加的小时数，默认 0（-24 ~ 24 的整数）
   topbarDateVisible: boolean; // 状态栏时钟是否显示年月日（含农历）与星期，默认 true（字段名沿用旧版以保留已有设置）
   statusBarVisible: boolean; // 是否显示终端下方的两行状态栏，默认 true
   autoCheckUpdates: boolean; // 启动时是否自动在后台检查 GitHub 新版本，默认 true
@@ -293,13 +292,13 @@ export interface ElectronTerminalAPI {
   getUsageStats?: (accounts: UsageAccountRef[]) => Promise<UsageStats>;
   /** 全量 Dashboard 统计（按会话与本地日期聚合，供区间/Agent/项目/账号多维过滤与等值成本估算） */
   getDashboardStats?: (accounts: UsageAccountRef[]) => Promise<DashboardStats>;
-  /** 主进程里的已知 CLI 清单（设置 → CLI 与欢迎安装页共用），不是写死在界面里 */
+  /** 主进程里的已知 CLI 清单（设置 → CLI 更新 与欢迎安装页共用），不是写死在界面里 */
   listKnownClis?: () => Promise<KnownCliInfo[]>;
   /** 读取安装前环境信息（例如本机是否已有 Git） */
   getCliEnvInfo?: () => Promise<CliEnvironmentInfo>;
   /** 按队列串行执行选中 CLI 的官方安装脚本 */
   installClis?: (cliIds: string[]) => Promise<CliInstallBatchResult>;
-  checkCliUpdates?: (force?: boolean) => Promise<CliUpdateCheckResult>;
+  checkCliUpdates?: (mode?: boolean | 'installed') => Promise<CliUpdateCheckResult>;
   /** 停止当前正在执行的 CLI 安装队列 */
   cancelCliInstall?: () => Promise<boolean>;
   /** 订阅 CLI 安装进度与实时输出日志 */

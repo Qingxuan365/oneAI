@@ -1,15 +1,15 @@
 import React, { useEffect, useState } from 'react';
-import { Minus, Plus, RotateCcw } from 'lucide-react';
+import { RotateCcw } from 'lucide-react';
 import { GreetingSlot } from '../../types';
 import { dateLocale, t } from '../../i18n';
 import { DEFAULT_GREETING_MESSAGES, DEFAULT_WORK_END_TIME, DEFAULT_WORK_START_TIME, GREETING_SLOT_ORDER, defaultGreetingText, describeGreetingSlotRanges, greetingSlotLabel, normalizeTimeString } from '../../workGreeting';
-import { Section, Switch, IntField, SETTINGS_ROW_CLASS } from './controls';
+import { Section, Switch, SETTINGS_ROW_CLASS } from './controls';
 import type { SettingsTabProps } from './types';
 
 const row = SETTINGS_ROW_CLASS;
 
 /** 时间页的「当前状态栏显示」预览：每秒刷新，不用重新打开页面 */
-const ClockPreview: React.FC<{ offsetHours: number }> = ({ offsetHours }) => {
+const ClockPreview: React.FC = () => {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
@@ -17,16 +17,13 @@ const ClockPreview: React.FC<{ offsetHours: number }> = ({ offsetHours }) => {
   }, []);
   return (
     <p className="text-xs text-fg-faint">
-      {t('当前状态栏显示：{time}', { time: new Date(now + offsetHours * 3600_000).toLocaleString(dateLocale(), { hour12: false }) })}
-      {offsetHours !== 0 && t('（系统时间 {sign}{n} 小时）', { sign: offsetHours > 0 ? '+' : '', n: offsetHours })}
+      {t('当前状态栏显示：{time}', { time: new Date(now).toLocaleString(dateLocale(), { hour12: false }) })}
     </p>
   );
 };
 
-/** 设置 → 时间：状态栏时钟偏移、工作时间段与问候语 */
+/** 设置 → 时间：状态栏时钟、工作时间段与问候语 */
 export function TimeTab({ settings, update }: SettingsTabProps) {
-  const clockOffset = Number.isFinite(settings.clockOffsetHours) ? settings.clockOffsetHours : 0;
-  const setClockOffset = (hours: number) => update({ clockOffsetHours: Number.isFinite(hours) ? Math.max(-24, Math.min(24, Math.trunc(hours))) : 0 });
   const workStartTime = normalizeTimeString(settings.workStartTime, DEFAULT_WORK_START_TIME);
   const workEndTime = normalizeTimeString(settings.workEndTime, DEFAULT_WORK_END_TIME);
   const greetingMessages = settings.greetingMessages ?? DEFAULT_GREETING_MESSAGES;
@@ -117,23 +114,7 @@ export function TimeTab({ settings, update }: SettingsTabProps) {
         </div>
       </Section>
 
-      <Section title={t('状态栏时钟')} hint={t('在系统时间上增加的小时数')}>
-        <div className={row}>
-          <span>
-            <span className="block">{t('增加小时数')}</span>
-            <span className="block text-xs text-fg-faint">{t('默认 0，显示系统时间；可填 -24 到 24 的整数')}</span>
-          </span>
-          <span className="flex shrink-0 items-center gap-1.5">
-            <button type="button" onClick={() => setClockOffset(clockOffset - 1)} disabled={clockOffset <= -24} className="icon-btn border border-line-strong bg-canvas" title={t('减少 1 小时')} aria-label={t('减少 1 小时')}>
-              <Minus size={13} />
-            </button>
-            <IntField label={t('状态栏时钟增加的小时数')} value={clockOffset} min={-24} max={24} onCommit={setClockOffset} />
-            <button type="button" onClick={() => setClockOffset(clockOffset + 1)} disabled={clockOffset >= 24} className="icon-btn border border-line-strong bg-canvas" title={t('增加 1 小时')} aria-label={t('增加 1 小时')}>
-              <Plus size={13} />
-            </button>
-            <span className="text-xs text-fg-faint">{t('小时')}</span>
-          </span>
-        </div>
+      <Section title={t('状态栏时钟')}>
         <div className={row}>
           <span>
             <span className="block">{t('显示年月日')}</span>
@@ -141,7 +122,7 @@ export function TimeTab({ settings, update }: SettingsTabProps) {
           </span>
           <Switch label={t('显示年月日')} checked={settings.topbarDateVisible !== false} onChange={(checked) => update({ topbarDateVisible: checked })} />
         </div>
-        <ClockPreview offsetHours={clockOffset} />
+        <ClockPreview />
         <div className={row}>
           <span>
             <span className="block">{t('显示状态栏')}</span>

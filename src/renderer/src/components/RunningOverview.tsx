@@ -7,6 +7,7 @@ import { TASK_STATUS_META } from '../taskStatus';
 import { folderKey, folderName, taskFolder } from '../workspaceState';
 import type { RunningSnapshots } from '../hooks/useRunningOverview';
 import { t } from '../i18n';
+import type { TaskModel } from '../taskModel';
 
 interface RunningOverviewProps {
   tasks: TaskSession[];
@@ -15,7 +16,7 @@ interface RunningOverviewProps {
   activeTaskId: string | null;
   unreadTaskIds?: ReadonlySet<string>;
   gitBranches?: Readonly<Record<string, string | null | undefined>>;
-  taskModels?: Record<string, string | undefined>;
+  taskModels?: Record<string, TaskModel>;
   summaries?: Record<string, { text: string | null } | undefined>;
   onSelectTask: (taskId: string) => void;
   onClose: () => void;
@@ -143,7 +144,7 @@ export const RunningOverview: React.FC<RunningOverviewProps> = ({
               isActive={task.id === activeTaskId}
               isUnread={unreadTaskIds?.has(task.id) ?? false}
               branch={gitBranches?.[folderKey(taskFolder(task))]}
-              model={taskModels?.[task.id]}
+              model={taskModels?.[task.id]?.model}
               summary={summaries?.[task.id]?.text}
               onSelectTask={onSelectTask}
             />

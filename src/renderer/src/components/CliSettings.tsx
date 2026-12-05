@@ -1,10 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Download, Pencil, Plus, RotateCw, Trash2 } from 'lucide-react';
-import { CustomCli, SessionFormat } from '../types';
+import { ArrowUpCircle, Download, Pencil, Plus, RotateCw, Trash2 } from 'lucide-react';
+import { CliUpdateInfo, CustomCli, SessionFormat } from '../types';
 import { isFeaturedCli, sortClisAlphabetically } from '../clis';
 import { SESSION_FORMATS, newCustomCliId, validateCustomCli } from '../customClis';
+import { useCliUpdateCheck } from '../hooks/useCliUpdateCheck';
 import { t } from '../i18n';
 import { BrandIcon } from './BrandIcon';
+import { CliUpdatesSection } from './settings/CliUpdatesSection';
 
 interface KnownCli {
   id: string;
@@ -23,6 +25,7 @@ interface CliSettingsProps {
   onRedetect: () => void | Promise<void>;
   /** 打开常用 CLI 多选一键安装页 */
   onOpenInstaller?: () => void;
+  onRunUpdate?: (update: CliUpdateInfo) => void;
 }
 
 interface Draft {
@@ -47,8 +50,8 @@ function InstalledBadge({ installed, id }: { installed: Record<string, boolean> 
     : <span className="shrink-0 text-xs text-warning">{t('未检测到')}</span>;
 }
 
-/** 设置 → CLI：查看自动检测结果，并添加自己的 CLI（名称 + 启动命令） */
-export const CliSettings: React.FC<CliSettingsProps> = ({ fallbackKnownClis, customClis, installed, onChange, onRedetect, onOpenInstaller }) => {
+/** 设置 → CLI 更新：检测、安装、更新和管理自定义 CLI */
+export const CliSettings: React.FC<CliSettingsProps> = ({ fallbackKnownClis, customClis, installed, onChange, onRedetect, onOpenInstaller, onRunUpdate }) => {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [error, setError] = useState('');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
@@ -59,26 +62,41 @@ export const CliSettings: React.FC<CliSettingsProps> = ({ fallbackKnownClis, cus
     window.electronAPI?.listKnownClis?.().then((list) => { if (active && Array.isArray(list) && list.length > 0) setKnownClis(list); }).catch(() => {});
     return () => { active = false; };
   }, []);
-  // 只列出本机已安装的已知 CLI，与欢迎页一致；检测结果出来之前先列出全部，避免一打开是空白
+  // 检测完成前先显示常用 CLI，完成后显示本机检出的已知 CLI。
   const sortedKnownClis = useMemo(
-    () => sortClisAlphabetically(knownClis.filter((cli) => isFeaturedCli(cli.id) && (!installed || installed[cli.id]))),
+    () => sortClisAlphabetically(knownClis.filter((cli) => cli.id !== 'terminal' && (installed ? installed[cli.id] : isFeaturedCli(cli.id)))),
     [knownClis, installed],
   );
   const sortedCustomClis = useMemo(() => sortClisAlphabetically(customClis), [customClis]);
+  const { updates, versions, status, error: updateError, available, check, readInstalledVersions } = useCliUpdateCheck(onRunUpdate ? 'installed' : false);
+  const updateCount = sortedKnownClis.filter((cli) => installed?.[cli.id] && updates[cli.id]).length;
 
   // 检测本身是瞬间完成的同步查找，结果没变时界面毫无变化；用旋转图标和完成提示让点击有反馈
   const [checking, setChecking] = useState(false);
+  const [refreshingUpdates, setRefreshingUpdates] = useState(false);
+  const checkingUpdates = refreshingUpdates || status === 'checking';
   const [checkedDone, setCheckedDone] = useState(false);
-  const mounted = useRef(true);
-  useEffect(() => () => { mounted.current = false; }, []);
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+  const refreshUpdates = async () => {
+    setRefreshingUpdates(true);
+    await Promise.resolve().then(onRedetect).catch(() => {});
+    if (!mounted.current) return;
+    setRefreshingUpdates(false);
+    check();
+  };
   const redetect = async () => {
-    if (checking) return;
+    if (checking || checkingUpdates) return;
     setChecking(true);
     setCheckedDone(false);
     try {
       await Promise.all([Promise.resolve(onRedetect()), new Promise((resolve) => setTimeout(resolve, 600))]);
     } finally {
       if (mounted.current) {
+        if (onRunUpdate) readInstalledVersions();
         setChecking(false);
         setCheckedDone(true);
         setTimeout(() => { if (mounted.current) setCheckedDone(false); }, 3000);
@@ -102,7 +120,7 @@ export const CliSettings: React.FC<CliSettingsProps> = ({ fallbackKnownClis, cus
   return (
     <>
       <section className="space-y-2.5" aria-label={t('自动检测的 CLI')}>
-        <div className="flex items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <h3 className="text-ui font-semibold text-fg">
             {t('自动检测')}
             <span className="ml-2 text-xs font-normal text-fg-faint">{t('按 PATH 查找命令，启动时检测一次')}</span>
@@ -114,31 +132,44 @@ export const CliSettings: React.FC<CliSettingsProps> = ({ fallbackKnownClis, cus
                 <Download size={12} />{t('安装常用 CLI')}
               </button>
             )}
-            <button type="button" onClick={() => void redetect()} disabled={checking} className="btn-secondary px-2.5 py-1 text-xs" title={t('重新检测已安装的 CLI，新装 CLI 后点这里即可，不必重启')}>
+            <button type="button" onClick={() => void redetect()} disabled={checking || checkingUpdates} className="btn-secondary px-2.5 py-1 text-xs" title={t('重新检测已安装的 CLI，新装 CLI 后点这里即可，不必重启')}>
               <RotateCw size={12} className={checking ? 'animate-spin' : ''} />{checking ? t('检测中…') : t('重新检测')}
             </button>
           </div>
         </div>
+        {onRunUpdate && <CliUpdatesSection status={status} error={updateError} updateCount={updateCount}
+          checking={checkingUpdates} disabled={!available || checking || checkingUpdates} onCheck={() => void refreshUpdates()} />}
         {sortedKnownClis.length === 0 && (
           <p data-cli-list-empty className="rounded-md border border-dashed border-line-strong px-3 py-3 text-xs text-fg-faint">
             {t('还没有检测到已安装的 CLI，可以点上方「安装常用 CLI」一键安装。')}
           </p>
         )}
-        {sortedKnownClis.length > 0 && <ul className="divide-y divide-line overflow-hidden rounded-md border border-line">
-          {sortedKnownClis.map((cli) => (
-            <li key={cli.id} data-cli-id={cli.id} className="flex items-center justify-between gap-3 bg-muted px-3 py-2 text-ui text-fg-muted">
-              <span className="flex min-w-0 items-center gap-2.5">
-                <BrandIcon icon={cli.id} size={16} />
-                <span className="min-w-0">
-                  <span className="block truncate text-fg">{cli.name}</span>
-                  <span className="block truncate font-mono text-xs text-fg-faint">
-                    {cli.aliases?.length ? `${cli.command} / ${cli.aliases.join(' / ')}` : cli.command}
+        {sortedKnownClis.length > 0 && <ul aria-label={t('已安装的 CLI')} className="divide-y divide-line overflow-hidden rounded-md border border-line">
+          {sortedKnownClis.map((cli) => {
+            const update = installed?.[cli.id] ? updates[cli.id] : undefined;
+            const version = update ? `${update.currentVersion} → ${update.latestVersion}` : versions[cli.id];
+            return (
+              <li key={cli.id} data-cli-id={cli.id} className="flex items-center justify-between gap-3 bg-muted px-3 py-2 text-ui text-fg-muted">
+                <span className="flex min-w-0 items-center gap-2.5">
+                  <BrandIcon icon={cli.id} size={16} />
+                  <span className="min-w-0">
+                    <span className="block truncate text-fg">{cli.name}</span>
+                    <span className="block truncate font-mono text-xs text-fg-faint">
+                      {cli.aliases?.length ? `${cli.command} / ${cli.aliases.join(' / ')}` : cli.command}
+                    </span>
+                    {version && <span data-cli-version className="block truncate font-mono text-xs text-fg-muted">{version}</span>}
                   </span>
                 </span>
-              </span>
-              <InstalledBadge installed={installed} id={cli.id} />
-            </li>
-          ))}
+                {update && onRunUpdate ? (
+                  <button type="button" disabled={checking || checkingUpdates} className="btn-secondary shrink-0 px-2.5 py-1 text-xs" onClick={() => onRunUpdate(update)}
+                    aria-label={t('更新 {name}', { name: cli.name })}
+                    title={t('{current} → {latest}，点击在新终端运行 {command}', { current: update.currentVersion, latest: update.latestVersion, command: update.command })}>
+                    <ArrowUpCircle size={12} aria-hidden="true" />{t('可更新')}
+                  </button>
+                ) : <InstalledBadge installed={installed} id={cli.id} />}
+              </li>
+            );
+          })}
         </ul>}
         <p className="text-xs leading-relaxed text-fg-faint">
           {t('这里只列出本机已安装的 CLI，新装的 CLI 重新检测后会自动出现。OneAI 不认识的 CLI，请在下方添加。')}

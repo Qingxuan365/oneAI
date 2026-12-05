@@ -6,7 +6,7 @@ export function defaultWorkspacePath(): string {
   try { return window.electronAPI?.getHomeDir?.() || ''; } catch { return ''; }
 }
 
-/** OneAI 支持的 CLI（与 known-clis.json 一致）：首页、欢迎页与「设置 → CLI」只展示它们，不含系统终端与自定义 CLI */
+/** 首页和欢迎页展示的常用 CLI，设置页在检测完成前也使用此清单 */
 export const FEATURED_CLI_IDS: readonly string[] = ['claude', 'codex', 'agy', 'grok', 'kimi', 'opencode'];
 
 export function isFeaturedCli(id: string): boolean {

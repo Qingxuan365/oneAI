@@ -64,14 +64,14 @@ export const HomeStart: React.FC<HomeStartProps> = ({ folderName, branch, recent
   const wide = clis.length > 4;
   return (
     <div className="home-start text-center">
-      <header className="home-reveal home-fill" style={{ '--home-delay': 0 } as React.CSSProperties}>
+      <header className="home-header home-reveal home-fill" style={{ '--home-delay': 0 } as React.CSSProperties}>
         <div className="home-emblem mx-auto">
           <span className="home-emblem-glow" aria-hidden="true" />
           <span className="home-emblem-orbit" aria-hidden="true" />
           <span className="home-emblem-orbit home-emblem-orbit-inner" aria-hidden="true" />
           <AppLogo size={46} className="relative" />
         </div>
-        <h2 className="home-title mt-5">{t('开始一个任务')}</h2>
+        <h2 className="home-title mt-5">{t('OneAI 工作台')}</h2>
         <div className="mt-3 flex flex-wrap items-center justify-center gap-1.5" data-empty-folder-line>
           <span className="home-chip" title={folderName}>
             <FolderOpen size={12} aria-hidden="true" />

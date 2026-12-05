@@ -147,8 +147,9 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
     title: T('CLI 管理'),
     icon: Blocks,
     items: [
-      { title: T('自动检测与安装'), desc: T('按 PATH 自动检测本机已安装的 CLI，只显示找到的；常用 CLI 可用官方脚本一键安装。'), where: T('设置 → CLI') },
-      { title: T('自定义 CLI'), desc: T('任何命令都可以添加为自定义 CLI，作为任务启动；设置「会话格式」后还能显示消息摘要和额度。'), where: T('设置 → CLI') },
+      { title: T('自动检测与安装'), desc: T('按 PATH 自动检测本机已安装的 CLI，只显示找到的；常用 CLI 可用官方脚本一键安装。'), where: T('设置 → CLI 更新') },
+      { title: T('CLI 更新'), desc: T('查看本机已安装的 CLI，检查新版本，并在新终端任务中更新。'), where: T('设置 → CLI 更新') },
+      { title: T('自定义 CLI'), desc: T('任何命令都可以添加为自定义 CLI，作为任务启动；设置「会话格式」后还能显示消息摘要和额度。'), where: T('设置 → CLI 更新') },
     ],
   },
   {
@@ -176,7 +177,6 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
     icon: Info,
     items: [
       { title: T('软件更新'), desc: T('从 GitHub Releases 检查新版本，应用内下载后重启即可安装；也可以关闭启动时的自动检查。'), where: T('设置 → 关于') },
-      { title: T('CLI 更新'), desc: T('查看本机已安装的 CLI，检查新版本，并在新终端任务中更新。'), where: T('设置 → 关于') },
       { title: T('界面语言'), desc: T('支持简体中文、繁体中文和英文，切换后立即生效，无需重启。'), where: T('设置 → 外观') },
       { title: T('卡顿诊断'), desc: T('界面或主进程卡顿时会自动记录诊断日志和性能采样，方便反馈问题时附上。') },
     ],

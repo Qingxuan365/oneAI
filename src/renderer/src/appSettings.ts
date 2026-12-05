@@ -1,4 +1,5 @@
 import type { AppSettings } from './types';
+import { THEME_IDS } from './types';
 import { clampRainIntensity } from './components/WorkspaceRain';
 import { clampSnowIntensity } from './components/WorkspaceSnow';
 import { clampWhiteNoiseVolume, isWhiteNoiseKind } from './whiteNoise';
@@ -46,7 +47,6 @@ export const DEFAULT_SETTINGS: AppSettings = {
   musicDirectory: '',
   musicPlayerVisible: false,
   musicStreams: [],
-  clockOffsetHours: 0,
   topbarDateVisible: true,
   statusBarVisible: true,
   autoCheckUpdates: true,
@@ -61,10 +61,11 @@ export function loadSavedSettings(): AppSettings {
   try {
     const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
     if (raw) {
-      const saved = JSON.parse(raw);
+      const { clockOffsetHours: _clockOffsetHours, ...saved } = JSON.parse(raw) ?? {};
       return {
         ...DEFAULT_SETTINGS,
         ...saved,
+        theme: THEME_IDS.find((id) => id === saved?.theme) ?? DEFAULT_SETTINGS.theme,
         glassMaterial: saved?.glassMaterial === 'clear' || saved?.glassMaterial === 'tinted' || saved?.glassMaterial === 'solid'
           ? saved.glassMaterial
           : DEFAULT_SETTINGS.glassMaterial,

@@ -19,7 +19,7 @@ interface TaskRowProps {
 /** 文件夹里的一个任务行：标题、状态、账号与序号，第二行是最近一条用户消息；支持重命名、拖拽排序、右键菜单与中键关闭 */
 export function TaskRow({ task, folderId, folderTasks, ctx }: TaskRowProps) {
   const key = folderId;
-  const { isDashboardActive, activeTaskId, unreadTaskIds, summaries, worktreeStats, ports, onOpenUrl, taskModels, clockOffsetHours, taskOrder, cliOf, accountOf, setMenu, menuTriggerRef, onSelectTask, onCloseTask, onRenameTask, onReorderTask } = ctx;
+  const { isDashboardActive, activeTaskId, unreadTaskIds, summaries, worktreeStats, ports, onOpenUrl, taskModels, taskOrder, cliOf, accountOf, setMenu, menuTriggerRef, onSelectTask, onCloseTask, onRenameTask, onReorderTask } = ctx;
   const { editing, setEditing, finishRename, taskButtons } = ctx.rename;
   const { draggedTask, setDraggedTask, taskDropTargetId, setTaskDropTargetId } = ctx.drag;
   const isActive = !isDashboardActive && task.id === activeTaskId;
@@ -30,11 +30,11 @@ export function TaskRow({ task, folderId, folderTasks, ctx }: TaskRowProps) {
   const account = accountOf(task);
   // 第二行：最近一条用户消息；还没有消息时显示「新会话 · 时间」；尚未读到时占位，避免读到后行高跳动
   const hasSummaryFormat = Boolean(summaryFormatOf(task.groupId, cli));
-  const model = taskModels[task.id];
+  const { model, effort } = taskModels[task.id] ?? {};
   // 有摘要或有模型名时显示第二行，模型名在第二行右侧
   const hasSummary = hasSummaryFormat || Boolean(model);
   const summary = summaries[task.id];
-  const summaryLine = !hasSummaryFormat ? '' : summary ? (summary.text ?? t('新会话 · {time}', { time: formatClock(task.createdAt, clockOffsetHours) })) : '\u00a0';
+  const summaryLine = !hasSummaryFormat ? '' : summary ? (summary.text ?? t('新会话 · {time}', { time: formatClock(task.createdAt) })) : '\u00a0';
   // 第三行：工作树分支与改动量、监听端口、运行耗时与估算花费，任何一项都没有时不显示
   const diff = task.worktree ? formatDiff(worktreeStats[task.id]) : null;
   const branchShort = task.worktree ? task.worktree.branch.replace(/^oneai\//, '') : '';
@@ -200,7 +200,11 @@ export function TaskRow({ task, folderId, folderTasks, ctx }: TaskRowProps) {
           <span className="flex w-full min-w-0 items-center gap-2 text-xs font-normal text-fg-faint">
             <span data-task-summary className="min-w-0 flex-1 truncate" title={summaryLine.trim() ? summaryLine : undefined}>{summaryLine}</span>
             {model && (
-              <span data-task-model className="max-w-[45%] min-w-0 shrink truncate font-mono text-2xs text-fg-subtle" title={t('当前模型：{model}', { model })}>{model}</span>
+              <span data-task-model className={`flex min-w-0 shrink items-center gap-1 font-mono text-2xs text-fg-subtle ${effort ? 'max-w-[clamp(55%,4.75rem,80%)]' : 'max-w-[45%]'}`}
+                title={effort ? t('{model} · 推理思考等级: {effort}', { model, effort }) : t('当前模型：{model}', { model })}>
+                <span className="min-w-0 truncate">{model}</span>
+                {effort && <span className="max-w-[65%] shrink-0 truncate text-fg-faint">· {effort}</span>}
+              </span>
             )}
           </span>
         )}

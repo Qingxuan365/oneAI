@@ -86,7 +86,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   listKnownClis: () => ipcRenderer.invoke('cli:known'),
   getCliEnvInfo: () => ipcRenderer.invoke('cli:env-info'),
   installClis: (cliIds: string[]) => ipcRenderer.invoke('cli:install', cliIds),
-  checkCliUpdates: (force?: boolean) => ipcRenderer.invoke('cli:check-updates', force),
+  checkCliUpdates: (mode?: boolean | 'installed') => ipcRenderer.invoke('cli:check-updates', mode),
   cancelCliInstall: () => ipcRenderer.invoke('cli:install-cancel'),
   onCliInstallEvent: (callback: (event: CliInstallEvent) => void) => {
     const subscription = (_event: Electron.IpcRendererEvent, value: CliInstallEvent) => callback(value);

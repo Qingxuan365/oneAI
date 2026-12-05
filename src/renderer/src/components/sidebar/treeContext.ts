@@ -2,6 +2,7 @@ import type { ProjectWorkflow } from '../../../../shared/workflows';
 import type React from 'react';
 import type { Account, CliDef, FolderEntry, GitWorktreeStats, TaskSession } from '../../types';
 import type { MenuState } from '../../sidebarModel';
+import type { TaskModel } from '../../taskModel';
 import type { FolderGitChange } from '../../hooks/useFolderGitChanges';
 import type { useTaskRename } from '../../hooks/useTaskRename';
 import type { useSidebarDrag } from '../../hooks/useSidebarDrag';
@@ -18,8 +19,7 @@ export interface SidebarTreeContext {
   /** 存活任务正在监听的本机端口（按任务 id） */
   ports: Record<string, number[]>;
   onOpenUrl?: (url: string) => void;
-  taskModels: Record<string, string>;
-  clockOffsetHours: number;
+  taskModels: Record<string, TaskModel>;
   taskOrder: Map<string, number>;
   gitBranches: Record<string, string | null>;
   gitChanges: Record<string, FolderGitChange>;

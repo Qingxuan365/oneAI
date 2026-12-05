@@ -86,36 +86,12 @@ const DARCULA_TERMINAL_THEME = {
   brightMagenta: '#c3a3d2', brightCyan: '#3dbcbc', brightWhite: '#ffffff',
 };
 
-const MATERIAL_TERMINAL_THEME = {
-  background: '#263238', foreground: '#eeffff', cursor: '#ffcc00', selectionBackground: '#546e7a66',
-  black: '#546e7a', red: '#f07178', green: '#c3e88d', yellow: '#ffcb6b', blue: '#82aaff',
-  magenta: '#c792ea', cyan: '#89ddff', white: '#b0bec5', brightBlack: '#78909c',
-  brightRed: '#ff5370', brightGreen: '#d1f0a5', brightYellow: '#ffe08a', brightBlue: '#a1bfff',
-  brightMagenta: '#dab4f2', brightCyan: '#a9e8ff', brightWhite: '#ffffff',
-};
-
 const MONOKAI_TERMINAL_THEME = {
   background: '#272822', foreground: '#f8f8f2', cursor: '#f8f8f0', selectionBackground: '#49483e',
   black: '#75715e', red: '#f92672', green: '#a6e22e', yellow: '#e6db74', blue: '#66d9ef',
   magenta: '#ae81ff', cyan: '#a1efe4', white: '#cfcfc2', brightBlack: '#8f8b77',
   brightRed: '#ff5c93', brightGreen: '#bdeb4f', brightYellow: '#f4ea9a', brightBlue: '#8fe3f5',
   brightMagenta: '#c4a5ff', brightCyan: '#bcf5ee', brightWhite: '#f9f8f5',
-};
-
-const MARIANA_TERMINAL_THEME = {
-  background: '#2e3842', foreground: '#d8dee9', cursor: '#f9ae58', selectionBackground: '#596673b3',
-  black: '#647382', red: '#ee6a6f', green: '#a3ce9e', yellow: '#fab763', blue: '#6699cc',
-  magenta: '#c594c5', cyan: '#5fb4b4', white: '#d8dee9', brightBlack: '#a6acb9',
-  brightRed: '#f58b8f', brightGreen: '#b9dcb5', brightYellow: '#fcc98a', brightBlue: '#86b1da',
-  brightMagenta: '#d6b0d6', brightCyan: '#7fc7c7', brightWhite: '#ffffff',
-};
-
-const BREAKERS_TERMINAL_THEME = {
-  background: '#fcfdfd', foreground: '#333333', cursor: '#449999', selectionBackground: '#d8dcdfb3',
-  black: '#333333', red: '#d63a44', green: '#4f8c48', yellow: '#b87a1f', blue: '#3f7fbf',
-  magenta: '#8f5288', cyan: '#2f8484', white: '#6b6b6b', brightBlack: '#666666',
-  brightRed: '#b8222c', brightGreen: '#3e7d38', brightYellow: '#9a6410', brightBlue: '#2f69a5',
-  brightMagenta: '#774471', brightCyan: '#236b6b', brightWhite: '#333333',
 };
 
 const SOLARIZED_DARK_TERMINAL_THEME = {
@@ -134,60 +110,12 @@ const SOLARIZED_LIGHT_TERMINAL_THEME = {
   brightMagenta: '#6c71c4', brightCyan: '#176b64', brightWhite: '#073642',
 };
 
-const COBALT_TERMINAL_THEME = {
-  background: '#002240', foreground: '#ffffff', cursor: '#ffffff', selectionBackground: '#b36539bf',
-  black: '#3b5f8a', red: '#ff628c', green: '#3ad900', yellow: '#ffdd00', blue: '#0088ff',
-  magenta: '#d08cff', cyan: '#5ce1e6', white: '#d6e4f5', brightBlack: '#6c8db5',
-  brightRed: '#ff8aa8', brightGreen: '#6ff03a', brightYellow: '#ffee80', brightBlue: '#4da8ff',
-  brightMagenta: '#e0b0ff', brightCyan: '#8cf0f3', brightWhite: '#ffffff',
-};
-
 const IDEA_CLASSIC_LIGHT_TERMINAL_THEME = {
   background: '#ffffff', foreground: '#080808', cursor: '#000000', selectionBackground: '#a6d2ff',
   black: '#000000', red: '#c7222d', green: '#4a9249', yellow: '#a46704', blue: '#2470b3',
   magenta: '#7444d4', cyan: '#077a7f', white: '#6e6e6e', brightBlack: '#808080',
   brightRed: '#db3b4b', brightGreen: '#369650', brightYellow: '#c27d04', brightBlue: '#3574f0',
   brightMagenta: '#834df0', brightCyan: '#039ba1', brightWhite: '#080808',
-};
-
-const IDEA_LIGHT_TERMINAL_THEME = {
-  background: '#ffffff', foreground: '#080808', cursor: '#080808', selectionBackground: '#a6d2ff',
-  black: '#27282e', red: '#db3b4b', green: '#208a3c', yellow: '#a46704', blue: '#3369d6',
-  magenta: '#7444d4', cyan: '#077a7f', white: '#6c707e', brightBlack: '#818594',
-  brightRed: '#ad2b38', brightGreen: '#1f7536', brightYellow: '#8a5600', brightBlue: '#315fbd',
-  brightMagenta: '#643cb8', brightCyan: '#096a6e', brightWhite: '#080808',
-};
-
-const IDEA_DARK_TERMINAL_THEME = {
-  background: '#1e1f22', foreground: '#bcbec4', cursor: '#ced0d6', selectionBackground: '#2e436e',
-  black: '#4e5157', red: '#db5c5c', green: '#5fad65', yellow: '#f2c55c', blue: '#548af7',
-  magenta: '#a571e6', cyan: '#42b1a4', white: '#bcbec4', brightBlack: '#6f737a',
-  brightRed: '#e37774', brightGreen: '#73bd79', brightYellow: '#f5d273', brightBlue: '#6b9bfa',
-  brightMagenta: '#b589ec', brightCyan: '#60c0b5', brightWhite: '#dfe1e5',
-};
-
-const IDEA_CONTRAST_TERMINAL_THEME = {
-  background: '#131314', foreground: '#ffffff', cursor: '#ffffff', selectionBackground: '#3333ff',
-  black: '#808080', red: '#fa3232', green: '#54b33e', yellow: '#ffbf66', blue: '#33ccff',
-  magenta: '#ff96ff', cyan: '#37cccc', white: '#ffffff', brightBlack: '#b3b3b3',
-  brightRed: '#ff5a5a', brightGreen: '#6fd458', brightYellow: '#ffd08a', brightBlue: '#66d9ff',
-  brightMagenta: '#ffb3ff', brightCyan: '#5fe0e0', brightWhite: '#ffffff',
-};
-
-const KIRO_DARK_TERMINAL_THEME = {
-  background: '#211d25', foreground: '#f2f1f4', cursor: '#b080ff', selectionBackground: '#b080ff40',
-  black: '#4a464f', red: '#ff8080', green: '#80ffb5', yellow: '#fff2b3', blue: '#8dc8fb',
-  magenta: '#8e47ff', cyan: '#80f4ff', white: '#d0cdd6', brightBlack: '#938f9b',
-  brightRed: '#ffa3a3', brightGreen: '#a3ffc9', brightYellow: '#fff7cc', brightBlue: '#a9d9fc',
-  brightMagenta: '#b080ff', brightCyan: '#a3f8ff', brightWhite: '#ffffff',
-};
-
-const KIRO_LIGHT_TERMINAL_THEME = {
-  background: '#f2f1f4', foreground: '#352f3d', cursor: '#7138cc', selectionBackground: '#7138cc33',
-  black: '#352f3d', red: '#993333', green: '#367c53', yellow: '#a38400', blue: '#2d6a9f',
-  magenta: '#8e47ff', cyan: '#0a7f8a', white: '#6b6573', brightBlack: '#938f9b',
-  brightRed: '#7a2626', brightGreen: '#2a6342', brightYellow: '#806800', brightBlue: '#235480',
-  brightMagenta: '#7138cc', brightCyan: '#086772', brightWhite: '#352f3d',
 };
 
 // One Dark：色值取自 Atom 编辑器的 One Dark 主题（MIT），亮色取自 One Dark Pro 的终端配色
@@ -211,19 +139,10 @@ const TERMINAL_THEMES: Record<ThemeId, typeof DARK_TERMINAL_THEME> = {
   forest: FOREST_TERMINAL_THEME,
   ink: INK_TERMINAL_THEME,
   darcula: DARCULA_TERMINAL_THEME,
-  material: MATERIAL_TERMINAL_THEME,
   monokai: MONOKAI_TERMINAL_THEME,
-  mariana: MARIANA_TERMINAL_THEME,
-  breakers: BREAKERS_TERMINAL_THEME,
   'solarized-dark': SOLARIZED_DARK_TERMINAL_THEME,
   'solarized-light': SOLARIZED_LIGHT_TERMINAL_THEME,
-  cobalt: COBALT_TERMINAL_THEME,
   'idea-classic-light': IDEA_CLASSIC_LIGHT_TERMINAL_THEME,
-  'idea-light': IDEA_LIGHT_TERMINAL_THEME,
-  'idea-dark': IDEA_DARK_TERMINAL_THEME,
-  'idea-contrast': IDEA_CONTRAST_TERMINAL_THEME,
-  'kiro-dark': KIRO_DARK_TERMINAL_THEME,
-  'kiro-light': KIRO_LIGHT_TERMINAL_THEME,
   'one-dark': ONE_DARK_TERMINAL_THEME,
 };
 

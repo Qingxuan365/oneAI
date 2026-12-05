@@ -364,7 +364,7 @@ export const AccountsSettings: React.FC<AccountsSettingsProps> = ({ isActive, ac
             </div>
             {missingCli === cli.id && (
               <p role="status" data-account-cli-missing className="rounded-md border border-warning/35 bg-warning/10 px-3 py-2 text-xs leading-relaxed text-warning">
-                {t('本机未检测到 {name} 命令，无法登录。请先在「设置 → CLI」安装后再添加或登录账号。', { name: cli.name })}
+                {t('本机未检测到 {name} 命令，无法登录。请先在「设置 → CLI 更新」安装后再添加或登录账号。', { name: cli.name })}
               </p>
             )}
 

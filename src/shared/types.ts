@@ -715,9 +715,7 @@ export interface CliEnvironmentInfo {
 /** 全部内置主题 ID 单一事实源；新增主题须同步 themes.ts、index.css、index.html 与 terminalThemes.ts */
 export const THEME_IDS = [
   'light', 'dark', 'bean', 'parchment', 'dusk', 'nord', 'lavender', 'mist', 'forest', 'ink',
-  'darcula', 'material', 'monokai', 'mariana', 'breakers', 'solarized-dark', 'solarized-light', 'cobalt',
-  'idea-classic-light', 'idea-light', 'idea-dark', 'idea-contrast',
-  'kiro-dark', 'kiro-light', 'one-dark',
+  'darcula', 'monokai', 'solarized-dark', 'solarized-light', 'idea-classic-light', 'one-dark',
 ] as const;
 
 export type ThemeId = (typeof THEME_IDS)[number];

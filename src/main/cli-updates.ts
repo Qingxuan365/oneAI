@@ -117,21 +117,21 @@ function defaultDeps(): CheckDeps {
   };
 }
 
-/** 检查本机已安装、且登记了更新方式的 CLI 是否有新版本；任何失败都折算进结果，不抛给调用方 */
-export async function checkCliUpdates(options: { force?: boolean; deps?: Partial<CheckDeps> } = {}): Promise<CliUpdateCheckResult> {
+/** 读取已安装的已知 CLI 版本，或检查已登记更新方式的 CLI 是否有新版本 */
+export async function checkCliUpdates(options: { force?: boolean; localOnly?: boolean; deps?: Partial<CheckDeps> } = {}): Promise<CliUpdateCheckResult> {
   const deps: CheckDeps = { ...defaultDeps(), ...options.deps };
   const checkedAt = deps.now();
   try {
     const installed = new Map((await deps.detectInstalled()).map((item) => [item.id, item.command]));
-    const targets = deps.knownClis.filter(isUpdatable).filter((cli) => installed.has(cli.id));
+    const targets = deps.knownClis.filter((cli) => installed.has(cli.id) && (options.localOnly || isUpdatable(cli)));
     if (targets.length === 0) return { ok: true, updates: [], checkedAt };
 
-    const cache = await readCache(deps.cacheFile);
+    const cache: LatestCache = options.localOnly ? { packages: {} } : await readCache(deps.cacheFile);
     let cacheChanged = false;
     let fetchFailures = 0;
     const versions: Record<string, string> = {};
     const latestOf = async (source: string | undefined): Promise<string | undefined> => {
-      if (!source) return undefined;
+      if (options.localOnly || !source) return undefined;
       const cached = cache.packages[source];
       if (!options.force && cached && typeof cached.version === 'string' && checkedAt - cached.fetchedAt < LATEST_CACHE_TTL_MS && checkedAt >= cached.fetchedAt) {
         return cached.version;
@@ -150,10 +150,10 @@ export async function checkCliUpdates(options: { force?: boolean; deps?: Partial
     const results = await Promise.all(targets.map(async (cli): Promise<CliUpdateInfo | null> => {
       const [currentVersion, latestVersion] = await Promise.all([
         deps.readVersion(installed.get(cli.id) ?? cli.command).catch(() => undefined),
-        latestOf(latestSourceOf(cli.update)),
+        latestOf(cli.update && latestSourceOf(cli.update)),
       ]);
       if (currentVersion) versions[cli.id] = currentVersion;
-      if (!currentVersion || !latestVersion || compareVersions(latestVersion, currentVersion) <= 0) return null;
+      if (!cli.update || !currentVersion || !latestVersion || compareVersions(latestVersion, currentVersion) <= 0) return null;
       return { cliId: cli.id, name: cli.name, currentVersion, latestVersion, command: cli.update.command };
     }));
     if (cacheChanged) await writeCache(deps.cacheFile, cache);
@@ -169,5 +169,5 @@ export async function checkCliUpdates(options: { force?: boolean; deps?: Partial
 }
 
 export function setupCliUpdates(): void {
-  ipcMain.handle('cli:check-updates', (_event, force: unknown) => checkCliUpdates({ force: force === true }));
+  ipcMain.handle('cli:check-updates', (_event, mode: unknown) => checkCliUpdates({ force: mode === true, localOnly: mode === 'installed' }));
 }

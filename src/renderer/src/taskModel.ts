@@ -3,31 +3,45 @@ import { quotaKey } from './accounts';
 import { quotaCliOf } from './customClis';
 import { isTaskAlive } from './taskStatus';
 
+export interface TaskModel {
+  model: string;
+  effort?: string;
+}
+
+type ModelInfo = Partial<TaskModel>;
+
+export function resolveModelInfo(quota?: ModelInfo, session?: ModelInfo): ModelInfo {
+  const sessionModel = session?.model;
+  return {
+    model: sessionModel || quota?.model,
+    effort: session?.effort ?? (!sessionModel || sessionModel === quota?.model ? quota?.effort : undefined),
+  };
+}
+
 /**
- * 侧栏任务行显示的当前模型名，与底部状态栏同一数据来源：
- * Codex 优先取该任务会话记录里的模型，其余取对应 CLI（按账号）的额度数据；已结束的任务不显示。
+ * 任务模型和推理等级与状态栏同源。Codex 优先读取任务会话，其余 CLI 使用对应账号的额度数据。
  */
 export function taskModelOf(
   task: TaskSession,
   cli: Pick<CliDef, 'id' | 'custom' | 'sessionFormat'> | undefined,
   quotas: Record<string, QuotaData>,
   summary?: Pick<TaskSummary, 'usage'>,
-): string | undefined {
+): TaskModel | undefined {
   if (!cli || !isTaskAlive(task.status)) return undefined;
   const quotaCliId = quotaCliOf(cli);
-  const sessionModel = quotaCliId === 'codex' ? summary?.usage?.model : undefined;
-  const model = (sessionModel || quotas[quotaKey(quotaCliId, task.accountId)]?.model || '').trim();
-  return model || undefined;
+  const info = resolveModelInfo(quotas[quotaKey(quotaCliId, task.accountId)], quotaCliId === 'codex' ? summary?.usage : undefined);
+  const model = info.model?.trim();
+  return model ? { model, effort: info.effort?.trim() || undefined } : undefined;
 }
 
-/** 所有任务的模型名，按任务 id 索引；没有模型的任务不出现 */
+/** 按任务 id 索引模型信息；没有模型的任务不出现 */
 export function buildTaskModels(
   tasks: TaskSession[],
   cliOf: (task: TaskSession) => Pick<CliDef, 'id' | 'custom' | 'sessionFormat'> | undefined,
   quotas: Record<string, QuotaData>,
   summaries: Record<string, Pick<TaskSummary, 'usage'>>,
-): Record<string, string> {
-  const result: Record<string, string> = {};
+): Record<string, TaskModel> {
+  const result: Record<string, TaskModel> = {};
   for (const task of tasks) {
     const model = taskModelOf(task, cliOf(task), quotas, summaries[task.id]);
     if (model) result[task.id] = model;

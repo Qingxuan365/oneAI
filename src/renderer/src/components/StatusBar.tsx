@@ -23,7 +23,6 @@ interface StatusBarProps {
   taskStatus?: TaskStatus;
   /** 当前任务名，显示在运行状态前面；没有活动任务时不传 */
   taskTitle?: string;
-  clockOffsetHours?: number;
   /** 是否在时钟里显示年月日（含农历）与星期，默认显示；状态栏过窄时自动收起，设置 → 时间 里可关闭 */
   dateVisible?: boolean;
   onRefreshQuota: () => Promise<void>;
@@ -81,9 +80,8 @@ function getLunarStr(now: Date, locale: string): string {
 
 interface ClockParts { date: string; time: string; weekday: string }
 
-// offsetHours：时间相对系统时间增加的小时数，在设置的「时间」栏目中配置
-function getClockParts(offsetHours: number): ClockParts {
-  const now = new Date(Date.now() + (Number.isFinite(offsetHours) ? offsetHours : 0) * 60 * 60 * 1000);
+function getClockParts(): ClockParts {
+  const now = new Date(Date.now());
   const h = String(now.getHours()).padStart(2, '0');
   const m = String(now.getMinutes()).padStart(2, '0');
   const s = String(now.getSeconds()).padStart(2, '0');
@@ -102,7 +100,7 @@ function getClockParts(offsetHours: number): ClockParts {
 
 /** 独立时钟节点：每秒滴答只更新自身文本，不触发整个状态栏重渲染；窗口不可见时暂停滴答。
  * 日期与星期放在 .statusbar-clock-date 里，状态栏变窄时由容器查询收起，只留 HH:MM:SS。 */
-const StatusClock: React.FC<{ showDate: boolean; clockOffsetHours: number; language?: string }> = React.memo(({ showDate, clockOffsetHours }) => {
+const StatusClock: React.FC<{ showDate: boolean; language?: string }> = React.memo(({ showDate }) => {
   const [, setTick] = useState(0);
 
   useEffect(() => {
@@ -118,7 +116,7 @@ const StatusClock: React.FC<{ showDate: boolean; clockOffsetHours: number; langu
     };
   }, []);
 
-  const { date, time, weekday } = getClockParts(clockOffsetHours);
+  const { date, time, weekday } = getClockParts();
   return (
     <div
       id="oneai-statusbar-clock"
@@ -144,7 +142,6 @@ export const StatusBar: React.FC<StatusBarProps> = React.memo(({
   showQuota,
   taskStatus,
   taskTitle,
-  clockOffsetHours = 0,
   dateVisible = true,
   onRefreshQuota,
   onOpenModelPicker,
@@ -172,7 +169,7 @@ export const StatusBar: React.FC<StatusBarProps> = React.memo(({
         <div id="oneai-statusbar-quota" className="min-w-0 flex-1 overflow-hidden">
           {showQuota && <InlineQuotaText key={modelPickerTaskId} row="limits" quota={quota} onRefresh={onRefreshQuota} onOpenModelPicker={onOpenModelPicker} modelPickerDisabled={modelPickerDisabled} language={language} />}
         </div>
-        <StatusClock showDate={dateVisible} clockOffsetHours={clockOffsetHours} language={language} />
+        <StatusClock showDate={dateVisible} language={language} />
       </div>
       <div className="flex min-h-0 flex-1 items-center gap-3 overflow-hidden">
         <div id="oneai-statusbar-usage" className="min-w-0 flex-1 overflow-hidden">

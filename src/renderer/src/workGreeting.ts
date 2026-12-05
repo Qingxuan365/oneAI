@@ -14,7 +14,7 @@ export const DEFAULT_GREETING_MESSAGES: WorkScheduleGreetings = {
 export const GREETING_SLOT_ORDER: readonly GreetingSlot[] = ['morning', 'noon', 'afternoon', 'evening'];
 
 const DEFAULT_GREETING_KEYS: Record<GreetingSlot, string> = {
-  morning: T('早上好，元气满满'),
+  morning: T('上午好，元气满满'),
   noon: T('中午好，小憩一下'),
   afternoon: T('下午好，聚精会神'),
   evening: T('晚上好，注意休息'),
@@ -149,15 +149,14 @@ export function describeGreetingSlotRanges(workStartTime?: string, workEndTime?:
   };
 }
 
-/** 根据当前时间（含时钟偏移）与工作时间段判断问候时段 */
+/** 根据系统本地时间与工作时间段判断问候时段 */
 export function resolveGreetingSlot(
-  offsetHours = 0,
   workStartTime?: string,
   workEndTime?: string,
   nowMs = Date.now(),
 ): { slot: GreetingSlot; icon: 'day' | 'evening' | 'midnight' } {
-  const adjusted = new Date(nowMs + (Number.isFinite(offsetHours) ? offsetHours : 0) * 3_600_000);
-  const mins = adjusted.getHours() * 60 + adjusted.getMinutes();
+  const now = new Date(nowMs);
+  const mins = now.getHours() * 60 + now.getMinutes();
   const s = computeSchedule(workStartTime, workEndTime);
   let slot: GreetingSlot;
   if (!s.overnight) {
@@ -183,21 +182,19 @@ export function resolveGreetingSlot(
     }
   }
   const icon: 'day' | 'evening' | 'midnight' = slot === 'evening'
-    ? (adjusted.getHours() < 5 ? 'midnight' : 'evening')
+    ? (now.getHours() < 5 ? 'midnight' : 'evening')
     : 'day';
   return { slot, icon };
 }
 
 /** 解析最终显示在左上角的问候语（优先用户自定义，留空回退当前语言默认值） */
 export function resolveWorkGreeting(options: {
-  offsetHours?: number;
   workStartTime?: string;
   workEndTime?: string;
   greetingMessages?: Partial<WorkScheduleGreetings>;
   nowMs?: number;
 }): { slot: GreetingSlot; icon: 'day' | 'evening' | 'midnight'; text: string } {
   const { slot, icon } = resolveGreetingSlot(
-    options.offsetHours ?? 0,
     options.workStartTime,
     options.workEndTime,
     options.nowMs,

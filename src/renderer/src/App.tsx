@@ -30,7 +30,7 @@ import { playTaskDoneSound } from './taskDoneSound';
 import { buildHandoffFilePath, buildHandoffNotePrompt, buildHandoffPrompt, buildHandoffTaskTitle, buildReviewPrompt, buildReviewTaskTitle, firstSessionPrompt, formatReviewSince, handoffNoteBlocker, reviewGitContext, ReviewOptions } from './reviewPrompt';
 import { useAppSettings } from './hooks/useAppSettings';
 import { useConfirmDialog } from './hooks/useConfirmDialog';
-import { buildTaskModels } from './taskModel';
+import { buildTaskModels, resolveModelInfo } from './taskModel';
 import { buildScreenshotTargets } from './screenshotTargets';
 import type { TerminalPrompt } from './previewSelection';
 import { useScreenshot } from './hooks/useScreenshot';
@@ -76,7 +76,7 @@ const AGY_LOGOUT_COMMAND = '/logout';
 const canOpenModelPicker = (status?: TaskSession['status']) => status === 'idle' || status === 'waiting';
 
 
-const workReminderText = (hours: number) => t('主人，您已经工作 {n} 小时啦，稍微起身活动一下、喝口水、休息一下吧。', { n: hours });
+const workReminderText = (hours: number) => t('主人，您已经工作 {n} 小时啦，稍微起身活动活动，休息下。', { n: hours });
 const DEFAULT_PREVIEW_WIDTH = 420;
 
 
@@ -383,7 +383,7 @@ export const App: React.FC = () => {
   );
   useTaskBusyTime(tasks, setTasks);
 
-  // 侧栏任务行第二行右侧的模型名
+  // 侧栏与运行中总览的任务模型信息
   const taskModels = useMemo(() => {
     const cliMap = new Map(allClis.map((cli) => [cli.id, cli]));
     return buildTaskModels(visibleTasks, (task) => cliMap.get(task.groupId), quotas, summaries);
@@ -407,12 +407,10 @@ export const App: React.FC = () => {
     if (!quota) return null;
     const summary = summaries[activeTask.id];
     if (quotaCliId === 'codex' && summary?.usage) {
-      const { model, effort } = summary.usage;
       return {
         ...quota,
         ...summary.usage,
-        model: model || quota.model,
-        effort: effort ?? (!model || model === quota.model ? quota.effort : undefined),
+        ...resolveModelInfo(quota, summary.usage),
         sessionScope: summary.usageScope,
         ctxEstimated: true,
       };
@@ -1503,7 +1501,6 @@ ${entry.cwd}`,
         gitChangesTick={gitChangesTick}
         summaries={summaries}
         taskModels={taskModels}
-        clockOffsetHours={settings.clockOffsetHours}
         workStartTime={settings.workStartTime}
         workEndTime={settings.workEndTime}
         greetingMessages={settings.greetingMessages}
@@ -1667,7 +1664,6 @@ ${entry.cwd}`,
             showQuota={!isDashboardOpen && Boolean(activeTask)}
             taskStatus={isDashboardOpen ? undefined : activeTask?.status}
             taskTitle={isDashboardOpen ? undefined : activeTask?.title}
-            clockOffsetHours={settings.clockOffsetHours}
             dateVisible={settings.topbarDateVisible !== false}
             onRefreshQuota={handleRefreshQuota}
             onOpenModelPicker={activeTask && MODEL_PICKER_COMMANDS.has(activeTask.groupId) ? handleOpenModelPicker : undefined}

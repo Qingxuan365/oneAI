@@ -103,7 +103,7 @@ export function FolderSection({ folder, folderTasks, ctx }: FolderSectionProps) 
             const neighbor = folders[index + (e.key === 'ArrowUp' ? -1 : 1)];
             if (neighbor) onReorderFolder(folder.path, neighbor.path);
           }}
-          className={`flex h-12 shrink-0 cursor-grab items-center justify-center rounded-sm text-fg-faint opacity-0 transition-opacity hover:text-accent focus-visible:opacity-100 group-hover:opacity-60 active:cursor-grabbing ${compactBranches ? 'w-3.5' : 'w-5'}`}
+          className={`flex h-12 shrink-0 cursor-grab items-center justify-center rounded-sm text-fg-faint transition-colors hover:text-accent focus-visible:text-accent active:cursor-grabbing ${compactBranches ? 'w-3.5' : 'w-5'}`}
           title={t('拖动排序 {name}；或按 Alt + 上下方向键', { name })}
           aria-label={t('排序 {name}，按 Alt 加上下方向键移动', { name })}
         ><GripVertical size={14} /></button>

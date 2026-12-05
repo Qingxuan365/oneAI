@@ -2513,6 +2513,23 @@ try {
             fetchLatest: async (source) => { fetched.push(source); if (latest[source] instanceof Error) throw latest[source]; return latest[source]; },
           };
 
+          const local = await checkCliUpdates({ localOnly: true, deps: {
+            ...deps,
+            detectInstalled: async () => [...await deps.detectInstalled(), { id: 'custom-test', command: 'user-defined-command' }],
+            readVersion: async (command) => {
+              if (command === 'delta') throw new Error('version command failed');
+              return deps.readVersion(command);
+            },
+          } });
+          assert.equal(local.ok, true);
+          assert.deepEqual(local.versions, { alpha: '1.9.9', beta: '1.0.0', man: '1.5.24', nosrc: '1.0.0' });
+          assert.deepEqual(local.updates, []);
+          assert.deepEqual(fetched, []);
+          assert.ok(versionsRead.includes('plain') && versionsRead.includes('beta2'));
+          assert.ok(!versionsRead.includes('user-defined-command') && !versionsRead.includes('gamma'));
+          assert.equal(fs.existsSync(cacheFile), false);
+          versionsRead.length = 0;
+
           const first = await checkCliUpdates({ deps });
           assert.equal(first.ok, true);
           assert.deepEqual(first.versions, { alpha: '1.9.9', beta: '1.0.0', man: '1.5.24' });
@@ -2921,7 +2938,7 @@ try {
 
           const at = (h: number, m = 0) => new Date(2026, 10, 27, h, m, 0).getTime();
           setRendererLanguage('zh-CN');
-          assert.equal(resolveWorkGreeting({ workStartTime: '09:00', workEndTime: '18:00', nowMs: at(9, 0) }).text, '早上好，元气满满');
+          assert.equal(resolveWorkGreeting({ workStartTime: '09:00', workEndTime: '18:00', nowMs: at(9, 0) }).text, '上午好，元气满满');
           assert.equal(resolveWorkGreeting({ workStartTime: '09:00', workEndTime: '18:00', nowMs: at(12, 30) }).text, '中午好，小憩一下');
           assert.equal(resolveWorkGreeting({ workStartTime: '09:00', workEndTime: '18:00', nowMs: at(15, 0) }).text, '下午好，聚精会神');
           assert.equal(resolveWorkGreeting({ workStartTime: '09:00', workEndTime: '18:00', nowMs: at(18, 0) }).text, '晚上好，注意休息');
@@ -4081,20 +4098,22 @@ try {
 
         test('task rows show the model from the same source as the status bar', () => {
           const task = (id, groupId, status = 'running', accountId) => ({ id, groupId, title: id, cwd: 'D:/a', status, createdAt: 0, accountId });
-          const quota = (model) => ({ model });
-          const quotas = { claude: quota('Sonnet 5.5'), codex: quota('gpt-6'), acc1: quota('Opus 5.5'), kimi: quota('  ') };
+          const quota = (model, effort) => ({ model, effort });
+          const quotas = { claude: quota('Sonnet 5.5', 'medium'), codex: quota('gpt-6', 'high'), acc1: quota('Opus 5.5', 'max'), kimi: quota('  ', 'high') };
           const cli = (id, extra = {}) => ({ id, ...extra });
-          assert.equal(taskModelOf(task('c1', 'claude'), cli('claude'), quotas), 'Sonnet 5.5');
-          assert.equal(taskModelOf(task('c2', 'claude', 'idle', 'acc1'), cli('claude'), quotas), 'Opus 5.5', 'accounts read their own quota');
-          assert.equal(taskModelOf(task('x1', 'codex'), cli('codex'), quotas, { usage: { model: 'gpt-6-mini' } }), 'gpt-6-mini', 'codex prefers the task session model');
-          assert.equal(taskModelOf(task('x2', 'codex'), cli('codex'), quotas, { usage: {} }), 'gpt-6', 'falls back to the configured model');
-          assert.equal(taskModelOf(task('w1', 'wrap'), cli('wrap', { custom: true, sessionFormat: 'claude' }), quotas), 'Sonnet 5.5', 'custom CLI with a session format borrows that quota');
+          assert.deepEqual(taskModelOf(task('c1', 'claude'), cli('claude'), quotas), quota('Sonnet 5.5', 'medium'));
+          assert.deepEqual(taskModelOf(task('c2', 'claude', 'idle', 'acc1'), cli('claude'), quotas), quota('Opus 5.5', 'max'), 'accounts read their own quota');
+          assert.deepEqual(taskModelOf(task('x1', 'codex'), cli('codex'), quotas, { usage: quota('gpt-6-mini', 'low') }), quota('gpt-6-mini', 'low'), 'codex prefers the task session model and effort');
+          assert.deepEqual(taskModelOf(task('x1', 'codex'), cli('codex'), quotas, { usage: quota('gpt-6-mini') }), quota('gpt-6-mini'), 'a different session model does not borrow the configured effort');
+          assert.deepEqual(taskModelOf(task('x2', 'codex'), cli('codex'), quotas, { usage: quota('gpt-6') }), quota('gpt-6', 'high'), 'the matching model can use the configured effort');
+          assert.deepEqual(taskModelOf(task('x2', 'codex'), cli('codex'), quotas, { usage: {} }), quota('gpt-6', 'high'), 'falls back to the configured model and effort');
+          assert.deepEqual(taskModelOf(task('w1', 'wrap'), cli('wrap', { custom: true, sessionFormat: 'claude' }), quotas), quota('Sonnet 5.5', 'medium'), 'custom CLI with a session format borrows that quota');
           assert.equal(taskModelOf(task('s1', 'claude', 'stopped'), cli('claude'), quotas), undefined, 'stopped tasks show no model');
           assert.equal(taskModelOf(task('k1', 'kimi'), cli('kimi'), quotas), undefined, 'blank model is hidden');
           assert.equal(taskModelOf(task('u1', 'claude'), undefined, quotas), undefined, 'unknown CLI');
           assert.equal(taskModelOf(task('d1', 'claude', 'running', 'gone'), cli('claude'), quotas), undefined, 'deleted account does not fall back to the default account');
           const tasks = [task('c1', 'claude'), task('s1', 'claude', 'error'), task('x1', 'codex')];
-          assert.deepEqual(buildTaskModels(tasks, (item) => cli(item.groupId), quotas, { x1: { usage: { model: 'gpt-6-mini' } } }), { c1: 'Sonnet 5.5', x1: 'gpt-6-mini' });
+          assert.deepEqual(buildTaskModels(tasks, (item) => cli(item.groupId), quotas, { x1: { usage: quota('gpt-6-mini', 'low') } }), { c1: quota('Sonnet 5.5', 'medium'), x1: quota('gpt-6-mini', 'low') });
         });
 
         test('preview definition lookup finds declarations, parameters and imports within the file', () => {

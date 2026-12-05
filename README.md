@@ -30,18 +30,18 @@ Working with several AI coding CLIs usually means a pile of terminal windows. It
 - **Project tree & file preview**: open the right-side project directory tree drawer (`Ctrl + Shift + E`) to browse, filter and insert relative paths into the terminal, or Ctrl + click a path for a preview with syntax highlighting and a code minimap. Beyond code and images, the preview plays video and audio, renders Markdown, HTML pages and CSV tables, opens PDF, Excel, PowerPoint and Word (.docx) files, and lists archive contents without extracting; files beyond the preview limits get a hint and an “Open with default app” button. Maximize the drawer to browse files beside their contents; UTF-8 Markdown and TXT files support source editing and saving with external-change conflict checks, plus a Chinese typography check with one-click fixes. Text selected in a preview can be sent to the current task with its path and line numbers, and videos pick up a same-name subtitle file, showing it over the picture with a clickable cue list and a button to send the current timestamp to the task.
 - **Area and scrolling screenshots**: **Screenshot** in the sidebar footer selects an area of the OneAI window to copy, save as PNG, or send straight to the current task or any other running task; for a scrolling screenshot, scroll with the mouse wheel and the frames are stitched into one tall image.
 - **Any CLI**: installed CLIs are detected from your `PATH`, and any other command can be added as a custom CLI.
-- **Appearance & ambiance**: macOS Liquid Glass visual design with three glass materials, 25 themes (light, dark, eye-care and editor palettes), 6 built-in macOS-style wallpapers or custom local backgrounds, and toggleable workspace rain & snow ambient effects.
+- **Appearance & ambiance**: macOS Liquid Glass visual design with three glass materials, 16 themes (light, dark, eye-care and editor palettes), 6 built-in macOS-style wallpapers or custom local backgrounds, and toggleable workspace rain & snow ambient effects.
 - **English, Simplified Chinese and Traditional Chinese**, plus a short first-run guide with one-click installation for common CLIs.
 
 See [docs/features.md](docs/features.md) for the detailed behavior of every feature.
 
 ## Supported CLIs
 
-OneAI supports six CLIs. At startup it looks up their commands on your `PATH` and offers the ones it finds. The list lives in [`src/main/known-clis.json`](src/main/known-clis.json), and Settings → CLI lists the ones installed on this computer.
+OneAI supports six CLIs. At startup it looks up their commands on your `PATH` and offers the ones it finds. The list lives in [`src/main/known-clis.json`](src/main/known-clis.json), and Settings → CLI updates lists the ones installed on this computer.
 
 Antigravity, Claude Code, Codex, Grok Build, Kimi Code and OpenCode.
 
-A CLI that is not listed can be added under Settings → CLI with a name and a start command. All CLIs run in a normal terminal. Extra features depend on each CLI's local session format:
+A CLI that is not listed can be added under Settings → CLI updates with a name and a start command. All CLIs run in a normal terminal. Extra features depend on each CLI's local session format:
 
 | | Quota | Task summary | Session history | Usage statistics | Multiple accounts |
 | --- | :---: | :---: | :---: | :---: | :---: |

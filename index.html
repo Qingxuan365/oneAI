@@ -10,8 +10,8 @@
       try {
         var saved = JSON.parse(localStorage.getItem('onedesktop_settings') || '{}') || {};
         var theme = saved.theme;
-        if (['light', 'dark', 'bean', 'parchment', 'dusk', 'nord', 'lavender', 'mist', 'forest', 'ink', 'darcula', 'material', 'monokai', 'mariana', 'breakers', 'solarized-dark', 'solarized-light', 'cobalt', 'idea-classic-light', 'idea-light', 'idea-dark', 'idea-contrast', 'kiro-dark', 'kiro-light', 'one-dark'].indexOf(theme) < 0) theme = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
-        var lightThemes = ['light', 'bean', 'parchment', 'lavender', 'mist', 'breakers', 'solarized-light', 'idea-classic-light', 'idea-light', 'kiro-light'];
+        if (['light', 'dark', 'bean', 'parchment', 'dusk', 'nord', 'lavender', 'mist', 'forest', 'ink', 'darcula', 'monokai', 'solarized-dark', 'solarized-light', 'idea-classic-light', 'one-dark'].indexOf(theme) < 0) theme = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+        var lightThemes = ['light', 'bean', 'parchment', 'lavender', 'mist', 'solarized-light', 'idea-classic-light'];
         var glass = ['clear', 'tinted', 'solid'].indexOf(saved.glassMaterial) >= 0 ? saved.glassMaterial : 'tinted';
         document.documentElement.dataset.theme = theme;
         document.documentElement.dataset.themeMode = lightThemes.indexOf(theme) >= 0 ? 'light' : 'dark';

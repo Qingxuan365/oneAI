@@ -111,7 +111,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
   // 打开弹窗且检测完成后检查已安装 CLI 的新版本（主进程缓存 12 小时）；「检查更新」按钮绕过缓存手动检查
   const detectionDone = detectedClis !== null;
   const updatesEnabled = isOpen && detectionDone && Boolean(onRunCliUpdate);
-  const { updates: cliUpdates, status: updateStatus, error: updateError, available: canCheckUpdates, check: checkCliUpdates } = useCliUpdateCheck(updatesEnabled);
+  const { updates: cliUpdates, status: updateStatus, error: updateError, available: canCheckUpdates, check: checkCliUpdates } = useCliUpdateCheck(updatesEnabled ? 'updates' : false);
   const updateCount = Object.keys(cliUpdates).length;
   const updateLabel = updateStatus === 'checking' ? t('检查中…')
     : updateStatus === 'latest' ? t('已是最新')
@@ -174,7 +174,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
         if (event.status === 'done' && event.detectedAfterInstall === false) {
           setInstallWarnings((prev) => ({
             ...prev,
-            [event.cliId]: t('脚本已执行完成，但暂未在 PATH 中找到命令，可稍后在「设置 → CLI」重新检测。'),
+            [event.cliId]: t('脚本已执行完成，但暂未在 PATH 中找到命令，可稍后在「设置 → CLI 更新」重新检测。'),
           }));
         } else if (event.status === 'installing' || event.status === 'queued' || (event.status === 'done' && event.detectedAfterInstall !== false)) {
           setInstallWarnings((prev) => {
@@ -553,7 +553,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
               )}
               {featuredDetected !== null && featuredDetected.length === 0 && (
                 <p className="rounded-md border border-dashed border-line px-2.5 py-2 text-xs leading-relaxed text-fg-faint" data-onboarding-no-cli>
-                  {t('本机暂未检测到已知的 AI 编程 CLI，可直接在右侧勾选并自动安装，或稍后在「设置 → CLI」重新检测。')}
+                  {t('本机暂未检测到已知的 AI 编程 CLI，可直接在右侧勾选并自动安装，或稍后在「设置 → CLI 更新」重新检测。')}
                 </p>
               )}
             </section>
@@ -635,7 +635,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
               </div>
             ) : installableClis.length === 0 ? (
               <div className="flex flex-1 items-center justify-center rounded-lg border border-dashed border-line px-4 py-8 text-xs text-fg-faint">
-                {t('暂未读取到可自动安装的 CLI 清单，可前往「设置 → CLI」手动管理。')}
+                {t('暂未读取到可自动安装的 CLI 清单，可前往「设置 → CLI 更新」手动管理。')}
               </div>
             ) : (
               // 最多完整展示 5 张安装卡片（单卡约 5.5rem + 边框，间距 0.5rem），超出时内部滚动，避免撑高欢迎页弹窗

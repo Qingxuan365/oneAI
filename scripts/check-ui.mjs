@@ -238,12 +238,12 @@ await build({
       flushSync(() => root.render(<div className="workbench-ui relative flex h-screen w-[1100px]">
         <RunningOverview tasks={tasks} cliOf={(task) => cliMap.get(task.groupId)} activeTaskId="r1" unreadTaskIds={new Set(['r2'])}
           snapshots={{ r1: ['> npm test', '', 'all 75 passed'], r2: [] }}
-          gitBranches={{ [keyOf('D:/GitHub/OneAI')]: 'main' }} taskModels={{ r1: 'gpt-6-codex' }} summaries={{ r1: { text: 'run the tests' } }}
+          gitBranches={{ [keyOf('D:/GitHub/OneAI')]: 'main' }} taskModels={{ r1: { model: 'gpt-6-codex', effort: 'high' } }} summaries={{ r1: { text: 'run the tests' } }}
           onSelectTask={(id) => window.events.push('select:' + id)} onClose={() => window.events.push('close-running')} />
       </div>));
     };
-    window.drawHomeGreeting = (greetingMessages, clockOffsetHours = 0) => flushSync(() => root.render(<div className="workbench-ui"><HomeGreeting key={clockOffsetHours} clockOffsetHours={clockOffsetHours} greetingMessages={greetingMessages} /></div>));
-    window.drawSidebar = (isCollapsed = false, clockOffset = 0, withMusic = false, customWidth = null, isDashboardActive = false, runningIds = [], greetingOpts = null) => {
+    window.drawHomeGreeting = (greetingMessages) => flushSync(() => root.render(<div className="workbench-ui"><HomeGreeting greetingMessages={greetingMessages} /></div>));
+    window.drawSidebar = (isCollapsed = false, withMusic = false, customWidth = null, isDashboardActive = false, runningIds = [], greetingOpts = null) => {
       const runningSet = new Set(runningIds);
       const st = (id, fallback = 'idle') => runningSet.has(id) ? 'running' : fallback;
       const tasks = [mkTask('side-a', 'codex', 'D:/GitHub/OneAI', { title: 'Side a', status: st('side-a') }), mkTask('side-b', 'codex', 'D:/GitHub/OneAI', { title: 'Side b', status: st('side-b') }), mkTask('side-c', 'claude', 'D:/sports', { title: 'Side c', status: st('side-c') }), mkTask('side-d', 'claude', 'D:/sports', { title: 'Side d', status: st('side-d', 'stopped') }), mkTask('side-t', 'terminal', 'D:/sports', { title: 'Side t', status: st('side-t') })];
@@ -253,14 +253,13 @@ await build({
       flushSync(() => root.render(<div className="workbench-ui flex h-screen">
         <Sidebar isCollapsed={isCollapsed} isDashboardActive={isDashboardActive} width={customWidth} clis={CLIS} folders={folders} tasks={tasks} activeTaskId="side-a" unreadTaskIds={new Set(['side-a', 'side-b'])}
           gitBranches={{ [keyOf('D:/GitHub/OneAI')]: 'main', [keyOf('D:/sports')]: 'feature/x', [keyOf('D:/plan')]: 'dev' }} recentFolders={recent}
-          clockOffsetHours={clockOffset}
           workStartTime={greetingOpts?.workStartTime}
           workEndTime={greetingOpts?.workEndTime}
           greetingMessages={greetingOpts?.greetingMessages}
           onOpenHome={greetingOpts?.home ? () => window.events.push('home') : undefined}
           onOpenRunning={greetingOpts?.running ? () => window.events.push('open-running') : undefined} isRunningActive={greetingOpts?.runningActive === true}
           summaries={{ 'side-a': { text: 'Fix the login bug', sessionId: 'sess-side-a' }, 'side-b': { text: null }, 'side-c': { text: 'long '.repeat(40).trim() } }}
-          taskModels={{ 'side-a': 'gpt-6-codex', 'side-c': 'model-' + 'x'.repeat(80) }}
+          taskModels={{ 'side-a': { model: 'gpt-6-codex', effort: 'high' }, 'side-c': { model: 'model-' + 'x'.repeat(80) } }}
           onResizeWidth={(w) => window.events.push('resize:' + w)} onResetWidth={() => window.events.push('reset-width')}
           onToggleCollapse={() => window.events.push('toggle-collapse')}
           onToggleAllFolders={(expand) => window.events.push('toggle-all:' + expand)}
@@ -320,7 +319,7 @@ await build({
       </div>));
     };
     function SettingsHarness({ initialCustomClis = [], detected = { codex: true, claude: true, grok: true, kimi: false } }) {
-      const [settings, setSettings] = React.useState({ theme: 'dark', glassMaterial: 'tinted', rainIntensity: 0, snowIntensity: 0, workspaceBackgroundPreset: 'none', workspaceBackgroundImage: '', workspaceBackgroundOpacity: 32, workspaceBackgroundBlur: 0, voiceReminderEnabled: true, workReminderHours: 1, workStartTime: '09:00', workEndTime: '18:00', greetingMessages: { morning: '', noon: '', afternoon: '', evening: '' }, terminalFontSize: 15, terminalLineHeight: 1.3, uiScale: 'comfortable', terminalCursorStyle: 'bar', terminalCursorBlink: true, previewMinimap: true, musicDirectory: '', musicPlayerVisible: true, musicStreams: [], clockOffsetHours: 0, topbarDateVisible: true, language: 'zh-CN', onboardingDone: true, accounts: [], customClis: initialCustomClis });
+      const [settings, setSettings] = React.useState({ theme: 'dark', glassMaterial: 'tinted', rainIntensity: 0, snowIntensity: 0, workspaceBackgroundPreset: 'none', workspaceBackgroundImage: '', workspaceBackgroundOpacity: 32, workspaceBackgroundBlur: 0, voiceReminderEnabled: true, workReminderHours: 1, workStartTime: '09:00', workEndTime: '18:00', greetingMessages: { morning: '', noon: '', afternoon: '', evening: '' }, terminalFontSize: 15, terminalLineHeight: 1.3, uiScale: 'comfortable', terminalCursorStyle: 'bar', terminalCursorBlink: true, previewMinimap: true, musicDirectory: '', musicPlayerVisible: true, musicStreams: [], topbarDateVisible: true, language: 'zh-CN', onboardingDone: true, accounts: [], customClis: initialCustomClis });
       setLanguage(settings.language);
       window.currentSettings = () => settings;
       window.currentCustomClis = () => settings.customClis;
@@ -556,7 +555,7 @@ app.whenReady().then(async () => {
       await new Promise(r => setTimeout(r, 250));
       check('close visible when task focused', getComputedStyle(document.querySelector('button[aria-label="关闭 Task 1: UI regression"]')).opacity === '1');
       const colors = [];
-      // 全部 25 个主题：正文、次要文字与点缀色在面板 / 画布上的对比度（WCAG 相对亮度）须达到下限
+      // 全部内置主题：正文、次要文字与点缀色在面板 / 画布上的对比度（WCAG 相对亮度）须达到下限
       const ALL_THEMES = window.ALL_THEMES;
       const rgbOf = name => getComputedStyle(document.documentElement).getPropertyValue('--color-' + name).trim().split(' ').map(Number);
       const lum = ([r, g, b]) => { const f = v => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }; return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b); };
@@ -573,7 +572,7 @@ app.whenReady().then(async () => {
         colors.push(panel);
         check(theme + ' sidebar header blends into the sidebar material instead of a separate bar', getComputedStyle(document.querySelector('aside > div')).backgroundColor === 'rgba(0, 0, 0, 0)');
       }
-      check('all 25 theme panel colors differ', ALL_THEMES.length === 25 && new Set(colors).size === colors.length);
+      check('all built-in theme panel colors differ', new Set(colors).size === colors.length);
       const statusLabels = { starting: ['启动中', 'Starting'], running: ['运行中', 'Running'], idle: ['空闲', 'Free'], waiting: ['等待输入', 'Waiting'], stopped: ['已停止', 'Stopped'], error: ['启动失败', 'Failed'] };
       const statusBarLabel = () => document.getElementById('oneai-statusbar-status');
       for (const [status, [label, englishLabel]] of Object.entries(statusLabels)) {
@@ -986,11 +985,9 @@ app.whenReady().then(async () => {
       const summaryOf = id => row(id).querySelector('[data-task-summary]');
       check('a task with a session shows its latest message on a second line', summaryOf('a')?.textContent === 'Fix the login bug');
       check('a task with no message yet shows the new-session line with its start time', /^新会话 · [0-9]{2}:[0-9]{2}$/.test(summaryOf('b')?.textContent || ''));
-      const hourOf = () => Number((summaryOf('b').textContent.match(/([0-9]{2}):[0-9]{2}/) || [])[1]);
-      const hour0 = hourOf();
-      window.drawSidebar(false, 5); await tick();
-      check('the new-session time follows the clock offset setting', hourOf() === (hour0 + 5) % 24, hour0 + ' -> ' + hourOf());
-      window.drawSidebar(); await tick();
+      const created = new Date(1);
+      const localTime = [created.getHours(), created.getMinutes()].map(part => String(part).padStart(2, '0')).join(':');
+      check('the new-session time uses system local time', summaryOf('b')?.textContent === '新会话 · ' + localTime);
       check('a task whose summary is not read yet reserves the line without text', summaryOf('d') && summaryOf('d').textContent.trim() === '' && summaryOf('d').getBoundingClientRect().height > 0);
       check('CLIs without readable sessions stay single-line', !summaryOf('t'));
       check('a long message is truncated to one line instead of wrapping', summaryOf('c').scrollWidth > summaryOf('c').clientWidth && summaryOf('c').getBoundingClientRect().height < 24);
@@ -999,13 +996,14 @@ app.whenReady().then(async () => {
       {
         const modelOf = id => row(id).querySelector('[data-task-model]');
         const line = summaryOf('a').parentElement;
-        check('the current model shows at the right end of the second line', modelOf('a')?.textContent === 'gpt-6-codex'
+        check('the current model and effort show at the right end of the second line', modelOf('a')?.firstElementChild.textContent === 'gpt-6-codex'
+          && modelOf('a').lastElementChild.textContent === '· high'
           && modelOf('a').parentElement === line
           && modelOf('a').getBoundingClientRect().left >= summaryOf('a').getBoundingClientRect().right
           && line.getBoundingClientRect().right - modelOf('a').getBoundingClientRect().right < 2
           && Math.abs(modelOf('a').getBoundingClientRect().top - summaryOf('a').getBoundingClientRect().top) < 6);
         const c = modelOf('c');
-        check('a long model name is truncated and leaves room for the message', Boolean(c) && c.scrollWidth > c.clientWidth
+        check('a long model name is truncated and leaves room for the message', Boolean(c) && c.firstElementChild.scrollWidth > c.firstElementChild.clientWidth
           && c.getBoundingClientRect().width <= c.parentElement.getBoundingClientRect().width * 0.46
           && summaryOf('c').getBoundingClientRect().width > 20 && row('c').getBoundingClientRect().height < 60);
         check('tasks without a model show no model label', !modelOf('b') && !modelOf('t') && !modelOf('d'));
@@ -1028,8 +1026,9 @@ app.whenReady().then(async () => {
           && treeBtn.getAttribute('aria-label') === '查看 sports 的目录树'
           && getComputedStyle(treeBtn).opacity === '0');
         const grip = folderRows()[1].querySelector('button[draggable]');
-        check('the folder drag handle is at least 20 px wide with a 14 px grip icon',
-          grip.getBoundingClientRect().width >= 20 && grip.querySelector('svg').getBoundingClientRect().width >= 14);
+        check('the folder drag handle is visible before hover, at least 20 px wide, with a 14 px grip icon',
+          !grip.closest('[data-folder-head]').matches(':hover') && getComputedStyle(grip).opacity === '1'
+          && grip.getBoundingClientRect().width >= 20 && grip.querySelector('svg').getBoundingClientRect().width >= 14);
         const toggle = folderRows()[1].querySelector('[data-folder-toggle]');
         check('the folder expand target covers the chevron and folder icon with a hit area at least 40 x 28 px',
           toggle.getBoundingClientRect().width >= 40 && toggle.getBoundingClientRect().height >= 28 && Boolean(toggle.querySelector('svg + .folder-card-icon > svg'))
@@ -1159,7 +1158,7 @@ app.whenReady().then(async () => {
         && !document.querySelector('[data-folder-strip] svg + svg'));
 
       // 后台运行中任务（含激活任务空闲、Dashboard 视图、折叠侧栏）环形霓虹效果
-      window.drawSidebar(false, 0, false, null, false, ['side-b', 'side-c']); await tick();
+      window.drawSidebar(false, false, null, false, ['side-b', 'side-c']); await tick();
       check('background running tasks show neon ring while idle active task does not',
         !row('a').classList.contains('task-neon-running') && !row('a').querySelector('[data-task-neon]')
         && row('b').classList.contains('task-neon-running') && Boolean(row('b').querySelector('[data-task-neon="running"]'))
@@ -1247,15 +1246,15 @@ app.whenReady().then(async () => {
       document.documentElement.dataset.windowHidden = 'false';
       check('running circuit beam resumes when window is visible again',
         window.matchMedia('(prefers-reduced-motion: reduce)').matches || getComputedStyle(runningPulse).animationPlayState === 'running');
-      window.drawSidebar(false, 0, false, null, true, ['side-b', 'side-c']); await tick();
+      window.drawSidebar(false, false, null, true, ['side-b', 'side-c']); await tick();
       check('running tasks keep neon ring while Dashboard is active',
         !row('a').querySelector('[data-task-neon]')
         && Boolean(row('b').querySelector('[data-task-neon="running"]'))
         && Boolean(row('c').querySelector('[data-task-neon="running"]')));
       check('background folder pulses stay visible on Dashboard', Boolean(pulse('b') && pulse('c')));
-      window.drawSidebar(false, 0, false, null, false, ['side-c']); await tick();
+      window.drawSidebar(false, false, null, false, ['side-c']); await tick();
       check('a task that leaves running status loses its pulse', !pulse('b') && Boolean(pulse('c')));
-      window.drawSidebar(true, 0, false, null, false, ['side-b', 'side-c']); await tick();
+      window.drawSidebar(true, false, null, false, ['side-b', 'side-c']); await tick();
       check('collapsed rail running tasks show neon ring without horizontal overflow',
         !strip('a').classList.contains('task-neon-running') && !strip('a').querySelector('[data-task-neon]')
         && strip('b').classList.contains('task-neon-running') && Boolean(strip('b').querySelector('[data-task-neon="running"]'))
@@ -1618,7 +1617,7 @@ app.whenReady().then(async () => {
       [...document.querySelectorAll('[role="tab"]')].find(t => t.textContent.includes('外观')).click(); await tick(200);
       const names = label => [...document.querySelectorAll('[aria-label="' + label + '"] button')].map(b => b.textContent.trim()).join('|');
       check('settings lists the eye-care themes', names('护眼主题色') === '豆沙绿|羊皮纸|薰衣草|雾灰|暖夜|北极灰蓝|森夜|墨夜');
-      check('settings lists the editor themes (Darcula, Sublime Material, the Sublime Text built-ins, the IDEA themes, Kiro and One Dark)', names('编辑器配色主题') === 'Darcula|Sublime Material|Monokai|Mariana|Breakers|Solarized Dark|Solarized Light|Cobalt|IntelliJ Light|IDEA Light|IDEA Dark|IDEA 高对比度|Kiro Dark|Kiro Light|One Dark');
+      check('settings lists exactly six classic editor themes', names('编辑器配色主题') === 'Darcula|Monokai|Solarized Dark|Solarized Light|IntelliJ Light|One Dark');
       const glassButtons = [...document.querySelectorAll('[aria-label="界面玻璃材质"] button[data-glass-option]')];
       check('appearance settings exposes the 3 macOS 27 glass material tiers with tinted selected by default', glassButtons.map(b => b.dataset.glassOption).join('|') === 'clear|tinted|solid' && glassButtons[1]?.getAttribute('aria-pressed') === 'true');
       glassButtons[0].click(); await tick(100);
@@ -1787,7 +1786,7 @@ app.whenReady().then(async () => {
       }
       check('auto-added accounts can be deleted like any other account', !window.currentAccounts().some(acc => acc.cliId === 'grok'));
       // 设置 → CLI：自动检测结果与自定义 CLI
-      const cliTab = [...document.querySelectorAll('[role="tab"]')].find(t => t.textContent.trim() === 'CLI');
+      const cliTab = document.querySelector('#settings-tab-clis');
       check('settings has a CLI tab', Boolean(cliTab));
       cliTab.click(); await tick();
       const detectedRows = [...document.querySelectorAll('section[aria-label="自动检测的 CLI"] li')];
@@ -1813,14 +1812,9 @@ app.whenReady().then(async () => {
       hoursInput().focus(); setValue(hoursInput(), ''); hoursInput().blur(); await tick();
       check('leaving the reminder input empty restores the last valid value', hoursInput().value === '12');
       [...document.querySelectorAll('[role="tab"]')].find(t => t.textContent.trim() === '时间').click(); await tick();
-      const offsetInput = () => document.querySelector('input[aria-label="状态栏时钟增加的小时数"]');
-      offsetInput().focus(); setValue(offsetInput(), '-'); await tick();
-      check('clock offset accepts a lone minus sign while typing', offsetInput().value === '-');
-      setValue(offsetInput(), '-5'); await tick();
-      check('clock offset accepts a negative number typed by keyboard', offsetInput().value === '-5' && document.querySelector('[role="tabpanel"]').textContent.includes('-5 小时'));
-      offsetInput().blur(); await tick();
-      check('clock offset keeps the committed negative value after blur', offsetInput().value === '-5');
-      setValue(offsetInput(), '0'); offsetInput().blur(); await tick();
+      const timePanel = document.querySelector('[role="tabpanel"]');
+      check('time settings remove clock offsets and still show the date, clock preview and status bar options',
+        !timePanel.textContent.includes('增加小时数') && ['显示年月日', '当前状态栏显示', '显示状态栏'].every(label => timePanel.textContent.includes(label)));
       // 设置 → 提醒 → 音乐播放器：在线音乐
       [...document.querySelectorAll('[role="tab"]')].find(t => t.textContent.trim() === '提醒').click(); await tick();
       const streamGroup = () => document.querySelector('[role="group"][aria-label="在线音乐"]');
@@ -1843,7 +1837,7 @@ app.whenReady().then(async () => {
       check('the sixth source makes the list scroll and keeps its height at five rows', streamRows().length === 6 && streamList().scrollHeight > streamList().clientHeight + 1 && Math.abs(streamList().clientHeight - streamRows()[0].offsetHeight * 5) < 12);
       streamRows()[5].querySelector('button[aria-label^="删除"]').click(); await tick();
       check('a music source can be deleted', streamRows().length === 5);
-      [...document.querySelectorAll('[role="tab"]')].find(t => t.textContent.trim() === 'CLI').click(); await tick();
+      document.querySelector('#settings-tab-clis').click(); await tick();
       const customAdd = () => [...document.querySelectorAll('section[aria-label="自定义 CLI"] button')].find(b => b.textContent.includes('添加 CLI'));
       const customForm = () => document.querySelector('form[aria-label="添加自定义 CLI"], form[aria-label="编辑自定义 CLI"]');
       const customRow = () => document.querySelector('li[data-custom-cli-id]');
@@ -1884,16 +1878,16 @@ app.whenReady().then(async () => {
       check('appearance page offers all three languages with the current one pressed', langBtn('简体中文')?.getAttribute('aria-pressed') === 'true' && langBtn('繁體中文')?.getAttribute('aria-pressed') === 'false' && langBtn('English')?.getAttribute('aria-pressed') === 'false');
       langBtn('繁體中文').click(); await tick(150);
       check('the tray switch keeps its state in Traditional Chinese', traySwitch('關閉時隱藏至系統匣')?.getAttribute('aria-checked') === 'true');
-      check('Traditional Chinese updates settings, renderer locale, and the main-process bridge', window.currentSettings().language === 'zh-TW' && tabLabels() === '外觀|時間|終端|帳號|CLI|提醒|快速鍵|說明|關於' && document.documentElement.lang === 'zh-TW' && window.mainLanguage === 'zh-TW' && window.getDateLocale() === 'zh-TW');
+      check('Traditional Chinese updates settings, renderer locale, and the main-process bridge', window.currentSettings().language === 'zh-TW' && tabLabels() === '外觀|時間|終端|帳號|CLI 更新|提醒|快速鍵|說明|關於' && document.documentElement.lang === 'zh-TW' && window.mainLanguage === 'zh-TW' && window.getDateLocale() === 'zh-TW');
       langBtn('English').click(); await tick(300);
       const trayLabelEn = 'Hide to the system tray on close';
       traySwitch(trayLabelEn).click(); await tick();
       check('the English tray switch can turn the preference off', window.currentSettings().closeToTray === false && traySwitch(trayLabelEn)?.getAttribute('aria-checked') === 'false');
       check('choosing English stores the language setting', window.currentSettings().language === 'en');
-      check('settings tabs switch to English at once', tabLabels() === 'Appearance|Time|Terminal|Account|CLI|Reminders|Shortcuts|Guide|About');
+      check('settings tabs switch to English at once', tabLabels() === 'Appearance|Time|Terminal|Account|CLI updates|Reminders|Shortcuts|Guide|About');
       check('theme names follow the language', [...document.querySelectorAll('[aria-label="Eye-care theme colors"] button')].map(b => b.textContent.trim()).join('|') === 'Bean Green|Parchment|Lavender|Mist Gray|Warm Night|Arctic Gray Blue|Forest Night|Ink Night');
       const hasCjkS = (txt) => [...txt].some(c => c.charCodeAt(0) >= 0x2e80);
-      for (const tabName of ['Time', 'Terminal', 'Account', 'CLI', 'Reminders', 'Shortcuts', 'About']) {
+      for (const tabName of ['Time', 'Terminal', 'Account', 'CLI updates', 'Reminders', 'Shortcuts', 'About']) {
         [...document.querySelectorAll('[role="tab"]')].find(t => t.textContent.trim() === tabName).click(); await tick(250);
         const dlg = document.querySelector('[role="dialog"]');
         const parts = [dlg.textContent, ...[...dlg.querySelectorAll('[title],[aria-label],[placeholder]')].flatMap(e => ['title', 'aria-label', 'placeholder'].map(a => e.getAttribute(a) || ''))];
@@ -1917,7 +1911,7 @@ app.whenReady().then(async () => {
       check('accounts page shows the real home directory instead of a fixed path', document.body.textContent.includes('C:/Users/tester') && !document.body.textContent.includes('你'));
       [...document.querySelectorAll('[role="tab"]')].find(t => t.textContent.trim() === 'Appearance').click(); await tick();
       langBtn('简体中文').click(); await tick(300);
-      check('switching back to Simplified Chinese restores the Chinese labels', tabLabels() === '外观|时间|终端|账号|CLI|提醒|快捷键|说明|关于');
+      check('switching back to Simplified Chinese restores the Chinese labels', tabLabels() === '外观|时间|终端|账号|CLI 更新|提醒|快捷键|说明|关于');
       } catch (e) { check('settings language tests threw: ' + String(e.stack).split(String.fromCharCode(10)).slice(0, 3).join(' | '), false); }
       return checks;
     })()\`));
@@ -2494,7 +2488,7 @@ app.whenReady().then(async () => {
       window.clearRoot();
       return checks;
     })()\`));
-    // 左侧区域：拖放不跳转、折叠不卸载播放器、任务行保留焦点、菜单限高、问候语跟随时钟偏移
+    // 左侧区域：拖放不跳转、折叠不卸载播放器、任务行保留焦点、菜单限高、问候语跟随系统时间
     result.push(...await win.webContents.executeJavaScript(\`(async () => {
       const checks = [];
       const check = (name, ok) => checks.push({ name, ok: Boolean(ok) });
@@ -2515,12 +2509,12 @@ app.whenReady().then(async () => {
       field.remove();
 
       window.electronAPI.resolveMusicStream = async (url) => [{ name: '', url }];
-      window.drawSidebar(false, 0, true); await wait(300);
+      window.drawSidebar(false, true); await wait(300);
       const player = () => document.querySelector('[role="group"][aria-label="音乐播放器"]');
       const before = player();
-      window.drawSidebar(true, 0, true); await wait(300);
+      window.drawSidebar(true, true); await wait(300);
       check('collapsing the sidebar keeps the music player mounted (hidden)', before && player() === before && player().hidden);
-      window.drawSidebar(false, 0, true); await wait(300);
+      window.drawSidebar(false, true); await wait(300);
       check('expanding again shows the same player instance', player() === before && !player().hidden);
       const volSlider = player()?.querySelector('input[aria-label="音量"]');
       if (volSlider) {
@@ -2681,7 +2675,7 @@ app.whenReady().then(async () => {
           window.events.includes('resize:' + cap) && !window.events.some((e) => /^resize:d+$/.test(e) && Number(e.slice(7)) > cap) && resizer?.getAttribute('aria-valuemax') === '550');
       }
 
-      window.drawSidebar(false, 0, false, 340); await wait(50);
+      window.drawSidebar(false, false, 340); await wait(50);
       check('custom sidebar width applies cleanly', document.getElementById('oneai-sidebar').getBoundingClientRect().width === 340);
       const sidebar = document.getElementById('oneai-sidebar');
       const keyboardResizer = sidebar.querySelector('[role="separator"]');
@@ -2716,12 +2710,19 @@ app.whenReady().then(async () => {
       document.querySelector('button[aria-label="展开左侧导航栏"]').click();
       check('collapsed footer offers expand sidebar button', window.events.includes('toggle-collapse'));
 
-      const hour = new Date().getHours();
-      window.drawHomeGreeting(undefined, (26 - hour) % 24); await wait();
-      check('greeting follows the clock offset', document.querySelector('[data-home-greeting]')?.textContent.includes('晚上好，注意休息'));
-      window.drawHomeGreeting(undefined, (15 - hour + 24) % 24); await wait();
-      check('greeting updates when the clock offset changes', document.querySelector('[data-home-greeting]')?.textContent.includes('下午好，聚精会神'));
-      window.clearRoot();
+      const originalDateNow = Date.now;
+      try {
+        Date.now = () => new Date(2026, 0, 5, 2).getTime();
+        window.drawHomeGreeting(); await wait();
+        check('greeting follows system time at night', document.querySelector('[data-home-greeting]')?.textContent === '晚上好，注意休息');
+        window.clearRoot();
+        Date.now = () => new Date(2026, 0, 5, 9).getTime();
+        window.drawHomeGreeting(); await wait();
+        check('greeting follows system time in the morning', document.querySelector('[data-home-greeting]')?.textContent === '上午好，元气满满');
+      } finally {
+        Date.now = originalDateNow;
+        window.clearRoot();
+      }
       return checks;
     })()\`));
     result.push(...await win.webContents.executeJavaScript(\`(async () => {
@@ -3822,21 +3823,21 @@ app.whenReady().then(async () => {
 
       // 侧栏数据面板菜单（三语切换）与数据面板全量分析页面
       window.events = [];
-      window.drawSidebar(false, 0, false, null, false); await wait(100);
+      window.drawSidebar(false, false, null, false); await wait(100);
       const navBtn = document.querySelector('[data-dashboard-nav]');
       check('expanded sidebar shows 数据面板 in Simplified Chinese below brand header and triggers onOpenDashboard', Boolean(navBtn) && navBtn.querySelector(':scope > span').textContent.trim() === '数据面板' && navBtn.getBoundingClientRect().top >= document.querySelector('aside > div').getBoundingClientRect().bottom - 1 && (navBtn.click(), window.events.includes('open-dashboard')));
       window.setUiLanguage('zh-TW');
-      window.drawSidebar(false, 0, false, null, false); await wait(60);
+      window.drawSidebar(false, false, null, false); await wait(60);
       check('expanded sidebar shows 數據面板 in Traditional Chinese', document.querySelector('[data-dashboard-nav] > span')?.textContent.trim() === '數據面板');
       window.setUiLanguage('en');
-      window.drawSidebar(false, 0, false, null, false); await wait(60);
+      window.drawSidebar(false, false, null, false); await wait(60);
       check('expanded sidebar shows Dashboard in English', document.querySelector('[data-dashboard-nav] > span')?.textContent.trim() === 'Dashboard');
       window.setUiLanguage('zh-CN');
       window.events = [];
-      window.drawSidebar(false, 0, false, null, true); await wait(100);
+      window.drawSidebar(false, false, null, true); await wait(100);
       check('active Dashboard clears task active highlight', document.querySelector('[data-dashboard-nav]')?.getAttribute('aria-current') === 'page' && !document.querySelector('[data-task-id="side-a"] button[aria-current]'));
       window.events = [];
-      window.drawSidebar(true, 0, false, null, false); await wait(100);
+      window.drawSidebar(true, false, null, false); await wait(100);
       check('collapsed sidebar keeps Dashboard icon entry', Boolean(document.querySelector('[data-dashboard-nav]')) && (document.querySelector('[data-dashboard-nav]').click(), window.events.includes('open-dashboard')));
 
       window.events = [];
@@ -3930,7 +3931,7 @@ app.whenReady().then(async () => {
         }
         return { ok: true, branch: 'feature/x', hasConflicts: false, entries: [], insertions: 0, deletions: 0 };
       };
-      window.drawSidebar(false, 0, false, null, false, [], {
+      window.drawSidebar(false, false, null, false, [], {
         workStartTime: '09:00',
         workEndTime: '18:00',
         greetingMessages: { morning: '自定义早安', noon: '自定义午安', afternoon: '自定义下午', evening: '自定义晚安' },
@@ -3956,7 +3957,7 @@ app.whenReady().then(async () => {
       sidebarCountFixture = false;
       window.drawHomeGreeting({ morning: '自定义早安', noon: '自定义午安', afternoon: '自定义下午', evening: '自定义晚安' }); await wait(40);
       check('start page greeting shows the custom message matching the active work period', (document.querySelector('[data-home-greeting]')?.textContent ?? '').startsWith('自定义'));
-      window.drawSidebar(false, 0, false, null, false, []); await wait(80);
+      window.drawSidebar(false, false, null, false, []); await wait(80);
       reviewGitCalls = 0;
       const sidebarHeader = document.querySelector('[data-sidebar-header]');
       const brandName = sidebarHeader?.querySelector('[data-sidebar-brand-title] > span');
@@ -3971,18 +3972,18 @@ app.whenReady().then(async () => {
         && Boolean(sidebarHeader.querySelector('[data-home-greeting]'))
         && sidebarHeader.querySelector('[data-home-greeting]').getBoundingClientRect().top >= brandVersion.getBoundingClientRect().bottom - 1
         && !document.querySelector('aside').textContent.includes('All agents in one.'));
-      window.drawSidebar(false, 0, false, null, false, [], { greetingMessages: { morning: '自定义早安', noon: '自定义午安', afternoon: '自定义下午', evening: '自定义晚安' } }); await wait(40);
+      window.drawSidebar(false, false, null, false, [], { greetingMessages: { morning: '自定义早安', noon: '自定义午安', afternoon: '自定义下午', evening: '自定义晚安' } }); await wait(40);
       check('sidebar brand area shows the custom period greeting under the version', (sidebarHeader.isConnected ? sidebarHeader : document.querySelector('[data-sidebar-header]')).querySelector('[data-home-greeting]')?.textContent.startsWith('自定义'));
       {
         const projectsHead = () => document.querySelector('#oneai-sidebar [data-sidebar-projects-title]');
-        window.drawSidebar(false, 0, false, null, false, ['side-b']); await wait(40);
+        window.drawSidebar(false, false, null, false, ['side-b']); await wait(40);
         check('the projects section shows no running-task count line under its title',
           Boolean(projectsHead()) && !document.querySelector('#oneai-sidebar [data-sidebar-running]')
           && !document.querySelector('#oneai-sidebar').textContent.includes('运行中任务'));
       }
-      window.drawSidebar(false, 0, false, null, false, []); await wait(40);
+      window.drawSidebar(false, false, null, false, []); await wait(40);
       reviewGitCalls = 0;
-      window.drawSidebar(false, 0, false, 240, false, []); await wait(60);
+      window.drawSidebar(false, false, 240, false, []); await wait(60);
       {
         const sportsRow = [...document.querySelectorAll('#oneai-sidebar [data-folder-row]')].find((r) => r.dataset.folderKey.endsWith('sports'));
         const nameEl = sportsRow?.querySelector('[data-folder-name] [data-folder-title]');
@@ -3997,7 +3998,7 @@ app.whenReady().then(async () => {
       }
       {
         window.events = [];
-        window.drawSidebar(false, 0, false, 240, false, ['side-a'], { home: true, running: true }); await wait(60);
+        window.drawSidebar(false, false, 240, false, ['side-a'], { home: true, running: true }); await wait(60);
         const runBtn = document.querySelector('#oneai-sidebar [data-running-nav]');
         const navCards = [...document.querySelectorAll('#oneai-sidebar .sidebar-nav-card')];
         const homeBtn = document.querySelector('#oneai-sidebar [data-home-nav]');
@@ -4012,11 +4013,11 @@ app.whenReady().then(async () => {
         check('the Running entry is labelled Session panel and turns its text green while sessions are alive',
           runBtn.querySelector('[data-running-label]')?.textContent === '会话面板'
           && getComputedStyle(runBtn.querySelector('[data-running-label]')).color === getComputedStyle(runBtn.querySelector('[data-running-count]')).backgroundColor);
-        window.drawSidebar(false, 0, false, null, false, ['side-a'], { home: true, running: true, runningActive: true }); await wait(40);
+        window.drawSidebar(false, false, null, false, ['side-a'], { home: true, running: true, runningActive: true }); await wait(40);
         check('while the overview is shown the Running entry is selected and Home is not',
           document.querySelector('#oneai-sidebar [data-running-nav]').getAttribute('aria-current') === 'page'
           && !document.querySelector('#oneai-sidebar [data-home-nav]').hasAttribute('aria-current'));
-        window.drawSidebar(true, 0, false, null, false, ['side-a'], { home: true, running: true }); await wait(40);
+        window.drawSidebar(true, false, null, false, ['side-a'], { home: true, running: true }); await wait(40);
         check('the collapsed rail keeps a Running icon button with its count',
           document.querySelector('#oneai-sidebar [data-running-nav] [data-running-count]')?.textContent === '4');
       }
@@ -4049,7 +4050,7 @@ app.whenReady().then(async () => {
         check('the overview explains when no terminal is running', !document.querySelector('[data-running-card]')
           && document.querySelector('[data-running-overview]').textContent.includes('当前没有运行中的终端'));
       }
-      window.drawSidebar(false, 0, false, null, false, []); await wait(40);
+      window.drawSidebar(false, false, null, false, []); await wait(40);
       reviewGitCalls = 0;
       {
         const dash = document.querySelector('[data-dashboard-nav]');
@@ -4189,7 +4190,7 @@ app.whenReady().then(async () => {
       const resetMorningBtn = document.querySelector('button[aria-label="恢复早上默认提示语"]');
       check('customizing a period greeting shows a reset button and saves input value', morningInput.value === '早起写代码' && Boolean(resetMorningBtn));
       resetMorningBtn.click(); await wait(60);
-      check('resetting a period greeting clears custom text back to default placeholder', morningInput.value === '' && morningInput.placeholder === '早上好，元气满满');
+      check('resetting a period greeting clears custom text back to default placeholder', morningInput.value === '' && morningInput.placeholder === '上午好，元气满满');
       window.clearRoot();
 
       // 软件更新：侧栏徽标（可用、忽略、下载中、已下载、折叠态）与更新弹窗各状态
@@ -4471,7 +4472,7 @@ app.whenReady().then(async () => {
           !document.querySelector('[data-running-overview]') && !runningNav.hasAttribute('aria-current') && Boolean([...document.querySelectorAll('.xterm')].find(node => node.getClientRects().length)));
         document.querySelector('header button[aria-label="在终端中搜索"]').click(); await wait();
         homeNav.click(); await wait();
-        check('Home from a task shows the start page and keeps the terminal mounted', homeNav.getAttribute('aria-current') === 'page' && document.querySelector('main h2')?.textContent === '开始一个任务' && !document.querySelector('main input[aria-label="在终端中搜索"]') && terminal?.isConnected && !terminal.getClientRects().length && killedSessions === 0);
+        check('Home from a task shows the start page and keeps the terminal mounted', homeNav.getAttribute('aria-current') === 'page' && document.querySelector('main h2')?.textContent === 'OneAI 工作台' && !document.querySelector('main input[aria-label="在终端中搜索"]') && terminal?.isConnected && !terminal.getClientRects().length && killedSessions === 0);
         check('the Home card shows the same selected state as Dashboard while on the start page',
           homeNav.getAttribute('aria-current') === 'page' && homeNav.classList.contains('sidebar-nav-card-active') && !dashboardNav.classList.contains('sidebar-nav-card-active'));
         dashboardNav.click(); await wait();
@@ -4656,7 +4657,7 @@ app.whenReady().then(async () => {
           const treeShownBeforeHome = slot()?.childElementCount > 0;
           document.querySelector('[data-home-nav]')?.click(); await wait(500);
           check('clicking Home while the project tree fills the main area closes the tree and shows the start page',
-            treeShownBeforeHome && slot()?.childElementCount === 0 && document.querySelector('main h2')?.textContent === '开始一个任务' && document.querySelector('main h2').getClientRects().length > 0);
+            treeShownBeforeHome && slot()?.childElementCount === 0 && document.querySelector('main h2')?.textContent === 'OneAI 工作台' && document.querySelector('main h2').getClientRects().length > 0);
           taskCard?.click(); await wait(500);
           // 目录树占满主区域时，从文件夹「+」新建任务也要切回新任务的终端
           folderBtn.click(); await wait(500);
@@ -4974,7 +4975,7 @@ app.whenReady().then(async () => {
       check('artifact shelf shows an invalid directory explanation', $('[data-artifact-shelf] [role=alert]')?.textContent.includes('相对目录'));
       return results;
     })()\`));
-    // Settings → About: installed CLIs, version checks and the update action.
+    // Settings → CLI updates: one detected list, version checks and the update action.
     result.push(...await win.webContents.executeJavaScript(\`(async () => {
       const checks = [];
       const check = (name, ok) => checks.push({ name, ok: Boolean(ok) });
@@ -4982,25 +4983,44 @@ app.whenReady().then(async () => {
       const $ = (selector) => document.querySelector(selector);
       const api = window.electronAPI;
       const original = api.checkCliUpdates;
+      const originalKnown = api.listKnownClis;
       const log = [];
       let finishCheck;
       api.checkCliUpdates = (force) => { log.push(force); return new Promise((resolve) => { finishCheck = resolve; }); };
+      api.listKnownClis = async () => [
+        { id: 'codex', name: 'Codex', command: 'codex' },
+        { id: 'claude', name: 'Claude Code', command: 'claude' },
+        { id: 'pi', name: 'Pi', command: 'pi' },
+      ];
       window.clearRoot();
-      window.drawSettings({ detected: { codex: true, claude: true, 'custom-helper': true },
+      window.drawSettings({ detected: { codex: true, claude: true, pi: true, 'custom-helper': true },
         initialCustomClis: [{ id: 'custom-helper', name: 'Local Helper', command: 'local-helper' }] });
       $('#settings-tab-about').click(); await wait();
-      const rows = () => [...document.querySelectorAll('[data-settings-installed-cli]')];
+      check('About only offers OneAI software updates and does not check CLI versions',
+        !log.length && !$('[data-settings-cli-updates]')
+        && [...document.querySelectorAll('#settings-tabpanel h3')].map((heading) => heading.textContent.trim()).join('|') === '软件更新');
+      const cliTab = $('#settings-tab-clis');
+      cliTab.click(); await wait();
+      const rows = () => [...document.querySelectorAll('#settings-tabpanel [data-cli-id]')];
       const checkButton = () => $('[data-settings-check-cli-updates]');
-      check('About lists detected built-in and custom CLIs before a network check',
-        rows().map((row) => row.dataset.settingsInstalledCli).join() === 'claude,codex,custom-helper' && log.length === 0);
-      check('About shows the CLI section alongside the software update section',
-        [...document.querySelectorAll('#settings-tabpanel h3')].map((heading) => heading.textContent.trim()).join('|') === '软件更新|CLI 更新');
+      check('CLI updates shows one detected list, separate custom management, and only reads local versions on entry',
+        cliTab.textContent.trim() === 'CLI 更新'
+        && rows().map((row) => row.dataset.cliId).join() === 'claude,codex,pi'
+        && document.querySelectorAll('#settings-tabpanel li').length === 4
+        && $('[data-custom-cli-id="custom-helper"]')?.textContent.includes('已安装') && log.join() === 'installed');
+      check('the update button stays available during the local read', !checkButton().disabled);
+      finishCheck({ ok: true, checkedAt: 0, updates: [], versions: { codex: '1.2.3', claude: '2.1.0' } }); await wait();
+      check('the same detected rows show both commands and available local versions before a network check',
+        rows()[0]?.querySelector('[data-cli-version]')?.textContent.trim() === '2.1.0'
+        && rows()[1]?.querySelector('[data-cli-version]')?.textContent.trim() === '1.2.3'
+        && rows()[1]?.querySelector('.font-mono')?.textContent.trim() === 'codex'
+        && !rows()[2]?.querySelector('[data-cli-version]') && !rows().some((row) => row.querySelector('button')));
       checkButton().click(); await wait();
       check('a CLI update check refreshes detection, bypasses cache and locks the button',
-        log.join() === 'true' && window.events.includes('redetect') && checkButton().disabled);
+        log.join() === 'installed,true' && window.events.includes('redetect') && checkButton().disabled);
       const codex = { cliId: 'codex', name: 'Codex', currentVersion: '1.2.3', latestVersion: '1.3.0', command: 'codex update' };
       finishCheck({ ok: true, checkedAt: 1, updates: [codex], versions: { codex: '1.2.3', claude: '2.1.0' } }); await wait();
-      check('About displays current versions and the update action only where available',
+      check('CLI updates displays current versions and the update action only where available',
         rows()[0]?.textContent.includes('2.1.0') && rows()[1]?.textContent.includes('1.2.3 → 1.3.0')
         && rows().filter((row) => row.querySelector('button')).length === 1);
       rows()[1]?.querySelector('button').click(); await wait();
@@ -5016,10 +5036,11 @@ app.whenReady().then(async () => {
       check('a successful check with no available update keeps the installed list',
         $('[data-settings-cli-updates] [role=status]')?.textContent.includes('未发现可用的 CLI 更新') && rows().length === 3);
       window.clearRoot(); window.drawSettings({ detected: {} });
-      $('#settings-tab-about').click(); await wait();
-      check('About shows an empty state when no installed CLI is detected',
-        rows().length === 0 && $('[data-settings-cli-updates]')?.textContent.includes('未检测到已安装的 CLI'));
+      $('#settings-tab-clis').click(); await wait();
+      check('CLI updates shows one empty state and keeps the install action accessible',
+        rows().length === 0 && $('[data-cli-list-empty]') && $('[data-settings-open-cli-installer]'));
       api.checkCliUpdates = original;
+      api.listKnownClis = originalKnown;
       return checks;
     })()\`));
     // P3 editing and export behavior through the preview and grid.

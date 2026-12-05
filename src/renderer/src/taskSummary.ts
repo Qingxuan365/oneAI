@@ -51,9 +51,9 @@ export function buildPromptHistoryRequest(
   return { taskId, tasks: [targetItem, ...peers] };
 }
 
-/** offsetHours 与顶栏时钟共用「设置 → 时间」里的增加小时数，保证「新会话 · 时间」与顶栏时钟对得上 */
-export function formatClock(timestamp: number, offsetHours = 0): string {
-  const date = new Date(timestamp + (Number.isFinite(offsetHours) ? offsetHours : 0) * 3_600_000);
+/** 用系统本地时间显示会话创建时间 */
+export function formatClock(timestamp: number): string {
+  const date = new Date(timestamp);
   return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
 }
 

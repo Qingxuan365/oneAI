@@ -14,7 +14,6 @@ import { TimeTab } from './settings/TimeTab';
 import { ShortcutsTab } from './settings/ShortcutsTab';
 import { GuideTab } from './settings/GuideTab';
 import { AboutTab, hasPendingUpdate } from './settings/AboutTab';
-import { CliUpdatesSection } from './settings/CliUpdatesSection';
 
 interface SettingsModalProps {
   isOpen: boolean;
@@ -28,7 +27,7 @@ interface SettingsModalProps {
   initialTab?: 'accounts';
   /** 切换 Antigravity 账号（全局唯一登录，只能切换不能并存） */
   onSwitchAgyAccount?: () => void;
-  /** 设置 → CLI：内置与自动检测到的 CLI、检测结果（null 为尚未检测完成）、自定义 CLI 的增删改与重新检测 */
+  /** 设置 → CLI 更新：内置与自动检测到的 CLI、检测结果（null 为尚未检测完成）、自定义 CLI 的增删改与重新检测 */
   fallbackKnownClis: Array<{ id: string; name: string; command: string }>;
   installed: Record<string, boolean> | null;
   onCustomClisChange: (customClis: CustomCli[]) => void;
@@ -51,7 +50,7 @@ const TABS: { id: TabId; label: string; icon: LucideIcon }[] = [
   { id: 'time', label: T('时间'), icon: Clock },
   { id: 'terminal', label: T('终端'), icon: TerminalSquare },
   { id: 'accounts', label: T('账号'), icon: Users },
-  { id: 'clis', label: 'CLI', icon: SquareTerminal },
+  { id: 'clis', label: T('CLI 更新'), icon: SquareTerminal },
   { id: 'general', label: T('提醒'), icon: SlidersHorizontal },
   { id: 'shortcuts', label: T('快捷键'), icon: Keyboard },
   { id: 'guide', label: T('说明'), icon: BookOpen },
@@ -181,6 +180,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               onChange={onCustomClisChange}
               onRedetect={onRedetectClis}
               onOpenInstaller={onOpenCliInstaller}
+              onRunUpdate={onRunCliUpdate}
             />
           )}
 
@@ -189,7 +189,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           {tab === 'shortcuts' && <ShortcutsTab />}
           {tab === 'guide' && <GuideTab />}
 
-          {tab === 'about' && <>
+          {tab === 'about' && (
             <AboutTab
               settings={settings}
               update={update}
@@ -198,9 +198,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               onOpenUpdate={onOpenUpdate}
               onOpenUpdateRelease={onOpenUpdateRelease}
             />
-            {onRunCliUpdate && <CliUpdatesSection clis={[...fallbackKnownClis, ...settings.customClis]} installed={installed}
-              onRedetect={onRedetectClis} onRunUpdate={onRunCliUpdate} />}
-          </>}
+          )}
         </div>
       </div>
     </Modal>

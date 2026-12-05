@@ -5,7 +5,6 @@ import { useGreetingSlot } from '../hooks/useGreetingSlot';
 import { defaultGreetingText } from '../workGreeting';
 
 interface HomeGreetingProps {
-  clockOffsetHours?: number;
   workStartTime?: string;
   workEndTime?: string;
   /** 各时段自定义提示语，空串使用默认提示语 */
@@ -13,8 +12,8 @@ interface HomeGreetingProps {
 }
 
 /** 侧栏品牌区里按工作时段切换的提示语；每分钟检查一次，只在跨时段时重绘 */
-export const HomeGreeting: React.FC<HomeGreetingProps> = ({ clockOffsetHours = 0, workStartTime, workEndTime, greetingMessages }) => {
-  const slot = useGreetingSlot(clockOffsetHours, workStartTime, workEndTime);
+export const HomeGreeting: React.FC<HomeGreetingProps> = ({ workStartTime, workEndTime, greetingMessages }) => {
+  const slot = useGreetingSlot(workStartTime, workEndTime);
   const text = greetingMessages?.[slot.slot]?.trim() || defaultGreetingText(slot.slot);
   const Icon = slot.icon === 'day' ? Sun : slot.icon === 'evening' ? Moon : BedDouble;
   const iconTone = slot.icon === 'day' ? 'text-warning' : slot.icon === 'evening' ? 'text-fg-muted' : 'text-accent';
