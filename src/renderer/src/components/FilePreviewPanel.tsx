@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { CaseSensitive, ChevronDown, ChevronUp, Pencil, RefreshCw, Save, Search, SendHorizontal, SpellCheck, X } from 'lucide-react';
+import { Captions, CaseSensitive, ChevronDown, ChevronUp, Columns2, GitCompareArrows, Pencil, RefreshCw, Save, Search, SendHorizontal, SpellCheck, X } from 'lucide-react';
 import { FilePreviewChangeHunk, FilePreviewResult } from '../types';
 import { ConfirmDialog } from './ConfirmDialog';
 import { PreviewMinimap } from './PreviewMinimap';
@@ -22,6 +22,14 @@ import { usePreviewSelectionSend } from '../hooks/usePreviewSelectionSend';
 import type { TerminalPrompt } from '../previewSelection';
 import { fixTypography, type TypographyIssue } from '../../../shared/cjkTypography';
 import { TypographyPanel } from './TypographyPanel';
+import { AnnotationPanel, type ReviewTargets } from './AnnotationPanel';
+import { WritingCompare } from './WritingCompare';
+import { MAX_ANNOTATION_QUOTE } from '../../../shared/annotations';
+import type { ProjectWorkflow } from '../../../shared/workflows';
+import { isEditableSubtitle, MAX_SUBTITLE_EDIT_BYTES } from '../../../shared/subtitleEdits';
+import { SideBySideEditor } from './SideBySideEditor';
+import { SubtitleEditor } from './SubtitleEditor';
+import { WritingExportActions } from './WritingExportActions';
 
 interface PreviewToken {
   text: string;
@@ -48,6 +56,8 @@ interface FilePreviewPanelProps {
   onClose: () => void;
   /** 把选中内容或视频时间点发给任务终端，返回是否已发送；不提供时不显示发送按钮 */
   onSendPrompt?: (prompt: TerminalPrompt) => boolean;
+  workflow?: ProjectWorkflow;
+  reviewTargets?: ReviewTargets;
   /** 传入当前语言，使 React.memo 在切换语言时同步重绘 */
   language?: string;
 }
@@ -174,7 +184,7 @@ function formatSize(size?: number): string {
 }
 
 /** 文件预览与 Markdown / TXT 源码编辑；保存校验由主进程执行。 */
-export const FilePreviewPanel: React.FC<FilePreviewPanelProps> = React.memo(({ cwd, filePath, line, onNavigate, openedAt, minimap = true, width, onResize, onResetWidth, onClose, embedded = false, onDirtyChange, onFileSaved, onSendPrompt }) => {
+export const FilePreviewPanel: React.FC<FilePreviewPanelProps> = React.memo(({ cwd, filePath, line: requestedLine, onNavigate, openedAt, minimap = true, width, onResize, onResetWidth, onClose, embedded = false, onDirtyChange, onFileSaved, onSendPrompt, workflow, reviewTargets }) => {
   const [editing, setEditing] = useState(false);
   const [drafts, setDrafts] = useState<Record<string, { content: string; original: string }>>({});
   const [saving, setSaving] = useState(false);
@@ -195,6 +205,11 @@ export const FilePreviewPanel: React.FC<FilePreviewPanelProps> = React.memo(({ c
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   const draftKey = JSON.stringify([cwd, filePath]);
+  const [comparedKey, setComparedKey] = useState<string | null>(null);
+  const [splitKey, setSplitKey] = useState<string | null>(null);
+  const [subtitleKey, setSubtitleKey] = useState<string | null>(null);
+  const [reviewJump, setReviewJump] = useState<{ key: string; line: number; openedAt?: number }>();
+  const line = reviewJump?.key === draftKey && reviewJump.openedAt === openedAt ? reviewJump.line : requestedLine;
   const draft = drafts[draftKey];
   const dirty = Object.values(drafts).some((item) => item.content !== item.original);
   useEffect(() => { onDirtyChange?.(dirty || saving); }, [dirty, saving, onDirtyChange]);
@@ -207,7 +222,9 @@ export const FilePreviewPanel: React.FC<FilePreviewPanelProps> = React.memo(({ c
       const value = await window.electronAPI?.savePreviewFile?.(cwd, filePath, draft.content, draft.original);
       if (!value?.ok) { setSaveError(value?.message || t('保存失败')); return; }
       setDrafts((old) => ({ ...old, [draftKey]: { content: draft.content, original: draft.content } }));
-      setResult({ kind: 'text', path: filePath, size: new TextEncoder().encode(draft.content).length, content: draft.content });
+      setResult((current) => current?.kind === 'text'
+        ? { ...current, size: new TextEncoder().encode(draft.content).length, content: draft.content, changes: undefined }
+        : current);
       onFileSaved?.();
     } catch (error) { setSaveError(String(error)); } finally { setSaving(false); }
   };
@@ -222,6 +239,8 @@ export const FilePreviewPanel: React.FC<FilePreviewPanelProps> = React.memo(({ c
   const lines = useMemo(() => (result?.kind === 'text' ? textContent.split('\n') : []), [result, textContent]);
   const renderKind = renderKindOf(result, filePath);
   const showRendered = Boolean(renderKind) && viewMode === 'rendered' && !editing;
+  const canCompare = workflow === 'writing' && result?.kind === 'text' && renderKind === 'markdown' && !editing;
+  const comparing = canCompare && comparedKey === draftKey;
   const markdownStats = useMemo(
     () => (renderKind === 'markdown' && result?.kind === 'text' ? computeMarkdownStats(draft?.content ?? result.content) : null),
     [renderKind, result, draft?.content],
@@ -264,6 +283,11 @@ export const FilePreviewPanel: React.FC<FilePreviewPanelProps> = React.memo(({ c
 
   // 超过 1 MB 的文本只读预览，与主进程保存上限一致
   const editable = result?.kind === 'text' && result.size <= 1024 * 1024 && /\.(md|markdown|txt)$/i.test(filePath) && !result.content.includes('\ufffd');
+  const writingMarkdown = workflow === 'writing' && renderKind === 'markdown' && result?.kind === 'text';
+  const canSplit = writingMarkdown && editable;
+  const splitEditing = canSplit && editing && splitKey === draftKey;
+  const subtitleEditable = workflow === 'video' && result?.kind === 'text' && result.size <= MAX_SUBTITLE_EDIT_BYTES
+    && isEditableSubtitle(filePath) && !result.content.includes('\ufffd');
   const searchableLines = useMemo(
     () => (editable && editing && draft ? draft.content.replace(/\r\n?/g, '\n').split('\n') : lines),
     [editable, editing, draft, lines],
@@ -293,7 +317,7 @@ export const FilePreviewPanel: React.FC<FilePreviewPanelProps> = React.memo(({ c
     } else if (changes.length > 0) {
       activeChangeRef.current?.scrollIntoView({ block: 'center' });
     }
-  }, [result, line, editing, changes.length]);
+  }, [result, line, editing, changes.length, showRendered, reviewJump]);
 
   // 点击「上一处 / 下一处修改」时主动滚动到对应修改块
   useEffect(() => {
@@ -321,6 +345,12 @@ export const FilePreviewPanel: React.FC<FilePreviewPanelProps> = React.memo(({ c
     if (result?.kind !== 'text') return;
     if (!draft) setDrafts((old) => ({ ...old, [draftKey]: { content: result.content, original: result.content } }));
     setEditing(true);
+  };
+  const changeDraft = (value: string) => {
+    if (!draft) return;
+    const newline = draft.original.includes('\r\n') ? '\r\n' : '\n';
+    const content = value.replace(/\r?\n/g, newline);
+    setDrafts((old) => ({ ...old, [draftKey]: { ...draft, content } }));
   };
   const applyTypographyFix = () => {
     if (result?.kind !== 'text' || saving) return;
@@ -423,7 +453,9 @@ export const FilePreviewPanel: React.FC<FilePreviewPanelProps> = React.memo(({ c
   const externalNotice = (message: string) => <ExternalOpenNotice cwd={cwd} filePath={result?.path || filePath} message={message} />;
 
   let body: React.ReactNode = notice(t('读取中…'));
-  if (showRendered && renderKind === 'markdown' && result?.kind === 'text') {
+  if (comparing && result?.kind === 'text') {
+    body = <WritingCompare key={draftKey} cwd={cwd} filePath={result.path || filePath} content={result.content} size={result.size} revision={reloadCount} />;
+  } else if (showRendered && renderKind === 'markdown' && result?.kind === 'text') {
     body = <MarkdownPreview key={reloadCount} source={draft?.content ?? result.content} baseUrl={pageUrl} name={name} />;
   } else if (showRendered && table) {
     const limits = [
@@ -449,13 +481,12 @@ export const FilePreviewPanel: React.FC<FilePreviewPanelProps> = React.memo(({ c
         data-html-preview
       />
     );
+  } else if (splitEditing && draft) {
+    body = <SideBySideEditor key={draftKey} textareaRef={textareaRef} disabled={saving} name={name} baseUrl={pageUrl}
+      content={draft.content.replace(/\r\n/g, '\n')} onChange={changeDraft} />;
   } else if (editable && editing && draft) {
     body = <textarea ref={textareaRef} aria-label={t('编辑文件内容')} value={draft.content.replace(/\r\n/g, '\n')} disabled={saving}
-      onChange={(event) => {
-        const newline = draft.original.includes('\r\n') ? '\r\n' : '\n';
-        const content = event.target.value.replace(/\r?\n/g, newline);
-        setDrafts((old) => ({ ...old, [draftKey]: { ...draft, content } }));
-      }} spellCheck={false} className="preview-code-size h-full w-full resize-none bg-transparent p-3 font-mono leading-relaxed text-fg outline-none" />;
+      onChange={(event) => changeDraft(event.target.value)} spellCheck={false} className="preview-code-size h-full w-full resize-none bg-transparent p-3 font-mono leading-relaxed text-fg outline-none" />;
   } else if (result?.kind === 'text') {
     const activeChangeUsesDeletedAnchor = Boolean(
       activeChange?.kind === 'delete' && activeChange.deletedLines && activeChange.deletedLines.length > 0,
@@ -550,7 +581,7 @@ export const FilePreviewPanel: React.FC<FilePreviewPanelProps> = React.memo(({ c
   } else if (result?.kind === 'image') {
     body = <div className="flex justify-center p-3"><img src={result.dataUrl} alt={name} className="max-w-full" /></div>;
   } else if (result?.kind === 'video' || result?.kind === 'audio') {
-    body = <MediaPreview key={result.url} kind={result.kind} url={result.url} name={name} size={formatSize(result.size)} cwd={cwd} filePath={result.path || filePath} onSendPrompt={onSendPrompt} failedNotice={externalNotice} />;
+    body = <MediaPreview key={JSON.stringify([cwd, filePath, result.url])} kind={result.kind} url={result.url} name={name} size={formatSize(result.size)} cwd={cwd} filePath={result.path || filePath} onSendPrompt={onSendPrompt} failedNotice={externalNotice} reviewEnabled={workflow === 'video'} reviewTargets={reviewTargets} />;
   } else if (result?.kind === 'pdf') {
     // Chromium 内置 PDF 查看器：自带翻页、缩放、搜索与打印，按需读取文件
     body = <iframe key={result.url + "|" + reloadCount} src={result.url} title={t('PDF 预览：{name}', { name })} className="pdf-preview-frame" data-pdf-preview />;
@@ -577,7 +608,7 @@ export const FilePreviewPanel: React.FC<FilePreviewPanelProps> = React.memo(({ c
       onKeyDown={(event) => {
         if (definitionJump.goBack(event)) { event.stopPropagation(); return; }
         if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && (event.key === 'f' || event.key === 'F')) {
-          if (result?.kind === 'text' && !showRendered) {
+          if (result?.kind === 'text' && !showRendered && !comparing) {
             event.preventDefault();
             event.stopPropagation();
             openSearch();
@@ -631,13 +662,21 @@ export const FilePreviewPanel: React.FC<FilePreviewPanelProps> = React.memo(({ c
           <span role="radiogroup" aria-label={t('显示方式')} className="tree-scope" data-view-mode-toggle={renderKind}>
             {(['rendered', 'source'] as const).map((mode, index) => (
               <button key={mode} type="button" role="radio" aria-checked={viewMode === mode} className="tree-scope-option" data-view-mode={mode}
-                onClick={() => { setViewMode(mode); if (mode === 'rendered') setSearchOpen(false); }}>
+                onClick={() => { setComparedKey(null); setViewMode(mode); if (mode === 'rendered') setSearchOpen(false); }}>
                 {renderModeLabels(renderKind)[index]}
               </button>
             ))}
           </span>
         )}
-        {onSendPrompt && result?.kind === 'text' && (!showRendered || renderKind === 'markdown') && (
+        {subtitleEditable && <button type="button" className="icon-btn" aria-label={t('编辑字幕')} title={t('编辑字幕')}
+          onClick={() => setSubtitleKey(draftKey)}><Captions size={14} aria-hidden="true" /></button>}
+        {canCompare && <button type="button" data-writing-compare-toggle className={`icon-btn ${comparing ? 'bg-selected text-fg' : ''}`}
+          aria-label={t('稿件改动对比')} title={t('稿件改动对比')} aria-pressed={comparing}
+          onClick={() => {
+            setComparedKey(comparing ? null : draftKey);
+            if (!comparing) { setSearchOpen(false); setTypographyOpen(false); setReloadCount((count) => count + 1); }
+          }}><GitCompareArrows size={14} aria-hidden="true" /></button>}
+        {onSendPrompt && !comparing && result?.kind === 'text' && (!showRendered || renderKind === 'markdown') && (
           <button
             type="button"
             className="icon-btn"
@@ -651,7 +690,7 @@ export const FilePreviewPanel: React.FC<FilePreviewPanelProps> = React.memo(({ c
             <SendHorizontal size={13} />
           </button>
         )}
-        {result?.kind === 'text' && !showRendered && (
+        {result?.kind === 'text' && !showRendered && !comparing && (
           <button
             type="button"
             className={`icon-btn ${searchOpen ? 'bg-hover text-fg' : ''}`}
@@ -681,6 +720,16 @@ export const FilePreviewPanel: React.FC<FilePreviewPanelProps> = React.memo(({ c
           <X size={14} />
         </button>
       </header>
+      {writingMarkdown && <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-line/70 px-2.5 py-1 text-2xs">
+        {canSplit && <button type="button" data-writing-split-toggle
+          className={`btn-ghost inline-flex items-center gap-1.5 px-2 py-1 ${splitEditing ? 'bg-selected text-fg' : ''}`}
+          aria-pressed={splitEditing} disabled={saving}
+          onClick={() => {
+            if (splitEditing) setSplitKey(null);
+            else { setComparedKey(null); setSplitKey(draftKey); startDraft(); }
+          }}><Columns2 size={14} aria-hidden="true" />{t('并排编辑')}</button>}
+        <WritingExportActions key={draftKey} content={typographyContent} name={name} />
+      </div>}
       {searchOpen && result?.kind === 'text' && !showRendered && (
         <div role="search" data-preview-search-bar className="flex shrink-0 items-center gap-1 border-b border-line/70 bg-panel/70 px-2.5 py-1.5 text-xs text-fg">
           <label className="flex min-w-0 flex-1 items-center gap-1.5 rounded-lg border border-line-strong/75 bg-canvas/85 px-2 focus-within:border-accent focus-within:ring-2 focus-within:ring-accent/20">
@@ -739,13 +788,33 @@ export const FilePreviewPanel: React.FC<FilePreviewPanelProps> = React.memo(({ c
         <TypographyPanel content={typographyContent} disabled={saving} onFixAll={applyTypographyFix} onJump={jumpToIssue} onClose={() => setTypographyOpen(false)} />
       )}
       {dirty && <div className="px-3 py-1 text-xs text-warning">{t('有未保存的修改')} <button type="button" disabled={saving} className="underline" onClick={() => guarded(discard)}>{t('放弃修改')}</button></div>}
+      {canCompare && !comparing && result?.kind === 'text' && <AnnotationPanel
+        key={draftKey} kind="text" cwd={cwd} filePath={result.path || filePath} targets={reviewTargets}
+        saveBaseline={async () => {
+          const file = result.path || filePath;
+          const current = await window.electronAPI?.readPreviewFile?.(cwd, file, { gitChanges: false });
+          return current?.kind === 'text' && current.content === result.content
+            && (await window.electronAPI?.saveWritingSnapshot?.(cwd, file, result.content)) === true;
+        }}
+        createAnchor={() => {
+          const selection = selectionSend.readSelection();
+          if (!selection?.text.trim()) return null;
+          return { kind: 'text', quote: selection.text.trim().slice(0, MAX_ANNOTATION_QUOTE), startLine: selection.startLine, endLine: selection.endLine };
+        }}
+        onJump={(anchor) => {
+          if (anchor.kind !== 'text' || !anchor.startLine) return;
+          setViewMode('source');
+          setReviewJump({ key: draftKey, line: anchor.startLine, openedAt });
+        }} />}
       {saveError && <p role="alert" className="px-3 py-1 text-xs text-danger">{saveError}</p>}
+      {subtitleEditable && subtitleKey === draftKey && result?.kind === 'text' && <SubtitleEditor cwd={cwd} file={result.path || filePath} original={result.content}
+        onClose={() => setSubtitleKey(null)} onSaved={() => setReloadCount((count) => count + 1)} />}
       <ConfirmDialog options={pending ? { title: t('有未保存的修改'), message: t('放弃未保存的修改并继续？'), confirmLabel: t('放弃修改'), danger: true } : null} onResolve={(confirmed) => { const action = pending; setPending(null); if (confirmed) { discard(); action?.(); } }} />
       <div className="relative flex min-h-0 flex-1">
         {selectionSend.feedback && <div role="status" data-preview-send-feedback className="pointer-events-none absolute left-1/2 top-2 z-10 -translate-x-1/2 rounded-lg bg-panel/95 px-2.5 py-1 text-2xs text-fg-subtle shadow-sm ring-1 ring-line/70">{selectionSend.feedback === 'sent' ? t('已发送到任务终端') : selectionSend.feedback === 'empty' ? t('请先选中要发送的内容') : t('没有可发送的任务')}</div>}
         {definitionJump.notice && <div role="status" data-definition-notice className="pointer-events-none absolute left-1/2 top-2 z-10 -translate-x-1/2 rounded-lg bg-panel/95 px-2.5 py-1 text-2xs text-fg-subtle shadow-sm ring-1 ring-line/70">{definitionJump.notice}</div>}
         <div ref={scrollRef} className="min-h-0 min-w-0 flex-1 overflow-auto" onMouseMove={definitionJump.onMouseMove} onMouseDown={definitionJump.onMouseDown} onMouseLeave={definitionJump.onMouseLeave}><PreviewErrorBoundary resetKey={`${result?.path ?? ''}|${reloadCount}|${result?.kind ?? ''}`}>{body}</PreviewErrorBoundary></div>
-        {minimap && !editing && result?.kind === 'text' && !showRendered && (
+        {minimap && !editing && result?.kind === 'text' && !showRendered && !comparing && (
           <PreviewMinimap
             lines={lines}
             scrollRef={scrollRef}

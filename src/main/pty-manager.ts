@@ -438,6 +438,17 @@ export class PtyManager {
     return true;
   }
 
+  public writeReviewInput(id: unknown, data: unknown, expectedSeq: unknown): boolean {
+    if (typeof id !== 'string' || typeof data !== 'string' || typeof expectedSeq !== 'number'
+      || !Number.isSafeInteger(expectedSeq) || (this.sessionSeq.get(id) ?? 0) !== expectedSeq) return false;
+    if (data !== '\r') {
+      const prompt = data.slice(6, -6);
+      if (!data.startsWith('\x1b[200~') || !data.endsWith('\x1b[201~') || !prompt.trim()
+        || prompt.length > 60_000 || /[\x00-\x1f\x7f-\x9f]/.test(prompt)) return false;
+    }
+    return this.writeSession(id, data);
+  }
+
   public async getSessionShellActivity(ids: string[]): Promise<string[] | null> {
     const requested = new Set(ids);
     const sessions = [...this.sessions].filter(([id]) => requested.has(id));

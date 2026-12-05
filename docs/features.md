@@ -1,5 +1,33 @@
 # OneAI Features
 
+### Project scripts and revision notes
+
+Choose **Remotion animation** or **OpenChatCut editing** under **New project → Video**. Start an animation with `script.md` or run the Remotion scaffold. For footage edits, record the sources, delivery specs, and cut requirements in `edit-brief.md`. **Project scripts → OpenChatCut** launches the editor from its default Windows installation. Connect the task's Agent using **Settings → MCP** in OpenChatCut, then submit a timeline draft. After approval, export the MP4 to the OneAI project's `out/` folder for playback and time-coded review.
+
+Open **Project scripts** in the top bar to run a project’s `package.json` scripts in a new system terminal. A project can also define `oneai.json` actions in the form `{"actions":[{"label":"QA","command":"npm run qa"}]}`. In Remotion projects, this panel can start Studio, list compositions using the local CLI, render a composition, and export a selected frame. If the list fails to load, enter the composition ID directly. Follow the task’s local port link to open Studio.
+
+In a writing project, select text in a Markdown preview and choose **Add annotation**. In a video project, pause on the frame and use **Add annotation** or press `Ctrl + Shift + M` with the video preview focused. Video notes record the timestamp and the active subtitle when available. Frame numbers start at zero and use the detected constant frame rate or a frame rate entered in the preview. When the frame rate is unknown, the note keeps the timestamp. Enable **Attach the current frame when marking** to include a screenshot.
+
+Saved notes live in the project’s ignored `.tmp/oneai-annotations/` directory. Open a note’s timestamp or line number to jump back to its source. **Send to AI for revision** shows the target task in the same working directory, the file, and the full prompt. Confirm to queue the prompt in **Review deliveries** in the top bar. The last confirmed target for that directory is preferred next time.
+
+OneAI submits automatically when it recognizes an empty Codex or Claude Code composer. A busy terminal, a draft, or a permission prompt delays delivery. Confirm again if the file or task changes or the wait exceeds 10 minutes. You can cancel a queued delivery or copy the confirmed prompt for manual handling. After submission, open the file to check the result and choose **Approve result**. The queue is cleared when OneAI exits.
+
+### Artifact library and draft comparison
+
+In a video project, open the **Artifact library** from the top bar. It defaults to `out/` and accepts another directory within the project. While the current video project is visible, OneAI periodically checks that directory, archives stable files, and marks new versions in the top bar. Preview video, audio and stills, switch between versions of the same path, or compare stills side by side. Versions show when OneAI first detected each change.
+
+Archive copies go into the project’s ignored `.tmp/oneai-artifacts/` directory. Each copy can be up to 512 MiB, with up to 320 copies and 2 GiB per project. Once the limits are reached, the original new outputs and previously archived versions stay available.
+
+In writing projects, OneAI saves the text shown in the preview as a snapshot before submitting the notes. After the draft changes, use **Draft comparison** in the preview toolbar to reload the file, align sentences, and highlight added and removed Han characters and English words. The comparison uses the latest annotation snapshot by default and can also use Git HEAD. Detailed comparisons support UTF-8 Markdown up to 256 KB.
+
+### Subtitles, image assets and Markdown export
+
+In a video project, open **Edit subtitles** from the player’s subtitle list or from a subtitle file preview. The editor supports UTF-8 SRT, WebVTT, ASS and SSA. Change individual cues or fix Chinese typography in bulk. Saving preserves timing, styling tags and untouched text, and retains the draft if the source changed externally.
+
+Right-click an image folder in a video project’s tree to open **Image assets**. Select a thumbnail to open the original image, or check several files and insert their paths into the current or selected task.
+
+For a Markdown file in a writing project, **Edit side by side** shows the source on the left and the live preview on the right, with proportional scroll synchronization. The toolbar can copy inline-styled rich text or export a standalone HTML file from the current draft, including unsaved edits. Remote image links are preserved. Local images appear as placeholders that can be replaced with uploads in the publishing editor.
+
 Detailed behavior of every OneAI feature. The overview is in the [README](../README.md).
 
 ## Features
@@ -135,6 +163,7 @@ Detailed behavior of every OneAI feature. The overview is in the [README](../REA
    - Settings → Time can hide the date in the status bar clock. The date and weekday appear by default and collapse automatically when the status bar is narrow. Both Chinese interfaces also show the lunar date.
 
 10. **Software updates (GitHub Releases)**
+   - Settings → About → CLI updates lists installed CLIs detected by OneAI, including custom CLIs detected on this computer. **Check for CLI updates** refreshes detection and checks supported CLIs. The list shows current versions when available, and clicking a CLI’s **Update** button runs its update command in a new system terminal.
    - About 6 seconds after launch, OneAI silently checks GitHub Releases for a newer version in the background without downloading automatically, and stays silent when offline. You can toggle "Check for updates on startup" or trigger a manual check anytime in Settings → About.
    - Settings → Guide describes every feature by area (getting started, projects and tasks, terminal, quotas, accounts, Dashboard, file preview, text and video, Git, screenshots, CLIs, appearance, reminders, updates and more), with what each one does and where to find it. Search by keyword at the top or click a chapter chip to jump. The text follows the interface language and shows only that language.
    - When an update is available, a badge appears next to the version in the sidebar header (and in the collapsed sidebar footer). Clicking it opens the update dialog with version details, release notes, "Skip this version", and a fallback link to the GitHub Releases page.

@@ -9,6 +9,7 @@ interface Props {
   cues: SubtitleCue[];
   activeIndex: number;
   onSeek: (seconds: number) => void;
+  onEdit?: () => void;
 }
 
 /**
@@ -16,7 +17,7 @@ interface Props {
  * 长字幕（电影可达数千条）播放时每句都会切换高亮：行只在 cues 变化时渲染一次，
  * 切换时直接改前后两行的 aria-current，不让 React 重新协调整张列表；屏幕外的行用 content-visibility 跳过布局。
  */
-export function SubtitleCueList({ name, cues, activeIndex, onSeek }: Props) {
+export function SubtitleCueList({ name, cues, activeIndex, onSeek, onEdit }: Props) {
   const listRef = useRef<HTMLDivElement>(null);
   const onSeekRef = useRef(onSeek);
   onSeekRef.current = onSeek;
@@ -57,6 +58,7 @@ export function SubtitleCueList({ name, cues, activeIndex, onSeek }: Props) {
         <Captions size={13} aria-hidden="true" />
         <span className="min-w-0 truncate" title={name}>{name}</span>
         <span className="shrink-0 tabular-nums">{t('{count} 条', { count: cues.length })}</span>
+        {onEdit && <button type="button" className="btn-ghost ml-auto shrink-0 px-2 py-1" data-subtitle-edit onClick={onEdit}>{t('编辑字幕')}</button>}
       </div>
       <div ref={listRef} className="subtitle-cues-list" role="list" onClick={onClick}>
         {rows}

@@ -13,6 +13,7 @@ export function setupTerminal(): void {
     Array.isArray(ids) ? ptyManager.getSessionPorts(ids.filter((id): id is string => typeof id === 'string').slice(0, 100)) : null);
   ipcMain.on('terminal:acknowledge', (_event, { id, seq }) => ptyManager.acknowledge(id, seq));
   ipcMain.handle('terminal:write', async (_event, { id, data }) => ptyManager.writeSession(id, data));
+  ipcMain.handle('terminal:write-review', (_event, { id, data, seq } = {}) => ptyManager.writeReviewInput(id, data, seq));
   ipcMain.handle('terminal:resize', async (_event, { id, cols, rows }) => {
     ptyManager.resizeSession(id, cols, rows);
   });

@@ -9,7 +9,7 @@ import { RestartSessionOptions, TaskSession, ThemeId } from '../types';
 import { TerminalSearchBar } from './TerminalSearchBar';
 import { QueuedPromptGateBar } from './QueuedPromptGateBar';
 import { t } from '../i18n';
-import { isTerminalProtocolReply } from '../taskStatus';
+import { isTerminalProtocolReply, noteUserActivity } from '../taskStatus';
 import { extractPathMatches, PathMatchItem, quoteTerminalPath } from '../../../shared/paths';
 import { nextDraftState, resizePty, writePty, type QueuedPromptBlockReason, type TerminalInstance } from '../terminalSession';
 import { animateScrollToBottom, animateScrollToTop, hasContentAbove, playBottomBounce, playTopBounce } from '../terminalScrollTop';
@@ -18,6 +18,7 @@ import { attachImeAnchor, findDrawnCursorAnchor, IME_ANCHOR_FINDERS } from '../t
 import { resolveXtermTheme } from '../terminalThemes';
 import { useTerminalSearch } from '../hooks/useTerminalSearch';
 import { useQueuedPrompts } from '../hooks/useQueuedPrompts';
+import { canSubmitReviewPrompt, reviewComposerText, reviewScreenBlocked, reviewWaitReason, type ReviewDeliveryResult, type ReviewWaitReason } from '../reviewDelivery';
 
 export { extractPathMatches };
 export type { PathMatchItem };
@@ -44,6 +45,8 @@ export interface TerminalViewportRef {
   sendPromptToTask: (taskId: string, prompt: string) => Promise<boolean>;
   /** 用户输入后输入框里是否可能还有未发送的内容（自动投递前的保护） */
   hasUnsentInput: (taskId: string) => boolean;
+  getReviewWaitReason: (taskId: string, status: TaskSession['status']) => ReviewWaitReason | null;
+  submitConfirmedReview: (taskId: string, prompt: string, sameSession: () => boolean) => Promise<ReviewDeliveryResult>;
   /** 读取指定任务终端当前屏幕的文字；终端还没创建（任务从未打开过）时返回 null，不会为此创建实例 */
   readScreenSnapshot: (taskId: string) => string[] | null;
 }
@@ -377,6 +380,61 @@ export const TerminalViewport = React.memo(forwardRef<TerminalViewportRef, Termi
     return submitted === true;
   };
 
+  const readComposer = (instance: TerminalInstance) => {
+    const buffer = instance.term.buffer.active;
+    const cursor = buffer.baseY + buffer.cursorY + 1;
+    return getLogicalLine(instance.term, cursor)?.text ?? '';
+  };
+  const getReviewWaitReason = (taskId: string, status: TaskSession['status']) => {
+    const task = tasksRef.current.find((item) => item.id === taskId);
+    const instance = instancesRef.current.get(taskId);
+    if (!task || !instance || !instance.snapshotLoaded || instance.pendingData || pendingPromptsRef.current.has(taskId)) return 'unknown';
+    return reviewWaitReason({
+      cli: task.groupId, status, screen: readScreenLines(instance.term),
+      cursorLine: readComposer(instance), bracketedPaste: instance.term.modes.bracketedPasteMode, hasDraft: instance.hasDraft,
+    });
+  };
+  const submitConfirmedReview = async (taskId: string, prompt: string, sameSession: () => boolean): Promise<ReviewDeliveryResult> => {
+    const instance = instancesRef.current.get(taskId);
+    const task = tasksRef.current.find((item) => item.id === taskId);
+    const write = window.electronAPI?.writeReviewInput;
+    if (!instance || !task || !write || !canSubmitReviewPrompt(prompt) || !sameSession()) return 'retry';
+    const syncScreen = async () => {
+      const seq = instance.lastSeq;
+      instance.flush();
+      const flushed = await new Promise<boolean>((resolve) => {
+        const timer = window.setTimeout(() => resolve(false), 500);
+        instance.term.write('', () => { window.clearTimeout(timer); resolve(true); });
+      });
+      return flushed && seq === instance.lastSeq ? seq : null;
+    };
+    const readySeq = await syncScreen();
+    if (readySeq === null || !sameSession() || instancesRef.current.get(taskId) !== instance
+      || getReviewWaitReason(taskId, tasksRef.current.find((item) => item.id === taskId)?.status ?? 'stopped') !== null) return 'retry';
+    const inputVersion = ++instance.inputVersion;
+    instance.hasDraft = true;
+    try {
+      noteUserActivity(taskId);
+      if (!await write(taskId, '\x1b[200~' + prompt + '\x1b[201~', readySeq)) {
+        if (instance.inputVersion !== inputVersion) return 'interrupted';
+        instance.hasDraft = false;
+        return 'retry';
+      }
+      await new Promise<void>((resolve) => window.setTimeout(resolve, 300));
+      if (!sameSession() || instancesRef.current.get(taskId) !== instance || instance.inputVersion !== inputVersion) return 'interrupted';
+      const echoSeq = await syncScreen();
+      const current = tasksRef.current.find((item) => item.id === taskId);
+      const echo = reviewComposerText(task.groupId, readComposer(instance));
+      if (echoSeq === null || !sameSession() || instancesRef.current.get(taskId) !== instance || instance.inputVersion !== inputVersion
+        || pendingPromptsRef.current.has(taskId) || instance.pendingData || !instance.term.modes.bracketedPasteMode
+        || (current?.status !== 'idle' && current?.status !== 'waiting') || reviewScreenBlocked(readScreenLines(instance.term))
+        || echo?.replace(/\s+/g, ' ') !== prompt.trim().replace(/\s+/g, ' ')) return 'interrupted';
+      if (!await write(taskId, '\r', echoSeq)) return 'interrupted';
+      if (instance.inputVersion === inputVersion) instance.hasDraft = false;
+      return 'submitted';
+    } catch { return 'interrupted'; }
+  };
+
 
   // 暴露给外层 Topbar 控制
   useImperativeHandle(ref, () => ({
@@ -394,6 +452,8 @@ export const TerminalViewport = React.memo(forwardRef<TerminalViewportRef, Termi
     isPromptGated,
     sendPromptToTask,
     hasUnsentInput,
+    getReviewWaitReason,
+    submitConfirmedReview,
     readScreenSnapshot: (taskId: string) => {
       const instance = instancesRef.current.get(taskId);
       return instance ? readScreenLines(instance.term) : null;

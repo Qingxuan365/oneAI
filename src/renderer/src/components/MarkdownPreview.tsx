@@ -140,6 +140,7 @@ interface MarkdownPreviewProps {
   source: string;
   baseUrl?: string;
   name: string;
+  onFrameLoad?: (frame: HTMLIFrameElement) => void;
 }
 
 /** 当前主题（data-theme）变化时返回新值，用来重新生成页面配色 */
@@ -154,7 +155,7 @@ export function useThemeKey(): string {
   return key;
 }
 
-export const MarkdownPreview: React.FC<MarkdownPreviewProps> = ({ source, baseUrl, name }) => {
+export const MarkdownPreview: React.FC<MarkdownPreviewProps> = ({ source, baseUrl, name, onFrameLoad }) => {
   const themeKey = useThemeKey();
   const frameRef = useRef<HTMLIFrameElement>(null);
   const html = useMemo(() => {
@@ -165,6 +166,7 @@ export const MarkdownPreview: React.FC<MarkdownPreviewProps> = ({ source, baseUr
   return (
     <iframe
       ref={frameRef}
+      onLoad={onFrameLoad ? (event) => onFrameLoad(event.currentTarget) : undefined}
       srcDoc={html}
       title={t('Markdown 预览：{name}', { name })}
       // 不允许脚本，页面里的 <script> 与事件属性都不执行；同源只为让外层读取滚动位置、高亮大纲当前章节。

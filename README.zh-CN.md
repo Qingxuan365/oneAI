@@ -2,7 +2,7 @@
 
 # OneAI
 
-**一个桌面工作台，管理所有 AI 编程 CLI。**
+**用 AI CLI 完成编程、视频创作和写作的桌面工作台。**
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![Platform: Windows](https://img.shields.io/badge/platform-Windows%2010%2F11-0078d4)
@@ -15,6 +15,10 @@ OneAI 把 Codex、Claude Code、Kimi Code、OpenCode 等 AI 编程 CLI 放进同
 同时使用多个 AI 编程 CLI，通常意味着一堆终端窗口：分不清哪个还在跑、每个登录的是哪个账号、额度还剩多少。OneAI 把它们放进同一个侧栏，按项目文件夹分组，你在一个任务里工作时，其他终端仍在后台继续运行。
 
 ## 亮点
+
+- **三条项目工作流**支持运行开发和质检脚本、新建 Remotion 动画或 OpenChatCut 素材剪辑项目，以及批注 Markdown 稿件。可审阅视频帧或文本，将确认的意见交给同项目的 AI 任务。
+- **成片与稿件版本对比**支持预览同名成片的历史版本、左右对照静帧，以及用改前快照或 Git 版本查看 Markdown 的逐字改动。
+- **编辑与导出**支持编辑字幕并修复中文排版、网格浏览与批量插入素材路径，以及 Markdown 并排编辑、复制富文本和导出 HTML。
 
 - **文件夹树与多任务**：任务按项目文件夹分组，每个任务有状态灯、Git 分支徽标和会话里最近一条消息。侧栏「运行中」入口用一行两张卡片总览所有运行中的终端（含实时屏幕快照），点卡片直接进入。在 Windows 上，Claude Code、Codex、Antigravity 和 Kimi Code 检测到 Shell 命令仍在执行时，即使终端没有输出也会继续显示「运行中」。
 - **工作树并行**：任务可在独立的 Git 工作树和分支里运行，多个 Agent 同时改一个仓库互不覆盖，完成后在任务右键菜单合并回原分支或丢弃。任务行显示相对原分支的改动量、可点击打开的本地服务端口、运行耗时与估算花费，「待我处理」集中列出有新结果或等待输入的任务。

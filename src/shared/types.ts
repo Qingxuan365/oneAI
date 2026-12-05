@@ -1,4 +1,4 @@
-import type { ProjectWorkflow } from './workflows';
+import type { ProjectWorkflow, VideoWorkflow } from './workflows';
 export type AccountCliId = 'codex' | 'claude' | 'kimi' | 'grok';
 
 export interface SessionAccount {
@@ -445,6 +445,7 @@ export interface CreateProjectOptions {
   starterFiles?: ProjectStarterFile[];
   /** 项目类型：视频与写作项目额外写入专属的起始文件与目录 */
   workflow?: ProjectWorkflow;
+  videoWorkflow?: VideoWorkflow;
   /** 只建空目录，留给终端里的 Remotion 脚手架（create-video 要求空目录），不写起始文件也不初始化 Git */
   scaffold?: boolean;
 }
@@ -677,6 +678,7 @@ export interface CliUpdateInfo {
 export interface CliUpdateCheckResult {
   ok: boolean;
   updates: CliUpdateInfo[];
+  versions?: Record<string, string>;
   checkedAt: number;
   error?: string;
 }

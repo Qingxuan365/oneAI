@@ -66,8 +66,7 @@ export function usePreviewSelectionSend({ scrollRef, textareaRef, editingContent
     timerRef.current = window.setTimeout(() => setFeedback(null), 1800);
   }, []);
 
-  const send = useCallback(() => {
-    if (!onSendPrompt) return;
+  const readSelection = useCallback(() => {
     let selection: PreviewSelection | null = null;
     const textarea = textareaRef.current;
     if (editingContent !== undefined && textarea) {
@@ -76,10 +75,16 @@ export function usePreviewSelectionSend({ scrollRef, textareaRef, editingContent
     } else if (scrollRef.current) {
       selection = readFrameSelection(scrollRef.current, source) ?? readDomSelection(scrollRef.current);
     }
+    return selection;
+  }, [textareaRef, editingContent, scrollRef, source]);
+
+  const send = useCallback(() => {
+    if (!onSendPrompt) return;
+    const selection = readSelection();
     const prompt = selection && buildSelectionPrompt(selection, filePath, cwd);
     if (!prompt) { show('empty'); return; }
     show(onSendPrompt(prompt) ? 'sent' : 'no-task');
-  }, [onSendPrompt, textareaRef, editingContent, scrollRef, source, filePath, cwd, show]);
+  }, [onSendPrompt, readSelection, filePath, cwd, show]);
 
-  return { send, feedback };
+  return { send, feedback, readSelection };
 }

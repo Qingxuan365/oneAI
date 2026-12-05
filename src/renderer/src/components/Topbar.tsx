@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { FolderOpen, ChevronRight, GitBranch, LayoutDashboard, Search, Eraser, RotateCcw, Download, Copy, FileText, Check, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
+import { FolderOpen, ChevronRight, GitBranch, LayoutDashboard, Search, Eraser, RotateCcw, Download, Copy, FileText, Check, PanelLeftClose, PanelLeftOpen, SquareTerminal, Film } from 'lucide-react';
 import { TaskSession, CliDef } from '../types';
 import { BrandIcon } from './BrandIcon';
 import { t } from '../i18n';
@@ -13,6 +13,10 @@ interface TopbarProps {
   accountName?: string;
   /** 没有活动任务时显示的当前文件夹（新任务将在此启动）与 Git 分支 */
   emptyFolder?: { name: string; branch?: string | null };
+  onOpenScripts?: () => void;
+  reviewQueue?: React.ReactNode;
+  onOpenArtifacts?: () => void;
+  newArtifactCount?: number;
   onOpenSearch?: () => void;
   onClearScreen?: () => void;
   onRestartSession?: () => Promise<void>;
@@ -30,6 +34,10 @@ export const Topbar: React.FC<TopbarProps> = React.memo(({
   accountName,
   emptyFolder,
   onOpenSearch,
+  onOpenScripts,
+  reviewQueue,
+  onOpenArtifacts,
+  newArtifactCount = 0,
   onClearScreen,
   onRestartSession,
   onExportLogs,
@@ -214,6 +222,15 @@ export const Topbar: React.FC<TopbarProps> = React.memo(({
         </span>
         <span className="topbar-bus-node" />
       </div>
+      {onOpenScripts && <button type="button" className="icon-btn shrink-0" onClick={onOpenScripts} aria-label={t('项目脚本')} title={t('项目脚本')}><SquareTerminal size={15} /></button>}
+      {reviewQueue}
+      {onOpenArtifacts && <button type="button" className="icon-btn relative" onClick={onOpenArtifacts}
+        aria-label={newArtifactCount ? t('成片库，{n} 个新版本', { n: newArtifactCount }) : t('成片库')} title={t('成片库')}>
+        <Film size={15} aria-hidden="true" />
+        {newArtifactCount > 0 && <span className="pointer-events-none absolute -right-0.5 -top-0.5 rounded-full bg-primary px-1 text-[9px] leading-3 text-white" aria-hidden="true">
+          {newArtifactCount >= 100 ? '99+' : newArtifactCount}
+        </span>}
+      </button>}
     </header>
   );
 });

@@ -20,6 +20,9 @@ await build({
     import { TerminalViewport, attachImeAnchor, IME_ANCHOR_FINDERS, getLogicalLine, matchToLinkRange, disposeTerminalSafely } from './src/renderer/src/components/TerminalViewport';
     import { resolveAmbientDpr } from './src/renderer/src/components/statusTextSurfaces';
     import { FilePreviewPanel } from './src/renderer/src/components/FilePreviewPanel';
+    import { ScriptActions } from './src/renderer/src/components/ScriptActions';
+    import { ArtifactShelf } from './src/renderer/src/components/ArtifactShelf';
+    import { ImageGrid } from './src/renderer/src/components/ImageGrid';
     import { NewTaskModal } from './src/renderer/src/components/NewTaskModal';
     import { Modal } from './src/renderer/src/components/Modal';
     import { HistoryModal } from './src/renderer/src/components/HistoryModal';
@@ -316,8 +319,8 @@ await build({
           onCreate={async (cli, title, command, cwd, accountId, useWorktree) => { window.events.push('create:' + cli + ':' + (accountId || 'default') + ':' + title + ':' + command + ':' + cwd + (useWorktree ? ':worktree' : '')); return { success: true }; }} />
       </div>));
     };
-    function SettingsHarness() {
-      const [settings, setSettings] = React.useState({ theme: 'dark', glassMaterial: 'tinted', rainIntensity: 0, snowIntensity: 0, workspaceBackgroundPreset: 'none', workspaceBackgroundImage: '', workspaceBackgroundOpacity: 32, workspaceBackgroundBlur: 0, voiceReminderEnabled: true, workReminderHours: 1, workStartTime: '09:00', workEndTime: '18:00', greetingMessages: { morning: '', noon: '', afternoon: '', evening: '' }, terminalFontSize: 15, terminalLineHeight: 1.3, uiScale: 'comfortable', terminalCursorStyle: 'bar', terminalCursorBlink: true, previewMinimap: true, musicDirectory: '', musicPlayerVisible: true, musicStreams: [], clockOffsetHours: 0, topbarDateVisible: true, language: 'zh-CN', onboardingDone: true, accounts: [], customClis: [] });
+    function SettingsHarness({ initialCustomClis = [], detected = { codex: true, claude: true, grok: true, kimi: false } }) {
+      const [settings, setSettings] = React.useState({ theme: 'dark', glassMaterial: 'tinted', rainIntensity: 0, snowIntensity: 0, workspaceBackgroundPreset: 'none', workspaceBackgroundImage: '', workspaceBackgroundOpacity: 32, workspaceBackgroundBlur: 0, voiceReminderEnabled: true, workReminderHours: 1, workStartTime: '09:00', workEndTime: '18:00', greetingMessages: { morning: '', noon: '', afternoon: '', evening: '' }, terminalFontSize: 15, terminalLineHeight: 1.3, uiScale: 'comfortable', terminalCursorStyle: 'bar', terminalCursorBlink: true, previewMinimap: true, musicDirectory: '', musicPlayerVisible: true, musicStreams: [], clockOffsetHours: 0, topbarDateVisible: true, language: 'zh-CN', onboardingDone: true, accounts: [], customClis: initialCustomClis });
       setLanguage(settings.language);
       window.currentSettings = () => settings;
       window.currentCustomClis = () => settings.customClis;
@@ -330,8 +333,9 @@ await build({
         <WorkspaceRain intensity={settings.rainIntensity} theme={settings.theme === 'system' ? 'dark' : settings.theme} />
         <WorkspaceSnow intensity={settings.snowIntensity} theme={settings.theme === 'system' ? 'dark' : settings.theme} />
         <SettingsModal isOpen onClose={() => {}} settings={settings} onUpdateSettings={setSettings} onResetDefault={() => {}} onLoginAccount={(a) => window.events.push('login:' + a.name)} onSwitchAgyAccount={() => window.events.push('agy-switch')}
-          fallbackKnownClis={[{ id: 'codex', name: 'Codex', command: 'codex' }, { id: 'claude', name: 'Claude Code', command: 'claude' }, { id: 'opencode', name: 'OpenCode', command: 'opencode' }, { id: 'grok', name: 'Grok Build', command: 'grok' }]} installed={{ codex: true, claude: true, grok: true, kimi: false }}
-          onCustomClisChange={(list) => setSettings((prev) => ({ ...prev, customClis: list }))} onRedetectClis={() => window.events.push('redetect')} onOpenCliInstaller={() => window.events.push('open-cli-installer')} />
+          fallbackKnownClis={[{ id: 'codex', name: 'Codex', command: 'codex' }, { id: 'claude', name: 'Claude Code', command: 'claude' }, { id: 'opencode', name: 'OpenCode', command: 'opencode' }, { id: 'grok', name: 'Grok Build', command: 'grok' }]} installed={detected}
+          onCustomClisChange={(list) => setSettings((prev) => ({ ...prev, customClis: list }))} onRedetectClis={() => window.events.push('redetect')} onOpenCliInstaller={() => window.events.push('open-cli-installer')}
+          onRunCliUpdate={(update) => window.events.push('settings-cli-update:' + update.cliId + ':' + update.command)} />
       </>;
     }
     function OnboardingHarness({ clis, mode = 'onboarding', initialLanguage = 'en' }) {
@@ -349,7 +353,7 @@ await build({
         ))}
       </div>,
     ));
-    window.drawSettings = () => flushSync(() => root.render(<div className="workbench-ui h-screen"><SettingsHarness /></div>));
+    window.drawSettings = (options) => flushSync(() => root.render(<div className="workbench-ui h-screen"><SettingsHarness {...options} /></div>));
     window.drawUsage = () => flushSync(() => root.render(<div className="workbench-ui h-screen"><UsageModal key={String(window.usageEmpty) + String(window.usageMany)} isOpen onClose={() => {}} accounts={[]} /></div>));
     window.drawDashboard = (withTasks = true) => {
       const clis = [...CLIS, { id: 'agy', name: 'Antigravity', icon: 'agy', defaultCommand: 'agy' }];
@@ -459,6 +463,31 @@ await build({
         <FilePreviewPanel cwd="D:/x" filePath={filePath} line={line} openedAt={openedAt} minimap={minimap} width={width} onResize={(w) => window.events.push('preview-resize:' + w)} onResetWidth={() => window.events.push('preview-reset')} onClose={() => {}} />
       </div>));
     };
+    window.drawReviewPreview = (file, workflow, at, overrides) => flushSync(() => root.render(
+      <div className="workbench-ui flex h-screen justify-center">
+        <FilePreviewPanel key={at} cwd="D:/review" filePath={file} width={620} onResize={() => {}} onClose={() => {}} workflow={workflow}
+          reviewTargets={{ activeId: 'main', tasks: [{ id: 'main', title: 'Main' }, { id: 'reviewer', title: 'Reviewer' }],
+            insert: (id, prompt) => { window.reviewInsert = { id, prompt }; return true; }, ...overrides }} />
+      </div>
+    ));
+    window.drawScriptActions = () => flushSync(() => root.render(
+      <div className="workbench-ui flex h-screen">
+        <ScriptActions cwd="D:/review" onClose={() => window.events.push('actions-close')}
+          onRun={async (label, command) => { window.events.push('action:' + label + ':' + command); return true; }} />
+      </div>
+    ));
+    window.drawArtifactShelf = (scan) => flushSync(() => root.render(
+      <div className="workbench-ui flex h-screen">
+        <ArtifactShelf cwd="D:/review" output="out" scan={scan}
+          onChangeOutput={(folder) => { window.events.push('artifact-dir:' + folder); return folder === 'exports'; }}
+          onClose={() => window.events.push('artifact-close')} onOpenFile={(file) => window.events.push('artifact-open:' + file)} />
+      </div>
+    ));
+    window.drawImageGrid = () => flushSync(() => root.render(<div className="workbench-ui h-screen">
+      <ImageGrid cwd="D:/review" directory="images" onClose={() => {}}
+        onOpen={(entry) => window.events.push('grid-open:' + entry.relPath)}
+        onInsert={(prompt) => { window.gridPrompt = prompt; return true; }} />
+    </div>));
     // 发送到任务：记录预览面板交给任务终端的提示词，sendOk 模拟当前任务是否在运行
     window.drawSendPreview = (filePath, openedAt, sendOk = true) => {
       window.sentPrompts = [];
@@ -509,6 +538,10 @@ app.whenReady().then(async () => {
   win.webContents.on('console-message', (_event, level, message) => { if (level >= 3) console.error(message); });
   try {
     await win.loadFile(require('node:path').join(__dirname, 'fixture.html'));
+    if (process.env.ONEAI_P1_VIDEO) {
+      const video = require('node:fs').readFileSync(process.env.ONEAI_P1_VIDEO).toString('base64');
+      await win.webContents.executeJavaScript('window.p1Video = ' + JSON.stringify('data:video/mp4;base64,' + video));
+    }
     const result = await win.webContents.executeJavaScript(\`(async () => {
       const results = [];
       const check = (name, ok) => results.push({ name, ok });
@@ -2925,6 +2958,7 @@ app.whenReady().then(async () => {
         for (let i = 0; i < 6; i++) { ctx.fillStyle = i % 2 ? '#c33' : '#33c'; ctx.fillRect(0, 0, 64, 36); await wait(80); }
         recorder.stop(); await stopped;
         const videoUrl = URL.createObjectURL(new Blob(chunks, { type: 'video/webm' }));
+        window.p1FallbackVideo = videoUrl;
         window.electronAPI.readPreviewFile = async (_cwd, p) => p === 'clip.webm' ? { kind: 'video', path: 'clip.webm', size: 100, url: videoUrl, mime: 'video/webm' }
           : p === 'clip.srt' ? { kind: 'text', path: 'clip.srt', size: srt.length, content: srt } : { kind: 'error', path: p };
         window.drawSendPreview('clip.webm', 47);
@@ -4456,6 +4490,16 @@ app.whenReady().then(async () => {
           && projectDialog().querySelector('[data-project-template-files]')?.textContent.includes('script.md')
           && !projectDialog().querySelector('[data-project-option="agents"]')
           && Boolean(projectDialog().querySelector('[data-project-option="remotion-scaffold"]')));
+        projectDialog().querySelector('[data-project-option="remotion-scaffold"]').click(); await wait();
+        projectDialog().querySelector('[data-video-workflow="openchatcut"]').click(); await wait();
+        check('switching to OpenChatCut replaces the template and clears the Remotion scaffold',
+          projectDialog().querySelector('[data-video-workflow="openchatcut"]').getAttribute('aria-checked') === 'true'
+          && projectDialog().querySelector('[data-project-template-files]')?.textContent.includes('edit-brief.md')
+          && !projectDialog().querySelector('[data-project-option="remotion-scaffold"]'));
+        projectDialog().querySelector('[data-video-workflow="remotion"]').click(); await wait();
+        check('switching back to Remotion restores the template without re-enabling its scaffold',
+          projectDialog().querySelector('[data-project-template-files]')?.textContent.includes('script.md')
+          && projectDialog().querySelector('[data-project-option="remotion-scaffold"]')?.getAttribute('aria-checked') === 'false');
         [...projectDialog().querySelectorAll('button')].find(button => button.textContent.trim() === '取消').click(); await wait();
         document.querySelector('[data-home-workflow="code"]').click(); await wait();
         check('clicking the coding card opens the create project modal in create mode with Coding selected',
@@ -4755,6 +4799,304 @@ app.whenReady().then(async () => {
           && extractAgyModelChange(mkUser('pasted:\\n' + mkTag('None', 'FakeModel (Low)'), mkTag('None', 'Gemini 4 Hydrogen (XHigh)'))) === 'Gemini 4 Hydrogen',
       });
     }
+    result.push(...await win.webContents.executeJavaScript(\`(async () => {
+      const checks = [];
+      const check = (name, ok) => checks.push({ name, ok: Boolean(ok) });
+      const wait = (ms = 70) => new Promise((resolve) => setTimeout(resolve, ms));
+      const $ = (selector) => document.querySelector(selector);
+      const button = (label) => [...document.querySelectorAll('button')].find((node) => node.textContent.trim() === label);
+      const setText = (el, text) => {
+        const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+        Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, text);
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+      };
+      const writeNote = async (reply) => {
+        for (let i = 0; i < 30 && !$('[data-annotation-note]'); i++) await wait();
+        const note = $('[data-annotation-note]');
+        if (!note) throw new Error('Annotation editor did not open');
+        setText(note, reply); await wait();
+        button('保存批注').click(); await wait();
+      };
+      const api = window.electronAPI;
+      const saved = new Map();
+      const baselines = new Map();
+      const snap = '.tmp/oneai-annotations/fd81b92c-c08e-4c97-8ceb-e41bcf123db1.png';
+      let shouldFail = false;
+      let captureBounds;
+      const reviewVideo = window.p1Video ? 'Feedback.mp4' : 'clip.webm';
+      const reviewTime = window.p1Video ? 1 : 0.2;
+      const reviewFrame = Math.round(reviewTime * 30);
+      let revised = false;
+      api.readPreviewFile = async (cwd, path) => path === reviewVideo
+        ? { kind: 'video', path, size: 6077, url: window.p1Video || window.p1FallbackVideo }
+        : { kind: 'text', path, size: 70, content: ['# Draft', '', revised ? 'Revised line' : 'Original line', '', 'Concluding line'].join(String.fromCharCode(10)) };
+      api.loadAnnotations = async (cwd, path) => saved.get(path) || [];
+      api.saveAnnotations = async (cwd, path, items) => { if (shouldFail) return false; saved.set(path, items); return true; };
+      api.probeAnnotationFps = async () => 30;
+      api.captureAnnotationImage = async (cwd, bounds) => { captureBounds = bounds; return snap; };
+      api.saveWritingSnapshot = async (cwd, file, text) => { baselines.set(file, text); return true; };
+      api.readWritingBaseline = async (cwd, file, gitOnly) => gitOnly
+        ? { text: 'Committed draft', source: 'git' }
+        : baselines.has(file) ? { text: baselines.get(file), source: 'snapshot', savedAt: 1700000000000 } : null;
+      window.drawReviewPreview('story.md', 'writing', 1); await wait(250);
+      const selectParagraph = (index) => {
+        const frame = $('iframe[data-markdown-preview]');
+        const doc = frame.contentDocument;
+        const range = doc.createRange();
+        range.selectNodeContents(doc.querySelectorAll('p')[index]);
+        const selection = frame.contentWindow.getSelection();
+        selection.removeAllRanges(); selection.addRange(range);
+      };
+      $('[data-annotation-add]').click(); await wait();
+      check('Markdown review requires selected text', $('[role=alert]')?.textContent.includes('选中'));
+      selectParagraph(0); $('[data-annotation-add]').click(); await wait();
+      shouldFail = true;
+      await writeNote('Tighten the opening');
+      check('annotation save failure retains the typed note', $('[data-annotation-note]')?.value === 'Tighten the opening' && $('[role=alert]')?.textContent.includes('保存失败'));
+      shouldFail = false;
+      button('保存批注').click(); await wait();
+      selectParagraph(1); $('[data-annotation-add]').click(); await wait();
+      await writeNote('Clarify the ending');
+      const picker = $('select[aria-label="批注目标任务"]');
+      picker.value = 'reviewer'; picker.dispatchEvent(new Event('change', { bubbles: true })); await wait();
+      $('[data-annotation-send]').click(); await wait();
+      check('Markdown review batches two anchored notes for the selected task', window.reviewInsert?.id === 'reviewer'
+        && window.reviewInsert?.prompt?.multiline.includes('story.md:3 | Original line')
+        && window.reviewInsert?.prompt?.multiline.includes('story.md:5 | Concluding line'));
+      $('[data-annotation-jump]').click(); await wait();
+      check('Markdown review jumps from rendered view to the source line', $('[data-preview-line="3"]')?.textContent.includes('Original line'));
+      window.drawReviewPreview('story.md', 'writing', 2); await wait();
+      $('[data-annotation-panel] button').click(); await wait();
+      check('reopening the same file restores both annotations', document.querySelectorAll('[data-annotation-jump]').length === 2);
+      button('编辑').click(); await wait(); await writeNote('Rephrase the opening');
+      check('saved annotations can be edited', saved.get('story.md')?.[0]?.note === 'Rephrase the opening');
+      $('button[aria-label="删除批注"]').click(); await wait();
+      check('deleting a note preserves the other annotation', saved.get('story.md')?.length === 1);
+      check('sending the writing annotations captures the original draft', baselines.get('story.md')?.includes('Original line'));
+      revised = true;
+      $('[data-writing-compare-toggle]').click(); await wait(250);
+      check('the writing compare toggle reloads and marks old and new words in the preview',
+        $('[data-writing-diff=removed]')?.textContent === 'Original'
+        && $('[data-writing-diff=added]')?.textContent === 'Revised');
+      const baselinePicker = $('[data-writing-compare] select');
+      baselinePicker.value = 'git'; baselinePicker.dispatchEvent(new Event('change', { bubbles: true })); await wait();
+      check('the baseline picker can switch from a snapshot to Git HEAD',
+        $('[data-writing-compare]')?.dataset.writingSource === 'git'
+        && $('[data-writing-compare]')?.textContent.includes('Committed'));
+      let confirmed = null;
+      api.readReviewSourceStamp = async () => 'fixture-stamp';
+      window.drawReviewPreview('story.md', 'writing', 5, {
+        defaultId: 'reviewer',
+        tasks: [{ id: 'main', title: 'Main', generation: 'm1' }, { id: 'reviewer', title: 'Reviewer', generation: 'r1' }],
+        enqueue: (request) => { confirmed = request; return true; },
+      });
+      await wait(250);
+      $('[data-annotation-panel] button').click(); await wait();
+      $('[data-annotation-send]').click(); await wait();
+      const confirmedPrompt = $('[data-review-confirmed-prompt]')?.textContent;
+      check('review confirmation shows the preferred target and actual prompt before queuing',
+        $('[data-review-approval]')?.textContent.includes('Reviewer') && confirmedPrompt?.includes('story.md:5') && confirmed === null);
+      button('取消').click(); await wait();
+      check('closing the review confirmation does not queue a delivery', !$('[data-review-approval]') && confirmed === null);
+      $('[data-annotation-send]').click(); await wait();
+      $('[data-review-approval-submit]').click(); await wait();
+      check('confirmed review queues only the selected session, file stamp and approved text',
+        confirmed?.targetId === 'reviewer' && confirmed?.generation === 'r1' && confirmed?.sourceStamp === 'fixture-stamp'
+        && confirmed?.prompt === confirmedPrompt);
+      window.drawReviewPreview('story.md', 'code', 3); await wait();
+      check('coding Markdown preview has no writing annotation panel', !$('[data-annotation-panel]'));
+
+      {
+        window.drawReviewPreview(reviewVideo, 'video', 4);
+        for (let i = 0; i < 40 && ($('video')?.readyState ?? 0) < 2; i++) await wait();
+        const video = $('video');
+        check('review video loads in Electron media preview', video?.readyState >= 2);
+        $('[data-annotation-panel] button').click(); await wait();
+        $('[data-annotation-panel] input[type=checkbox]').click();
+        video.currentTime = reviewTime;
+        for (let i = 0; i < 40 && video.seeking; i++) await wait();
+        video.dispatchEvent(new KeyboardEvent('keydown', { ctrlKey: true, shiftKey: true, code: 'KeyM', bubbles: true }));
+        await wait();
+        await writeNote('Move the title earlier');
+        check('video shortcut captures the frame number and optional screenshot', saved.get(reviewVideo)?.[0]?.anchor.frame === reviewFrame
+          && saved.get(reviewVideo)?.[0]?.anchor.image === snap && captureBounds?.width > 100);
+        video.currentTime = 0; await wait();
+        $('[data-annotation-jump]').click(); await wait();
+        check('video review jumps back to the saved time', Math.abs(video.currentTime - reviewTime) < 0.02);
+        $('[data-annotation-send]').click(); await wait();
+        check('video review sends the frame and screenshot reference', window.reviewInsert?.prompt?.multiline.includes('frame ' + reviewFrame)
+          && window.reviewInsert.prompt.multiline.includes(snap));
+      }
+      return checks;
+    })()\`));
+    result.push(...await win.webContents.executeJavaScript(\`(async () => {
+      const wait = () => new Promise((resolve) => setTimeout(resolve, 90));
+      const button = (label) => [...document.querySelectorAll('button')].find((node) => node.textContent.trim() === label);
+      const api = window.electronAPI;
+      api.listProjectActions = async () => ({ actions: [{ label: 'qa', command: 'npm run qa' }], remotion: true, invalidManifest: false });
+      api.listRemotionCompositions = async () => [{ id: 'Feedback', fps: 30, frames: 60 }];
+      window.drawScriptActions(); await wait();
+      button('读取合成列表').click(); await wait();
+      const option = document.querySelector('#project-compositions option');
+      const configured = button('渲染合成').disabled && option?.value === 'Feedback' && option?.textContent.includes('30 fps');
+      document.querySelector('[data-project-action]').click(); await wait();
+      return [
+        { name: 'Remotion script actions list compositions and guard empty IDs', ok: Boolean(configured) },
+        { name: 'clicking a project script hands the shown command to a new task', ok: window.events.includes('action:qa:npm run qa') },
+      ];
+    })()\`));
+    result.push(...await win.webContents.executeJavaScript(\`(async () => {
+      const results = [];
+      const check = (name, ok) => results.push({ name, ok: Boolean(ok) });
+      const wait = () => new Promise((resolve) => setTimeout(resolve, 110));
+      const $ = (selector) => document.querySelector(selector);
+      const read = [];
+      const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+      window.electronAPI.readPreviewFile = async (cwd, path) => { read.push(path); return { kind: 'image', path, size: 64, dataUrl: png }; };
+      window.drawArtifactShelf({ state: 'ready', limited: false, items: [
+        { path: 'out/title.png', kind: 'image', versions: [
+          { id: 'latest', previewPath: 'out/title.png', size: 640, modifiedAt: 1700000000020, observedAt: 1700000000020 },
+          { id: 'prior', previewPath: '.tmp/oneai-artifacts/previous.png', size: 560, modifiedAt: 1699999999990, observedAt: 1699999999990 },
+        ] },
+      ] });
+      await wait();
+      check('artifact shelf loads the current version through file preview', read.includes('out/title.png') && Boolean($('[data-artifact-shelf] img')));
+      $('[data-artifact-compare]').click(); await wait();
+      check('artifact shelf displays two same-name stills at once', document.querySelectorAll('[data-artifact-versions] img').length === 2
+        && read.includes('.tmp/oneai-artifacts/previous.png'));
+      const picker = $('[data-artifact-versions] select');
+      picker.value = 'prior'; picker.dispatchEvent(new Event('change', { bubbles: true })); await wait();
+      check('a historical copy has no action to open the current file', ![...document.querySelectorAll('[data-artifact-versions] button')].some((button) => button.textContent.includes('打开文件预览')));
+      const folder = $('[data-artifact-shelf] input');
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(folder, '../escape');
+      folder.dispatchEvent(new Event('input', { bubbles: true })); await wait();
+      $('[data-artifact-shelf] button[type=submit]').click(); await wait();
+      check('artifact shelf shows an invalid directory explanation', $('[data-artifact-shelf] [role=alert]')?.textContent.includes('相对目录'));
+      return results;
+    })()\`));
+    // Settings → About: installed CLIs, version checks and the update action.
+    result.push(...await win.webContents.executeJavaScript(\`(async () => {
+      const checks = [];
+      const check = (name, ok) => checks.push({ name, ok: Boolean(ok) });
+      const wait = () => new Promise((resolve) => setTimeout(resolve, 90));
+      const $ = (selector) => document.querySelector(selector);
+      const api = window.electronAPI;
+      const original = api.checkCliUpdates;
+      const log = [];
+      let finishCheck;
+      api.checkCliUpdates = (force) => { log.push(force); return new Promise((resolve) => { finishCheck = resolve; }); };
+      window.clearRoot();
+      window.drawSettings({ detected: { codex: true, claude: true, 'custom-helper': true },
+        initialCustomClis: [{ id: 'custom-helper', name: 'Local Helper', command: 'local-helper' }] });
+      $('#settings-tab-about').click(); await wait();
+      const rows = () => [...document.querySelectorAll('[data-settings-installed-cli]')];
+      const checkButton = () => $('[data-settings-check-cli-updates]');
+      check('About lists detected built-in and custom CLIs before a network check',
+        rows().map((row) => row.dataset.settingsInstalledCli).join() === 'claude,codex,custom-helper' && log.length === 0);
+      check('About shows the CLI section alongside the software update section',
+        [...document.querySelectorAll('#settings-tabpanel h3')].map((heading) => heading.textContent.trim()).join('|') === '软件更新|CLI 更新');
+      checkButton().click(); await wait();
+      check('a CLI update check refreshes detection, bypasses cache and locks the button',
+        log.join() === 'true' && window.events.includes('redetect') && checkButton().disabled);
+      const codex = { cliId: 'codex', name: 'Codex', currentVersion: '1.2.3', latestVersion: '1.3.0', command: 'codex update' };
+      finishCheck({ ok: true, checkedAt: 1, updates: [codex], versions: { codex: '1.2.3', claude: '2.1.0' } }); await wait();
+      check('About displays current versions and the update action only where available',
+        rows()[0]?.textContent.includes('2.1.0') && rows()[1]?.textContent.includes('1.2.3 → 1.3.0')
+        && rows().filter((row) => row.querySelector('button')).length === 1);
+      rows()[1]?.querySelector('button').click(); await wait();
+      check('clicking the installed CLI update forwards its trusted command to the app',
+        window.events.includes('settings-cli-update:codex:codex update'));
+      checkButton().click(); await wait();
+      finishCheck({ ok: false, checkedAt: 2, updates: [], versions: { codex: '1.2.3' }, error: 'Network offline' }); await wait();
+      check('a failed update check keeps the installed list and shows the failure',
+        $('[data-settings-cli-updates] [role=status]')?.textContent.includes('Network offline') && rows().length === 3
+        && !rows().some((row) => row.querySelector('button')));
+      checkButton().click(); await wait();
+      finishCheck({ ok: true, checkedAt: 3, updates: [], versions: { codex: '1.2.3' } }); await wait();
+      check('a successful check with no available update keeps the installed list',
+        $('[data-settings-cli-updates] [role=status]')?.textContent.includes('未发现可用的 CLI 更新') && rows().length === 3);
+      window.clearRoot(); window.drawSettings({ detected: {} });
+      $('#settings-tab-about').click(); await wait();
+      check('About shows an empty state when no installed CLI is detected',
+        rows().length === 0 && $('[data-settings-cli-updates]')?.textContent.includes('未检测到已安装的 CLI'));
+      api.checkCliUpdates = original;
+      return checks;
+    })()\`));
+    // P3 editing and export behavior through the preview and grid.
+    result.push(...await win.webContents.executeJavaScript(\`(async () => {
+      const results = [];
+      const check = (name, ok) => results.push({ name, ok: Boolean(ok) });
+      const wait = (ms = 100) => new Promise((resolve) => setTimeout(resolve, ms));
+      const $ = (selector) => document.querySelector(selector);
+      const type = (element, value) => {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(element, value);
+        element.dispatchEvent(new Event('input', { bubbles: true }));
+      };
+      const api = window.electronAPI;
+      const nl = String.fromCharCode(10);
+      const draft = '# Draft' + (nl + nl + 'Paragraph to scroll.').repeat(80);
+      let copied, exported, saved;
+      api.readPreviewFile = async (cwd, file) => ({ kind: 'text', path: file, content: draft, size: draft.length });
+      api.copyRichMarkdown = async (content) => { copied = content; return true; };
+      api.exportMarkdownHtml = async (content, name) => { exported = { content, name }; return { ok: true }; };
+      api.savePreviewFile = async (cwd, file, next, previous) => { saved = { next, previous }; return { ok: true }; };
+      window.drawReviewPreview('draft.md', 'writing', 3); await wait(230);
+      $('[data-writing-split-toggle]').click(); await wait(230);
+      const input = $('[data-markdown-split-source]');
+      const frame = () => $('iframe[data-markdown-preview]');
+      check('Markdown split mode uses the existing draft with a live preview', input?.value === draft && Boolean(frame()));
+      type(input, draft + nl + nl + 'Live editing'); await wait(280);
+      check('editing updates the rendered pane before any save', frame().contentDocument.body.textContent.includes('Live editing') && !saved);
+      input.scrollTop = 320;
+      input.dispatchEvent(new Event('scroll')); await wait();
+      check('the Markdown preview scrolls when the source scrolls', frame().contentDocument.scrollingElement.scrollTop > 0);
+      const before = input.scrollTop;
+      frame().contentDocument.scrollingElement.scrollTop = 80;
+      frame().contentWindow.dispatchEvent(new Event('scroll')); await wait();
+      check('the Markdown source also follows preview scrolling', input.scrollTop !== before);
+      $('[data-writing-rich-copy]').click(); await wait();
+      $('[data-writing-export-html]').click(); await wait();
+      check('copy and export use the current unsaved Markdown draft', copied?.endsWith('Live editing')
+        && exported?.name === 'draft.md' && exported.content === copied);
+      $('button[aria-label="保存文件"]').click(); await wait();
+      check('saving a split draft sends its original for conflict protection', saved?.previous === draft && saved?.next === copied);
+
+      const srt = ['1', '00:00:00,000 --> 00:00:03,000', '<b>用AI字幕, 开场</b>', ''].join(nl);
+      api.readPreviewFile = async (cwd, file) => ({ kind: 'text', path: file, content: srt, size: srt.length });
+      let subtitleSave, failSave = true;
+      api.saveSubtitleEdits = async (cwd, file, previous, edits) => {
+        subtitleSave = { file, previous, edits };
+        return failSave ? { ok: false, message: 'Conflict' } : { ok: true };
+      };
+      window.drawReviewPreview('clip.srt', 'video', 4); await wait(160);
+      $('button[aria-label="编辑字幕"]').click(); await wait();
+      $('[data-subtitle-fix]').click(); await wait();
+      check('subtitle typography fixes only cue text and preserves inline tags',
+        $('[data-subtitle-text]')?.value === '<b>用 AI 字幕，开场</b>');
+      $('[data-subtitle-save]').click(); await wait();
+      check('a subtitle save conflict retains the cue draft', $('[data-subtitle-editor] [role=alert]')?.textContent === 'Conflict'
+        && $('[data-subtitle-text]')?.value === '<b>用 AI 字幕，开场</b>');
+      failSave = false;
+      $('[data-subtitle-save]').click(); await wait();
+      check('subtitle save submits only changed cue ranges and their original', subtitleSave?.previous === srt
+        && subtitleSave.edits.length === 1 && subtitleSave.edits[0]?.text === '<b>用 AI 字幕，开场</b>'
+        && !$('[data-subtitle-editor]'));
+
+      const image = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+      api.listDirectory = async () => ({ ok: true, entries: ['one.png', 'two image.png', 'ignored.txt'].map((name) => ({
+        name, relPath: 'images/' + name, fullPath: 'D:/review/images/' + name, isDir: false,
+      })) });
+      api.readProjectThumbnail = async () => image;
+      window.drawImageGrid(); await wait(170);
+      const boxes = [...document.querySelectorAll('[data-image-grid-select]')];
+      check('the image grid requests thumbnails and skips non-image entries', boxes.length === 2 && document.querySelectorAll('[data-image-grid] img').length === 2);
+      boxes.forEach((box) => box.click()); await wait();
+      $('[data-image-grid-insert]').click(); await wait();
+      check('the grid inserts multiple quoted paths together', window.gridPrompt?.singleLine === 'D:/review/images/one.png "D:/review/images/two image.png" ');
+      $('[data-image-grid] button[title="one.png"]').click();
+      check('the image grid can open the original in file preview', window.events.includes('grid-open:images/one.png'));
+      return results;
+    })()\`));
     const uncaughtErrors = await win.webContents.executeJavaScript('window.uncaughtErrors');
     result.push({
       name: 'zero uncaught renderer errors across the entire UI check suite' + (uncaughtErrors.length ? ' [' + uncaughtErrors[0].split('\\n')[0] + ']' : ''),

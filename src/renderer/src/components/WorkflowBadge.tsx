@@ -4,7 +4,7 @@ import { t, T } from '../i18n';
 
 export const WORKFLOW_META: Record<ProjectWorkflow, { label: string; hint: string; icon: LucideIcon }> = {
   code: { label: T('编程'), hint: T('多个 AI CLI 并行写代码、审核与交接'), icon: CodeXml },
-  video: { label: T('视频创作'), hint: T('Remotion 动画：分镜脚本、素材与渲染输出'), icon: Clapperboard },
+  video: { label: T('视频创作'), hint: T('Remotion 动画与 OpenChatCut 素材剪辑'), icon: Clapperboard },
   writing: { label: T('写作'), hint: T('选题、草稿与定稿，附写作规则'), icon: PenLine },
 };
 

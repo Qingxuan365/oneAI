@@ -138,6 +138,17 @@ try {
         import { resolveHtmlRequest } from './src/main/html-preview';
         import { serveFileRange } from './src/main/music-library';
         import { createProjectDirectory, detectProjectWorkflow, validateProjectName, validateWorkspaceDirectory } from './src/main/project-create';
+        import { listProjectActions, parseRemotionCompositions, videoFileFrameRate } from './src/main/project-scripts';
+        import { scanProjectArtifacts } from './src/main/artifact-watch';
+        import { readWritingBaseline, saveWritingSnapshot } from './src/main/writing-compare';
+        import { saveSubtitleEdits } from './src/main/subtitle-edit';
+        import { applySubtitleTextEdits, extractEditableSubtitles, mapSubtitleText } from './src/shared/subtitleEdits';
+        import { renderRichMarkdown } from './src/shared/richCopy';
+        import { diffWriting } from './src/renderer/src/textDiff';
+        import { loadAnnotations, readReviewSourceStamp, saveAnnotations } from './src/main/annotation-files';
+        import { canSubmitReviewPrompt, reviewWaitReason } from './src/renderer/src/reviewDelivery';
+        import { remotionCommand } from './src/shared/projectActions';
+        import { buildReviewPrompt as buildAnnotationPrompt, videoFrameAt } from './src/renderer/src/annotations';
         import { effectiveWorkflow, hasRemotionDependency, isProjectWorkflow, isRemotionProjectName, workflowTemplate } from './src/shared/workflows';
         import { MOTION_IDLE_MS, msUntilIdle, shouldPauseMotion } from './src/renderer/src/motionPause';
         import { ensureFolder, normalizeState as normalizeFolderState, reorderFolders, setFolderWorkflow, suggestProjectParentDir, togglePinFolder } from './src/renderer/src/workspaceState';
@@ -420,10 +431,16 @@ try {
           assert.equal(liveSnap.buffer, 'boot-line\\r\\n');
           assert.equal(liveSnap.seq, 'boot-line\\r\\n'.length);
           assert.equal(liveSnap.exitCode, undefined);
+          const paste = String.fromCharCode(27) + '[200~revise' + String.fromCharCode(27) + '[201~';
+          assert.equal(mgr.writeReviewInput('task-1', paste, liveSnap.seq - 1), false);
+          assert.equal(mgr.writeReviewInput('task-1', 'arbitrary input', liveSnap.seq), false);
+          assert.equal(mgr.writeReviewInput('task-1', paste, liveSnap.seq), true);
+          spawned[0].emitData('permission prompt');
+          assert.equal(mgr.writeReviewInput('task-1', String.fromCharCode(13), liveSnap.seq), false);
 
           const selected = await mgr.createSession({ id: 'task-1' });
           assert.equal(selected.reused, true);
-          assert.equal(selected.buffer, liveSnap.buffer);
+          assert.equal(selected.buffer, liveSnap.buffer + 'permission prompt');
           assert.equal(spawned.length, 1);
           assert.equal(startOutcome(selected, 'running').status, 'running');
           assert.equal(startOutcome(selected, 'waiting').status, 'waiting');
@@ -445,7 +462,7 @@ try {
           const deadSnap = mgr.getSessionSnapshot('task-1');
           assert.equal(deadSnap.alive, false);
           assert.equal(deadSnap.exitCode, 17);
-          assert.equal(deadSnap.buffer, 'boot-line\\r\\n');
+          assert.equal(deadSnap.buffer, liveSnap.buffer + 'permission prompt');
 
           // Restart with updated account env refreshes env and keeps seq monotonic
           const restartRes = await mgr.restartSession('task-1', {
@@ -2498,6 +2515,7 @@ try {
 
           const first = await checkCliUpdates({ deps });
           assert.equal(first.ok, true);
+          assert.deepEqual(first.versions, { alpha: '1.9.9', beta: '1.0.0', man: '1.5.24' });
           assert.deepEqual(first.updates, [
             { cliId: 'alpha', name: 'Alpha', currentVersion: '1.9.9', latestVersion: '2.0.0', command: 'alpha update' },
             { cliId: 'man', name: 'Man', currentVersion: '1.5.24', latestVersion: '1.5.25', command: 'man update' },
@@ -2530,6 +2548,7 @@ try {
           assert.equal(offline.ok, false);
           assert.ok(offline.error && offline.error.length > 0);
           assert.deepEqual(offline.updates, []);
+          assert.deepEqual(offline.versions, first.versions);
 
           // A corrupt cache file is treated as empty
           await fsp.writeFile(cacheFile, '{not json', 'utf8');
@@ -3166,6 +3185,228 @@ try {
           }
         });
 
+        test('subtitle editing preserves timing, inline styles, metadata and legacy encodings', async () => {
+          const cwd = await fsp.mkdtemp(path.join(fixtureRoot, 'subtitle-edit-'));
+          const nl = String.fromCharCode(13, 10);
+          const bom = String.fromCharCode(0xfeff);
+          const vtt = bom + ['WEBVTT', '', 'NOTE ignored --> marker', 'notes', '', 'STYLE', '::cue { color: gold }', '', 'scene-one', '00:00.100 --> 00:01.500 position:20%', '<b>做AI字幕, 示例</b>', '', '00:02.000 --> 00:03.000', '保持不变。', ''].join(nl);
+          const [first, second] = extractEditableSubtitles(vtt, 'clip.vtt');
+          assert.equal(first.text, '<b>做AI字幕, 示例</b>');
+          assert.equal(second.text, '保持不变。');
+          const text = mapSubtitleText('clip.vtt', first.text, (part) => fixTypography(part));
+          assert.equal(text, '<b>做 AI 字幕，示例</b>');
+          assert.equal(applySubtitleTextEdits(vtt, 'clip.vtt', [{ offset: first.offset, text }]), vtt.replace(first.text, text));
+          assert.equal(applySubtitleTextEdits(vtt, 'clip.vtt', [{ offset: first.offset, text: 'removed style' }]), null);
+          assert.equal(applySubtitleTextEdits(vtt, 'clip.vtt', [{ offset: second.offset, text: 'a' + nl + nl + 'b' }]), null);
+
+          const slash = String.fromCharCode(92);
+          const ass = ['[Script Info]', 'Title: keep', '[Events]', 'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
+            'Dialogue: 0,0:00:00.10,0:00:01.20,Default,,0,0,0,,{' + slash + 'b1}旧字,整句' + slash + 'N换行', ''].join(nl);
+          const [cue] = extractEditableSubtitles(ass, 'clip.ass');
+          assert.ok(cue.text.startsWith('{') && cue.text.includes('整句'));
+          const assText = cue.text.replace('旧字', '新字');
+          assert.equal(applySubtitleTextEdits(ass, 'clip.ass', [{ offset: cue.offset, text: assText }]), ass.replace('旧字', '新字'));
+
+          const file = path.join(cwd, 'clip.vtt');
+          await fsp.writeFile(file, vtt, 'utf8');
+          const requested = [{ offset: first.offset, text }];
+          assert.equal((await saveSubtitleEdits(cwd, file, vtt, requested)).ok, true);
+          assert.deepEqual(await fsp.readFile(file), Buffer.from(vtt.replace(first.text, text), 'utf8'));
+          assert.equal((await saveSubtitleEdits(cwd, file, vtt, requested)).ok, false);
+          await fsp.writeFile(file, Buffer.from([0x81, 0x82]));
+          assert.equal((await saveSubtitleEdits(cwd, file, vtt, requested)).ok, false);
+          assert.deepEqual(await fsp.readFile(file), Buffer.from([0x81, 0x82]));
+        });
+
+        test('rich Markdown export includes inline formatting and blocks active HTML and unsafe targets', () => {
+          const text = ['# Heading', '', '> quoted', '', '- first', '', '~~~js', 'a < b', '~~~', '',
+            '[website](https://example.com/)', '![Photo](https://example.com/spot.png)', '![Local](./assets/hidden.png)',
+            '[blocked](javascript:alert%281%29)', '<script>alert(1)</script>', '<img src=x onerror=alert(1)>'].join(String.fromCharCode(10));
+          const result = renderRichMarkdown(text);
+          assert.match(result.html, /<h1 style=/);
+          assert.match(result.html, /<blockquote style=/);
+          assert.match(result.html, /<ul style=/);
+          assert.ok(result.html.includes('a &lt; b'));
+          assert.ok(result.html.includes('href="https://example.com/"'));
+          assert.ok(result.html.includes('<img src="https://example.com/spot.png"'));
+          assert.ok(result.html.includes('[Local]') && !result.html.includes('assets/hidden.png'));
+          assert.ok(!/<script|href="javascript:|<img[^>]+onerror/.test(result.html));
+          assert.match(result.document, /<!doctype html>/);
+          assert.ok(result.document.includes('<meta charset="utf-8">'));
+        });
+
+        test('artifact monitor preserves stable same-name versions and keeps source files unchanged', async () => {
+          const cwd = await fsp.mkdtemp(path.join(fixtureRoot, 'artifact-watch-'));
+          const external = await fsp.mkdtemp(path.join(fixtureRoot, 'artifact-external-'));
+          const output = path.join(cwd, 'out');
+          assert.equal((await scanProjectArtifacts(cwd, 'out')).state, 'missing');
+          assert.equal((await scanProjectArtifacts(cwd, '../outside')).state, 'invalid');
+          await fsp.symlink(external, path.join(cwd, 'escape'), process.platform === 'win32' ? 'junction' : 'dir');
+          assert.equal((await scanProjectArtifacts(cwd, 'escape')).state, 'invalid');
+          await fsp.mkdir(path.join(output, 'frames'), { recursive: true });
+          await fsp.writeFile(path.join(output, 'clip.mp4'), 'original video');
+          await fsp.writeFile(path.join(output, 'frames', 'intro.png'), 'original still');
+          await fsp.writeFile(path.join(output, 'script.md'), 'ignore me');
+          const now = Date.now() + 2500;
+          assert.deepEqual((await scanProjectArtifacts(cwd, 'out', now)).items, []);
+          const initial = await scanProjectArtifacts(cwd, 'out', now + 2000);
+          assert.deepEqual(initial.items.map((item) => item.kind).sort(), ['image', 'video']);
+          assert.ok(initial.items.every((item) => item.versions.length === 1));
+          await fsp.writeFile(path.join(output, 'clip.mp4'), 'revised video, different size');
+          await fsp.utimes(path.join(output, 'clip.mp4'), new Date(1000), new Date(1000));
+          const unstable = await scanProjectArtifacts(cwd, 'out', now + 4000);
+          const old = unstable.items.find((item) => item.path === 'out/clip.mp4')!;
+          assert.match(old.versions[0].previewPath, /oneai-artifacts/);
+          assert.equal(await fsp.readFile(path.join(cwd, old.versions[0].previewPath), 'utf8'), 'original video');
+          const stable = await scanProjectArtifacts(cwd, 'out', now + 6000);
+          const clip = stable.items.find((item) => item.path === 'out/clip.mp4')!;
+          assert.equal(clip.versions.length, 2);
+          assert.equal(clip.versions[0].previewPath, 'out/clip.mp4');
+          assert.equal(clip.versions[1].id, old.versions[0].id);
+          assert.ok(clip.versions[0].observedAt >= clip.versions[1].observedAt);
+          assert.equal(await fsp.readFile(path.join(output, 'clip.mp4'), 'utf8'), 'revised video, different size');
+          const alternate = await scanProjectArtifacts(cwd, 'out/frames', now + 8000);
+          assert.deepEqual(alternate.items.map((item) => item.path), ['out/frames/intro.png']);
+          if (process.platform === 'win32') {
+            const uppercase = await scanProjectArtifacts(cwd, 'OUT', now + 10_000);
+            assert.equal(uppercase.items.find((item) => item.path === 'out/clip.mp4')?.versions.length, 2);
+          }
+          assert.equal((await scanProjectArtifacts(cwd, 'out/clip.mp4')).state, 'invalid');
+        });
+
+        test('writing snapshot is scoped to UTF-8 Markdown and takes precedence over Git HEAD', async () => {
+          const cwd = await fsp.mkdtemp(path.join(fixtureRoot, 'writing-compare-'));
+          const paper = path.join(cwd, '中文稿件.md');
+          const git = (...args: string[]) => execFileSync('git', args, { cwd, stdio: 'pipe', windowsHide: true });
+          git('init', '-q');
+          await fsp.writeFile(paper, 'Committed draft');
+          git('add', '--', '中文稿件.md');
+          git('-c', 'user.name=OneAI Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'fixture');
+          assert.equal((await readWritingBaseline(cwd, paper))?.source, 'git');
+          assert.equal(await saveWritingSnapshot(cwd, paper, 'Original 中国稿件'), true);
+          await fsp.writeFile(paper, 'Updated 中国稿件');
+          assert.equal((await readWritingBaseline(cwd, paper))?.text, 'Original 中国稿件');
+          assert.equal((await readWritingBaseline(cwd, paper, true))?.text, 'Committed draft');
+          assert.equal(await saveWritingSnapshot(cwd, paper, 'a'.repeat(256 * 1024 + 1)), false);
+          assert.equal(await saveWritingSnapshot(cwd, 'missing.md', 'invalid'), false);
+          assert.equal(await readWritingBaseline(cwd, '../other.md'), null);
+          assert.equal(await fsp.readFile(paper, 'utf8'), 'Updated 中国稿件');
+        });
+
+        test('writing diff anchors unchanged sentences and compares Han characters and English words', () => {
+          const before = '今天晴天。English blue sky! 保留原句。';
+          const after = '今天雨天。English gray sky! 保留原句。';
+          const changes = diffWriting(before, after);
+          assert.deepEqual(changes.filter((item) => item.kind === 'removed').map((item) => item.text), ['晴', 'blue']);
+          assert.deepEqual(changes.filter((item) => item.kind === 'added').map((item) => item.text), ['雨', 'gray']);
+          assert.equal(changes.filter((item) => item.kind !== 'added').map((item) => item.text).join(''), before);
+          assert.equal(changes.filter((item) => item.kind !== 'removed').map((item) => item.text).join(''), after);
+          assert.deepEqual(diffWriting('same' + String.fromCharCode(13, 10), 'same' + String.fromCharCode(10)),
+            [{ kind: 'equal', text: 'same' + String.fromCharCode(10) }]);
+          assert.deepEqual(diffWriting('', 'ok'), [{ kind: 'added', text: 'ok' }]);
+          const manyBefore = '甲'.repeat(350);
+          const manyAfter = '乙'.repeat(350);
+          assert.deepEqual(diffWriting(manyBefore, manyAfter), [{ kind: 'removed', text: manyBefore }, { kind: 'added', text: manyAfter }]);
+        });
+
+        test('project actions read safe npm names and manifest entries and validate Remotion arguments', async () => {
+          const cwd = await fsp.mkdtemp(path.join(fixtureRoot, 'project-actions-'));
+          await fsp.writeFile(path.join(cwd, 'package.json'), JSON.stringify({
+            scripts: { qa: 'node qa.js', 'test:unit': 'node test.js', 'a;dir': 'bad', '--silent': 'bad' },
+            dependencies: { remotion: '4' },
+          }));
+          await fsp.writeFile(path.join(cwd, 'oneai.json'), JSON.stringify({ actions: [
+            { label: 'Audit', command: 'npm run qa' },
+            { label: 'Invalid', command: 'line one' + String.fromCharCode(10) + 'line two' },
+          ] }));
+          assert.deepEqual(await listProjectActions(cwd), {
+            actions: [{ label: 'qa', command: 'npm run qa' }, { label: 'test:unit', command: 'npm run test:unit' }, { label: 'Audit', command: 'npm run qa' }],
+            remotion: true, invalidManifest: true,
+          });
+          assert.equal(await listProjectActions('relative'), null);
+          assert.equal(remotionCommand('still', 'Intro', '12'), 'npx --no-install remotion still Intro --frame=12');
+          assert.equal(remotionCommand('render', '--help', ''), null);
+          assert.equal(remotionCommand('still', 'Intro', '-1'), null);
+          assert.deepEqual(parseRemotionCompositions([
+            'The following compositions are available:', '', 'Intro    29.97   1920x1080    300 (10.01 sec)', 'Cover         1920x1080    Still',
+          ].join(String.fromCharCode(10))), [
+            { id: 'Intro', fps: 29.97, frames: 300 }, { id: 'Cover', fps: undefined, frames: 1 },
+          ]);
+          assert.deepEqual(parseRemotionCompositions('Studio error'), []);
+        });
+
+        test('review annotations keep source anchors, time order and safe terminal text and reject conflicting saves', async () => {
+          const cwd = await fsp.mkdtemp(path.join(fixtureRoot, 'annotations-'));
+          await fsp.writeFile(path.join(cwd, 'story.md'), '# Story');
+          const stamp = await readReviewSourceStamp(cwd, 'story.md');
+          assert.ok(stamp);
+          assert.equal(await readReviewSourceStamp(cwd, '../story.md'), null);
+          await fsp.writeFile(path.join(cwd, 'story.md'), '# Revised story');
+          assert.notEqual(await readReviewSourceStamp(cwd, 'story.md'), stamp);
+          const id = '3d81b92c-c08e-4c97-8ceb-e41bcf123db1';
+          const first = { id, note: 'Shorten this', anchor: { kind: 'text' as const, quote: 'Intro', startLine: 2, endLine: 3 } };
+          const later = { id: '7d81b92c-c08e-4c97-8ceb-e41bcf123db1', note: 'Cut' + String.fromCharCode(27) + ' this', anchor: { kind: 'text' as const, quote: 'End', startLine: 9 } };
+          const prompt = buildAnnotationPrompt([later, first], path.join(cwd, 'story.md'), cwd, 'Revise');
+          assert.ok(prompt?.multiline.indexOf('story.md:2-3') < prompt?.multiline.indexOf('story.md:9'));
+          assert.ok(!prompt?.singleLine.includes(String.fromCharCode(27)));
+          assert.equal(buildAnnotationPrompt([{ ...first, note: '  ' }], 'story.md', cwd, 'Revise'), null);
+          assert.equal(videoFrameAt(10.4, 30), 312);
+          assert.equal(videoFrameAt(2), undefined);
+          assert.deepEqual(await loadAnnotations(cwd, 'story.md'), []);
+          assert.equal(await saveAnnotations(cwd, 'story.md', [first], []), true);
+          assert.equal(await saveAnnotations(cwd, 'story.md', [later], []), false);
+          assert.equal(await saveAnnotations(cwd, 'story.md', [first, first], [first]), false);
+          assert.equal(await saveAnnotations(cwd, '../story.md', [first], []), false);
+          const raced = await Promise.all([
+            saveAnnotations(cwd, 'story.md', [later], [first]),
+            saveAnnotations(cwd, 'story.md', [], [first]),
+          ]);
+          assert.equal(raced.filter(Boolean).length, 1);
+          assert.deepEqual(await loadAnnotations(cwd, 'story.md'), raced[0] ? [later] : []);
+          assert.equal(await fsp.readFile(path.join(cwd, '.tmp/oneai-annotations/.gitignore'), 'utf8'), '*' + String.fromCharCode(10));
+        });
+
+        test('confirmed review requires a recognized empty composer and valid terminal text', () => {
+          const ready = { cli: 'codex', status: 'idle' as const, screen: ['› '], cursorLine: '› ', bracketedPaste: true, hasDraft: false };
+          assert.equal(reviewWaitReason(ready), null);
+          assert.equal(reviewWaitReason({ ...ready, cli: 'claude', cursorLine: '❯ ' }), null);
+          assert.equal(reviewWaitReason({ ...ready, cli: 'kimi' }), 'unknown');
+          assert.equal(reviewWaitReason({ ...ready, cursorLine: '› unfinished' }), 'unknown');
+          assert.equal(reviewWaitReason({ ...ready, bracketedPaste: false }), 'unknown');
+          assert.equal(reviewWaitReason({ ...ready, hasDraft: true }), 'draft');
+          assert.equal(reviewWaitReason({ ...ready, status: 'running' }), 'busy');
+          assert.equal(canSubmitReviewPrompt('Revise the opening.'), true);
+          assert.equal(canSubmitReviewPrompt('Revise' + String.fromCharCode(13)), false);
+          assert.equal(canSubmitReviewPrompt('x'.repeat(60_001)), false);
+        });
+
+        test('MP4 frame-rate lookup reads constant video timing and skips variable timing and invalid media', async () => {
+          const cwd = await fsp.mkdtemp(path.join(fixtureRoot, 'annotation-fps-'));
+          const box = (type: string, ...data: Buffer[]) => {
+            const header = Buffer.alloc(8);
+            header.writeUInt32BE(8 + data.reduce((sum, item) => sum + item.length, 0));
+            header.write(type, 4, 'ascii');
+            return Buffer.concat([header, ...data]);
+          };
+          const mdhd = Buffer.alloc(24);
+          mdhd.writeUInt32BE(30000, 12);
+          const hdlr = Buffer.alloc(16);
+          hdlr.write('vide', 8, 'ascii');
+          const stts = Buffer.alloc(16);
+          stts.writeUInt32BE(1, 4);
+          stts.writeUInt32BE(60, 8);
+          stts.writeUInt32BE(1001, 12);
+          const movie = () => box('moov', box('trak', box('mdia', box('mdhd', mdhd), box('hdlr', hdlr), box('minf', box('stbl', box('stts', stts))))));
+          await fsp.writeFile(path.join(cwd, 'clip.mp4'), Buffer.concat([box('mdat', Buffer.alloc(128)), movie()]));
+          assert.equal(await videoFileFrameRate(cwd, 'clip.mp4'), 30000 / 1001);
+          stts.writeUInt32BE(2, 4);
+          await fsp.writeFile(path.join(cwd, 'variable.mp4'), movie());
+          assert.equal(await videoFileFrameRate(cwd, 'variable.mp4'), null);
+          await fsp.writeFile(path.join(cwd, 'broken.mp4'), 'bad');
+          assert.equal(await videoFileFrameRate(cwd, 'broken.mp4'), null);
+          assert.equal(await videoFileFrameRate(cwd, '../clip.mp4'), null);
+        });
+
         test('project workflows: type checks, video and writing templates, Remotion scaffold and detection', async () => {
           assert.equal(isProjectWorkflow('video'), true);
           assert.equal(isProjectWorkflow('Video'), false, 'types are case sensitive');
@@ -3198,6 +3439,17 @@ try {
           assert.match(fs.readFileSync(path.join(video.path!, 'AGENTS.md'), 'utf8'), /video project/, 'the video AGENTS.md replaces the generic one');
           assert.match(fs.readFileSync(path.join(video.path!, 'script.md'), 'utf8'), /^# clip-one: script/);
           assert.equal(fs.statSync(path.join(video.path!, 'out')).isDirectory(), true);
+          const editOptions = { parentDir: parentRoot, name: '素材剪辑', workflow: 'video', videoWorkflow: 'openchatcut', scaffold: true };
+          const edit = await createProjectDirectory(editOptions);
+          assert.equal(edit.ok, true);
+          assert.equal(edit.scaffold, undefined, 'OpenChatCut does not run the Remotion scaffold even if requested');
+          assert.deepEqual(edit.createdFiles, ['assets/', 'out/', 'AGENTS.md', 'edit-brief.md', 'oneai.json']);
+          assert.match(fs.readFileSync(path.join(edit.path!, 'edit-brief.md'), 'utf8'), /^# 素材剪辑/);
+          const editActions = await listProjectActions(edit.path!);
+          assert.equal(editActions?.invalidManifest, false);
+          assert.equal(editActions?.remotion, false);
+          assert.equal(editActions?.actions[0]?.label, 'OpenChatCut');
+          assert.equal((await createProjectDirectory(editOptions)).ok, false, 'an existing edit project is preserved');
           // 写作项目
           const writing = await createProjectDirectory({ parentDir: parentRoot, name: 'essay-one', initGit: false, workflow: 'writing' });
           assert.deepEqual(writing.createdFiles, ['drafts/', 'final/', 'assets/', 'AGENTS.md', 'ideas.md']);

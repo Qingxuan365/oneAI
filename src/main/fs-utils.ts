@@ -22,6 +22,18 @@ export function isPathInside(root: string, target: string): boolean {
   return relative !== '' && !relative.startsWith('..') && !path.isAbsolute(relative);
 }
 
+/** A file inside an explicitly selected project, without the preview's pasted-image exceptions. */
+export async function resolveProjectFile(cwd: unknown, candidate: unknown): Promise<string | null> {
+  if (typeof cwd !== 'string' || !path.isAbsolute(cwd) || typeof candidate !== 'string' || !candidate) return null;
+  try {
+    const root = await fs.promises.realpath(cwd);
+    const file = await fs.promises.realpath(path.resolve(root, candidate));
+    return isPathInside(root, file) && (await fs.promises.stat(file)).isFile() ? file : null;
+  } catch {
+    return null;
+  }
+}
+
 /** 读取文件开头或末尾最多 bytes 字节（UTF-8） */
 export async function readSlice(file: string, from: 'head' | 'tail', bytes: number): Promise<string> {
   const handle = await fs.promises.open(file, 'r');

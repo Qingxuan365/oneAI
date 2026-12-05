@@ -252,6 +252,20 @@ export interface ElectronTerminalAPI {
   validateWorkspaceDirectory?: (dir: string) => Promise<ValidateWorkspaceDirectoryResult>;
   /** 自动识别项目类型（目前只识别 Remotion 视频项目），识别不出时为 null */
   detectProjectWorkflow?: (dir: string) => Promise<import('../../../shared/workflows').ProjectWorkflow | null>;
+  listProjectActions?: (cwd: string) => Promise<import('../../../shared/projectActions').ProjectActions | null>;
+  listRemotionCompositions?: (cwd: string) => Promise<import('../../../shared/projectActions').RemotionComposition[] | null>;
+  loadAnnotations?: (cwd: string, file: string) => Promise<import('../../../shared/annotations').ReviewAnnotation[] | null>;
+  saveAnnotations?: (cwd: string, file: string, items: import('../../../shared/annotations').ReviewAnnotation[], previous: import('../../../shared/annotations').ReviewAnnotation[]) => Promise<boolean>;
+  captureAnnotationImage?: (cwd: string, bounds: { x: number; y: number; width: number; height: number }) => Promise<string | null>;
+  probeAnnotationFps?: (cwd: string, file: string) => Promise<number | null>;
+  readReviewSourceStamp?: (cwd: string, file: string) => Promise<string | null>;
+  scanProjectArtifacts?: (cwd: string, output: string) => Promise<import('../../../shared/projectArtifacts').ArtifactScan>;
+  saveWritingSnapshot?: (cwd: string, file: string, text: string) => Promise<boolean>;
+  readWritingBaseline?: (cwd: string, file: string, gitOnly?: boolean) => Promise<import('../../../shared/writingCompare').WritingBaseline | null>;
+  saveSubtitleEdits?: (cwd: string, file: string, original: string, edits: import('../../../shared/subtitleEdits').SubtitleTextEdit[]) => Promise<{ ok: boolean; message?: string }>;
+  copyRichMarkdown?: (source: string) => Promise<boolean>;
+  exportMarkdownHtml?: (source: string, name: string) => Promise<{ ok: boolean; canceled?: boolean }>;
+  readProjectThumbnail?: (cwd: string, file: string) => Promise<string | null>;
   selectWorkspaceBackgroundImage?: (currentPath?: string) => Promise<WorkspaceBackgroundImageResult>;
   readWorkspaceBackgroundImage?: (filePath: string) => Promise<WorkspaceBackgroundImageResult>;
   listMusic?: (dir?: string) => Promise<{ directory: string; tracks: Array<{ name: string; path: string }> }>;
@@ -307,6 +321,7 @@ export interface ElectronTerminalAPI {
   getSessionPorts?: (ids: string[]) => Promise<Record<string, number[]> | null>;
   /** 会话不存在（已退出或尚未启动）时返回 false */
   writeSession: (id: string, data: string) => Promise<boolean>;
+  writeReviewInput: (id: string, data: string, seq: number) => Promise<boolean>;
   resizeSession: (id: string, cols: number, rows: number) => Promise<void>;
   killSession: (id: string) => Promise<void>;
   restartSession?: (id: string, options?: RestartSessionOptions) => Promise<{ success: boolean; buffer?: string; error?: string }>;

@@ -2,6 +2,11 @@ import React, { useState, useEffect, useMemo, useCallback, useRef, Suspense, laz
 import { createPortal } from 'react-dom';
 import { Sidebar, SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_WIDTH } from './components/Sidebar';
 import { Topbar } from './components/Topbar';
+import { ScriptActions } from './components/ScriptActions';
+import { useProjectArtifacts } from './hooks/useProjectArtifacts';
+import type { ReviewTargets } from './components/AnnotationPanel';
+import { ReviewDeliveryQueue } from './components/ReviewDeliveryQueue';
+import { useReviewDelivery } from './hooks/useReviewDelivery';
 import { StatusBar } from './components/StatusBar';
 import { QueuedPromptBlockReason, TerminalViewport, TerminalViewportRef } from './components/TerminalViewport';
 import { Modal } from './components/Modal';
@@ -59,6 +64,7 @@ const HistoryModal = lazy(() => import('./components/HistoryModal').then((m) => 
 const UsageModal = lazy(() => import('./components/UsageModal').then((m) => ({ default: m.UsageModal })));
 const DashboardView = lazy(() => import('./components/DashboardView').then((m) => ({ default: m.DashboardView })));
 const FilePreviewPanel = lazy(() => import('./components/FilePreviewPanel').then((m) => ({ default: m.FilePreviewPanel })));
+const ArtifactShelf = lazy(() => import('./components/ArtifactShelf').then((m) => ({ default: m.ArtifactShelf })));
 const ProjectTreeDrawer = lazy(() => import('./components/ProjectTreeDrawer').then((m) => ({ default: m.ProjectTreeDrawer })));
 const GitCommitModal = lazy(() => import('./components/GitCommitModal').then((m) => ({ default: m.GitCommitModal })));
 const GitConflictDiffModal = lazy(() => import('./components/GitConflictDiffModal').then((m) => ({ default: m.GitConflictDiffModal })));
@@ -118,6 +124,7 @@ export const App: React.FC = () => {
   } = useWorkspace();
   // 项目类型：手动设置优先，其余自动识别（Remotion 依赖 → 视频创作）
   const { workflowOf } = useProjectWorkflows(folders);
+  const [scriptProject, setScriptProject] = useState<{ cwd: string; folder: string } | null>(null);
   // 待查看：后台任务输出停下或进程退出后，在侧栏标记，切换过去查看或重新开始运行后清除（不持久化）
   const [unreadTaskIds, setUnreadTaskIds] = useState<ReadonlySet<string>>(() => new Set());
   // 「待我处理」等待开始时间（任务 id → 时间戳）：用于按等待时长排序
@@ -307,6 +314,8 @@ export const App: React.FC = () => {
   // 新建任务 / 主页 / 快捷键默认使用的项目文件夹（工作树任务归到原项目目录）；目录树默认跟随当前任务实际 cwd
   const workspacePath = activeTask ? taskFolder(activeTask) : lastFolder;
   const activeTaskCwd = activeTask?.cwd ?? lastFolder;
+  const artifactCwd = workflowOf(workspacePath) === 'video' ? activeTaskCwd : null;
+  const artifacts = useProjectArtifacts(artifactCwd);
 
   // 为初始化任务在 Electron 主进程创建真实 CLI 终端 PTY
   useEffect(() => {
@@ -723,6 +732,15 @@ export const App: React.FC = () => {
   }, [settings.onboardingDone, setSettings, handleCreateTask, notify]);
 
   // 新建视频项目勾选了 Remotion 脚手架：在项目目录新开系统终端运行 create-video（-NoExit 保留终端以便查看结果）
+  const handleRunProjectAction = async (label: string, command: string) => {
+    if (!scriptProject) return false;
+    const visibleCommand = btoa(Array.from(new TextEncoder().encode(command), (byte) => String.fromCharCode(byte)).join(''));
+    const result = await handleCreateTask('terminal', label, `Write-Host ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${visibleCommand}')))\n${command}`,
+      scriptProject.cwd, undefined, undefined, false, scriptProject.folder);
+    if (!result.success) await notify(t('任务启动失败'), result.error || t('终端启动失败'));
+    return result.success;
+  };
+
   const handleRunScaffold = useCallback(async (folder: string) => {
     const result = await handleCreateTask('terminal', t('Remotion 脚手架'), `powershell.exe -NoExit -Command "${REMOTION_SCAFFOLD_COMMAND}"`, folder);
     if (!result.success) await notify(t('任务启动失败'), result.error || t('终端启动失败'));
@@ -1276,6 +1294,39 @@ export const App: React.FC = () => {
     if (!task || !isTaskAlive(task.status)) return false;
     return terminalViewportRef.current?.insertPromptToTerminal(task.id, prompt) ?? false;
   }, []);
+  const reviewGeneration = (id: string) => {
+    const task = tasksRef.current.find((item) => item.id === id);
+    const started = startedAtRef.current.get(id);
+    return task && started !== undefined && isTaskAlive(task.status)
+      ? JSON.stringify([id, task.createdAt, task.groupId, folderKey(task.cwd), task.command, task.accountId, started])
+      : null;
+  };
+  const reviewDelivery = useReviewDelivery({
+    generation: reviewGeneration,
+    readiness: (id) => {
+      const task = tasksRef.current.find((item) => item.id === id);
+      const viewport = terminalViewportRef.current;
+      return task && viewport ? viewport.getReviewWaitReason(id, task.status) : 'unknown';
+    },
+    submit: (id, prompt, stillApproved) =>
+      terminalViewportRef.current?.submitConfirmedReview(id, prompt, stillApproved) ?? Promise.resolve('retry'),
+  });
+  const reviewTargetsFor = (cwd: string): ReviewTargets => {
+    const key = folderKey(cwd);
+    const matches = (task: TaskSession) => folderKey(task.cwd) === key && isTaskAlive(task.status) && task.groupId !== 'terminal';
+    return {
+      tasks: visibleTasks.filter(matches).map(({ id, title }) => ({ id, title, generation: reviewGeneration(id) ?? undefined })),
+      activeId: activeTaskId,
+      defaultId: reviewDelivery.defaults[key],
+      enqueue: reviewDelivery.enqueue,
+      insert: (id, prompt) => tasksRef.current.some((task) => task.id === id && matches(task))
+        && (terminalViewportRef.current?.insertPromptToTerminal(id, prompt) ?? false),
+    };
+  };
+  const previewWorkflowOf = useCallback((cwd: string) => {
+    const worktreeTask = visibleTasks.find((task) => task.worktree && folderKey(task.cwd) === folderKey(cwd));
+    return workflowOf(worktreeTask ? taskFolder(worktreeTask) : cwd);
+  }, [visibleTasks, workflowOf]);
   const handleSendScreenshot = useCallback((filePath: string, taskId?: string) => {
     if (!taskId) { handleInsertPathToTerminal(filePath); return; }
     terminalViewportRef.current?.insertTextToTerminal(taskId, `${quoteTerminalPath(filePath)} `);
@@ -1322,7 +1373,8 @@ export const App: React.FC = () => {
 
   // 全局快捷键：按键判定在 shortcuts.ts，这里只给出界面状态与对应操作
   useShortcuts(() => ({
-    blocked: Boolean(isNewTaskOpen || isSettingsOpen || isHistoryOpen || isUsageOpen || isUpdateOpen || gitCommitRoot || gitConflictRoot || workReminderVisible || confirmOptions),
+    blocked: Boolean(isNewTaskOpen || isSettingsOpen || isHistoryOpen || isUsageOpen || isUpdateOpen || gitCommitRoot || gitConflictRoot || workReminderVisible || confirmOptions
+      || document.querySelector('[data-subtitle-editor], [data-image-grid], [data-review-approval], [data-review-queue-panel]')),
     fileTreeOpen: isFileTreeOpen,
     orderedTaskIds: () => orderedTasks(folders, visibleTasks).map((task) => task.id),
     activeTaskId,
@@ -1508,11 +1560,30 @@ ${entry.cwd}`,
           emptyFolder={emptyFolder}
           accountName={activeTask?.accountId ? (settings.accounts.find((a) => a.id === activeTask.accountId)?.name ?? t('账号已删除')) : undefined}
           onOpenSearch={handleOpenSearch}
+          onOpenScripts={!isDashboardOpen && (activeTask || folders.some((folder) => folderKey(folder.path) === folderKey(workspacePath)))
+            ? () => setScriptProject({ cwd: activeTaskCwd, folder: workspacePath }) : undefined}
+          onOpenArtifacts={!isDashboardOpen && artifactCwd ? artifacts.show : undefined}
+          newArtifactCount={artifacts.count}
+          reviewQueue={reviewDelivery.batches.length > 0 && <ReviewDeliveryQueue
+            batches={reviewDelivery.batches}
+            onRemove={reviewDelivery.remove}
+            onApprove={reviewDelivery.approve}
+            onTakeManual={reviewDelivery.takeManual}
+            onOpenTask={(id) => { if (tasksRef.current.some((item) => item.id === id)) handleSelectTask(id, false); }}
+            onOpenFile={handlePreviewFile}
+          />}
           onClearScreen={handleClearScreen}
           onRestartSession={handleRestartActive}
           isDashboardOpen={isDashboardOpen}
           onExportLogs={handleExportLogs}
         />
+
+        {scriptProject && <ScriptActions key={scriptProject.cwd} cwd={scriptProject.cwd} onClose={() => setScriptProject(null)} onRun={handleRunProjectAction} />}
+        {artifacts.open && artifactCwd && <Suspense fallback={null}>
+          <ArtifactShelf key={artifactCwd} cwd={artifactCwd} output={artifacts.output} scan={artifacts.scan}
+            onChangeOutput={artifacts.changeOutput} onClose={artifacts.close}
+            onOpenFile={(file) => { artifacts.close(); handlePreviewFile(artifactCwd, file); }} />
+        </Suspense>}
 
         {/* 多实例保活终端容器（切换任务或打开 Dashboard 时不销毁，display: none 保活） */}
         <div className="relative flex min-h-0 flex-1 overflow-hidden" style={isDashboardOpen ? { display: 'none' } : undefined}>
@@ -1543,6 +1614,8 @@ ${entry.cwd}`,
                 line={filePreview.line}
                 onNavigate={handlePreviewNavigate}
                 onSendPrompt={handleSendPreviewPrompt}
+                workflow={previewWorkflowOf(filePreview.cwd)}
+                reviewTargets={reviewTargetsFor(filePreview.cwd)}
                 openedAt={filePreview.openedAt}
                 minimap={settings.previewMinimap}
                 width={previewWidth}
@@ -1703,6 +1776,8 @@ ${entry.cwd}`,
             onPreviewFile={handlePreviewFile}
             onInsertPath={handleInsertPathToTerminal}
             onSendPrompt={handleSendPreviewPrompt}
+            workflowOf={previewWorkflowOf}
+            reviewTargetsFor={reviewTargetsFor}
             onRevealInExplorer={handleRevealInExplorer}
             language={settings.language}
           />
@@ -1782,6 +1857,11 @@ ${entry.cwd}`,
             onCustomClisChange={handleCustomClisChange}
             onRedetectClis={redetectClis}
             onOpenCliInstaller={handleOpenCliInstaller}
+            onRunCliUpdate={(update) => {
+              setIsSettingsOpen(false);
+              setSettingsInitialTab(undefined);
+              void handleRunCliUpdate(update);
+            }}
             accountTaskCounts={accountTaskCounts}
             updateState={updateState}
             onCheckForUpdates={handleCheckForUpdates}

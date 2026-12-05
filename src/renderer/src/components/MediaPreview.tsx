@@ -1,10 +1,15 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, Music2, SendHorizontal } from 'lucide-react';
 import { t } from '../i18n';
 import { useSubtitleTrack } from '../hooks/useSubtitleTrack';
 import { findCueIndex } from '../subtitles';
 import { buildTimestampPrompt, type TerminalPrompt } from '../previewSelection';
 import { SubtitleCueList } from './SubtitleCueList';
+import { SubtitleEditor } from './SubtitleEditor';
+import { MAX_SUBTITLE_EDIT_BYTES } from '../../../shared/subtitleEdits';
+import { AnnotationPanel, type ReviewTargets } from './AnnotationPanel';
+import { MAX_ANNOTATION_QUOTE, type AnnotationAnchor } from '../../../shared/annotations';
+import { videoFrameAt } from '../annotations';
 
 interface MediaPreviewProps {
   kind: 'video' | 'audio';
@@ -18,6 +23,8 @@ interface MediaPreviewProps {
   onSendPrompt?: (prompt: TerminalPrompt) => boolean;
   /** 播放失败时显示的打开方式提示（用默认程序打开等） */
   failedNotice?: (message: string) => React.ReactNode;
+  reviewEnabled?: boolean;
+  reviewTargets?: ReviewTargets;
 }
 
 interface MediaMeta {
@@ -39,14 +46,26 @@ function formatDuration(seconds?: number): string {
  * 文件预览里的视频与音频：原生播放控件（可拖动、调速、全屏），下方显示时长、分辨率与大小。
  * 同目录有同名字幕时，视频上叠加当前字幕，下方列出全部字幕，点击跳转。
  */
-export const MediaPreview: React.FC<MediaPreviewProps> = ({ kind, url, name, size, cwd, filePath, onSendPrompt, failedNotice }) => {
+export const MediaPreview: React.FC<MediaPreviewProps> = ({ kind, url, name, size, cwd, filePath, onSendPrompt, failedNotice, reviewEnabled, reviewTargets }) => {
   const [meta, setMeta] = useState<MediaMeta>({});
   const [failed, setFailed] = useState(false);
   const [activeCue, setActiveCue] = useState(-1);
   const [sent, setSent] = useState<boolean | null>(null);
+  const [detectedFps, setDetectedFps] = useState<number | null>(null);
+  const [manualFps, setManualFps] = useState('');
   const mediaRef = useRef<HTMLVideoElement & HTMLAudioElement>(null);
-  const track = useSubtitleTrack(cwd, filePath);
+  const [subtitleRevision, setSubtitleRevision] = useState(0);
+  const [subtitleOpen, setSubtitleOpen] = useState(false);
+  const track = useSubtitleTrack(cwd, filePath, subtitleRevision);
   const cues = track?.cues;
+  const canEditSubtitles = useMemo(() => Boolean(reviewEnabled && cwd && track && !track.original.includes('\ufffd')
+    && new TextEncoder().encode(track.original).length <= MAX_SUBTITLE_EDIT_BYTES), [reviewEnabled, cwd, track]);
+  useEffect(() => {
+    if (!reviewEnabled || kind !== 'video' || !cwd || !filePath) return;
+    let current = true;
+    void window.electronAPI?.probeAnnotationFps?.(cwd, filePath).then((fps) => { if (current) setDetectedFps(fps); }).catch(() => {});
+    return () => { current = false; };
+  }, [reviewEnabled, kind, cwd, filePath, url]);
 
   // 字幕异步读到后按当前播放位置定位一次，暂停在开头时也能看到第一句
   useEffect(() => {
@@ -80,6 +99,48 @@ export const MediaPreview: React.FC<MediaPreviewProps> = ({ kind, url, name, siz
     el.pause();
     setSent(onSendPrompt(buildTimestampPrompt(filePath, cwd ?? '', el.currentTime, cueText)));
     window.setTimeout(() => setSent(null), 1800);
+  };
+
+  const reviewAnchor = (): AnnotationAnchor | null => {
+    const video = mediaRef.current;
+    if (!video || video.readyState < 2 || video.seeking) return null;
+    video.pause();
+    const seconds = video.currentTime;
+    const rate = manualFps ? Number(manualFps) : detectedFps ?? undefined;
+    const end = Number.isFinite(video.duration) ? Math.max(0, video.duration - 0.0001) : seconds;
+    return { kind: 'video', seconds, frame: videoFrameAt(Math.min(seconds, end), rate),
+      cue: cues?.[findCueIndex(cues, seconds)]?.text.slice(0, MAX_ANNOTATION_QUOTE) };
+  };
+  const capture = async () => {
+    const el = mediaRef.current;
+    if (!el || !cwd || !el.videoWidth || !el.videoHeight) return null;
+    const rect = el.getBoundingClientRect();
+    const pane = el.closest('.overflow-auto')?.getBoundingClientRect();
+    const scale = Math.min(rect.width / el.videoWidth, rect.height / el.videoHeight);
+    const width = el.videoWidth * scale;
+    const height = el.videoHeight * scale;
+    const left = rect.left + (rect.width - width) / 2;
+    const top = rect.top + (rect.height - height) / 2;
+    if (left < 0 || top < 0 || left + width > window.innerWidth || top + height > window.innerHeight
+      || (pane && (top < pane.top || top + height > pane.bottom))) return null;
+    const hadControls = el.controls;
+    el.controls = false;
+    try {
+      // Let Chromium paint the decoded frame without native playback controls.
+      await new Promise<void>((resolve) => {
+        const fallback = window.setTimeout(resolve, 120);
+        requestAnimationFrame(() => requestAnimationFrame(() => {
+          window.clearTimeout(fallback);
+          resolve();
+        }));
+      });
+      if (!el.isConnected || el.seeking) return null;
+      return await window.electronAPI?.captureAnnotationImage?.(cwd, {
+        x: Math.ceil(left), y: Math.ceil(top), width: Math.floor(width - 1), height: Math.floor(height - 1),
+      }) ?? null;
+    } finally {
+      el.controls = hadControls;
+    }
   };
 
   const facts = [
@@ -138,6 +199,14 @@ export const MediaPreview: React.FC<MediaPreviewProps> = ({ kind, url, name, siz
           />
         </div>
       )}
+      {reviewEnabled && kind === 'video' && cwd && filePath && <AnnotationPanel kind="video" cwd={cwd} filePath={filePath} targets={reviewTargets}
+        createAnchor={reviewAnchor} onJump={(anchor) => { if (anchor.kind === 'video') { mediaRef.current?.pause(); seek(anchor.seconds); } }}
+        capture={capture} shortcutTarget={mediaRef}
+        controls={<label className="ml-auto flex items-center gap-1 text-fg-muted">
+          <span>FPS</span><input type="number" min={1} max={1000} step="any" className="input w-20 px-1.5 py-1"
+            aria-label={t('视频帧率')} placeholder={detectedFps ? Number(detectedFps.toFixed(3)).toString() : '—'}
+            value={manualFps} onChange={(event) => setManualFps(event.target.value)} />
+        </label>} />}
       <div className="media-preview-facts" data-media-facts>
         {facts.map((fact) => <span key={fact}>{fact}</span>)}
         {onSendPrompt && filePath && (
@@ -148,7 +217,11 @@ export const MediaPreview: React.FC<MediaPreviewProps> = ({ kind, url, name, siz
           </button>
         )}
       </div>
-      {track && <SubtitleCueList name={track.path.split(/[\/]/).pop() || track.path} cues={track.cues} activeIndex={activeCue} onSeek={seek} />}
+      {track && <SubtitleCueList name={track.path.split(/[\\/]/).pop() || track.path} cues={track.cues} activeIndex={activeCue} onSeek={seek}
+        onEdit={canEditSubtitles
+          ? () => { mediaRef.current?.pause(); setSubtitleOpen(true); } : undefined} />}
+      {subtitleOpen && track && cwd && <SubtitleEditor cwd={cwd} file={track.path} original={track.original} startAt={cues?.[activeCue]?.start}
+        onClose={() => setSubtitleOpen(false)} onSaved={() => setSubtitleRevision((value) => value + 1)} />}
     </div>
   );
 };

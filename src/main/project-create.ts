@@ -4,7 +4,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { ipcMain } from 'electron';
 import type { CreateProjectOptions, CreateProjectResult, ProjectStarterFile, ValidateWorkspaceDirectoryResult } from '../shared/types';
-import { hasRemotionDependency, isProjectWorkflow, isRemotionProjectName, workflowTemplate, type ProjectWorkflow, type WorkflowTemplateFile } from '../shared/workflows';
+import { hasRemotionDependency, isProjectWorkflow, isRemotionProjectName, workflowTemplate, type ProjectWorkflow, type WorkflowTemplate, type WorkflowTemplateFile } from '../shared/workflows';
 import { resolveConfigDir } from './account-env';
 import { t } from './i18n';
 
@@ -49,8 +49,7 @@ function normalizeStarterFiles(value: unknown): ProjectStarterFile[] {
  * 写入起始文件：先写项目类型的专属文件与目录，再写勾选的通用起始文件。
  * 专属模板带 AGENTS.md 时跳过通用 AGENTS.md；只新建不覆盖，单个失败不影响项目创建。
  */
-async function writeStarterFiles(dir: string, name: string, starters: ProjectStarterFile[], workflow?: ProjectWorkflow): Promise<{ created: string[]; failed: string[] }> {
-  const template = workflowTemplate(workflow);
+async function writeStarterFiles(dir: string, name: string, starters: ProjectStarterFile[], template: WorkflowTemplate | null): Promise<{ created: string[]; failed: string[] }> {
   const files: WorkflowTemplateFile[] = [...(template?.files ?? [])];
   for (const key of starters) {
     const starter = STARTER_FILES[key];
@@ -142,10 +141,10 @@ export async function createProjectDirectory(
   if (!options || typeof options !== 'object') {
     return { ok: false, error: t('创建项目参数无效。') };
   }
-  const { parentDir, name: rawName, initGit, starterFiles, workflow: rawWorkflow, scaffold: rawScaffold } = options as Partial<CreateProjectOptions>;
+  const { parentDir, name: rawName, initGit, starterFiles, workflow: rawWorkflow, videoWorkflow, scaffold: rawScaffold } = options as Partial<CreateProjectOptions>;
   const workflow = isProjectWorkflow(rawWorkflow) ? rawWorkflow : undefined;
   // 脚手架只用于视频项目，且 create-video 会把文件夹名当作项目名，提前拦下它不接受的名称
-  const scaffold = rawScaffold === true && workflow === 'video';
+  const scaffold = rawScaffold === true && workflow === 'video' && videoWorkflow !== 'openchatcut';
   if (scaffold && typeof rawName === 'string' && rawName.trim() && !isRemotionProjectName(rawName)) {
     return { ok: false, error: t('使用 Remotion 脚手架时，项目名称只能包含字母、数字和 @ . - _。') };
   }
@@ -185,7 +184,7 @@ export async function createProjectDirectory(
   // create-video 要求目标目录为空，并自己负责模板文件与 Git 初始化
   if (scaffold) return { ok: true, path: targetDir, gitInitialized: false, scaffold: true };
 
-  const starter = await writeStarterFiles(targetDir, nameCheck.name, normalizeStarterFiles(starterFiles), workflow);
+  const starter = await writeStarterFiles(targetDir, nameCheck.name, normalizeStarterFiles(starterFiles), workflowTemplate(workflow, videoWorkflow));
   const createdFiles = starter.created.length ? { createdFiles: starter.created } : {};
   const fileWarning = starter.failed.length
     ? t('以下起始文件未能写入：{files}', { files: starter.failed.join(', ') })

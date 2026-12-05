@@ -2,7 +2,7 @@
 
 # OneAI
 
-**One desktop workbench for all your AI coding CLIs.**
+**A desktop workbench for coding, video production and writing with AI CLIs.**
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![Platform: Windows](https://img.shields.io/badge/platform-Windows%2010%2F11-0078d4)
@@ -15,6 +15,10 @@ OneAI runs Codex, Claude Code, Kimi Code, OpenCode and other AI coding CLIs side
 Working with several AI coding CLIs usually means a pile of terminal windows. It is hard to tell which one is still working, which account each one is logged in with, and how much quota is left. OneAI puts them in one sidebar, grouped by project folder, and keeps every terminal running in the background while you work in another.
 
 ## Highlights
+
+- **Three project workflows.** Run development and QA scripts, start a Remotion animation or an OpenChatCut footage edit, and mark up Markdown drafts. Review video frames or text, then send approved notes to a running AI task in the same project.
+- **Artifact and draft comparison.** Preview earlier versions of the same artifact, compare stills side by side, or inspect detailed Markdown changes against a snapshot or Git.
+- **Editing and export.** Edit subtitles and fix Chinese typography, browse and insert image assets in batches, and edit Markdown beside its preview or export it as rich text or HTML.
 
 - **Folder tree with many tasks**: tasks are grouped under project folders, each with a status light, a Git branch badge and the latest message of its session. On Windows, detected shell commands keep Claude Code, Codex, Antigravity and Kimi Code tasks marked as running even when the terminal is quiet. The sidebar Running entry shows every live terminal as cards, two per row, with a live screen snapshot; click a card to jump into it.
 - **Parallel agents in worktrees**: start a task in its own Git worktree and branch so several agents can edit one repository at once, then merge it back or discard it from the task menu. Task rows show the diff against the original branch, clickable local server ports, run time and estimated cost, and a "Needs me" list gathers tasks with new results or waiting for input.

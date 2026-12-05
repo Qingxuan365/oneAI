@@ -129,6 +129,7 @@ export async function checkCliUpdates(options: { force?: boolean; deps?: Partial
     const cache = await readCache(deps.cacheFile);
     let cacheChanged = false;
     let fetchFailures = 0;
+    const versions: Record<string, string> = {};
     const latestOf = async (source: string | undefined): Promise<string | undefined> => {
       if (!source) return undefined;
       const cached = cache.packages[source];
@@ -151,6 +152,7 @@ export async function checkCliUpdates(options: { force?: boolean; deps?: Partial
         deps.readVersion(installed.get(cli.id) ?? cli.command).catch(() => undefined),
         latestOf(latestSourceOf(cli.update)),
       ]);
+      if (currentVersion) versions[cli.id] = currentVersion;
       if (!currentVersion || !latestVersion || compareVersions(latestVersion, currentVersion) <= 0) return null;
       return { cliId: cli.id, name: cli.name, currentVersion, latestVersion, command: cli.update.command };
     }));
@@ -158,9 +160,9 @@ export async function checkCliUpdates(options: { force?: boolean; deps?: Partial
 
     const updates = results.filter((item): item is CliUpdateInfo => item !== null).sort((a, b) => a.name.localeCompare(b.name));
     if (fetchFailures === targets.length) {
-      return { ok: false, updates, checkedAt, error: t('无法获取 CLI 最新版本，请检查网络连接') };
+      return { ok: false, updates, versions, checkedAt, error: t('无法获取 CLI 最新版本，请检查网络连接') };
     }
-    return { ok: true, updates, checkedAt };
+    return { ok: true, updates, versions, checkedAt };
   } catch (error) {
     return { ok: false, updates: [], checkedAt, error: error instanceof Error ? error.message : String(error) };
   }

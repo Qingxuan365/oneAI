@@ -4,9 +4,9 @@ import type { ProjectStarterFile } from '../../../shared/types';
 import { Modal } from './Modal';
 import { BrandIcon } from './BrandIcon';
 import { t, T } from '../i18n';
-import { isRemotionProjectName, workflowTemplate, type ProjectWorkflow } from '../../../shared/workflows';
+import { isRemotionProjectName, workflowTemplate, type ProjectWorkflow, type VideoWorkflow } from '../../../shared/workflows';
 import { WORKFLOW_META } from './WorkflowBadge';
-import { ProjectTypePicker, RemotionScaffoldOption } from './ProjectTypePicker';
+import { ProjectTypePicker, RemotionScaffoldOption, VIDEO_WORKFLOW_LABELS, VideoWorkflowPicker } from './ProjectTypePicker';
 
 export type NewProjectMode = 'create' | 'existing';
 
@@ -124,6 +124,7 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({
   onProjectAdded,
 }) => {
   const [workflow, setWorkflow] = useState<ProjectWorkflow>(initialWorkflow ?? 'code');
+  const [videoWorkflow, setVideoWorkflow] = useState<VideoWorkflow>('remotion');
   const [scaffold, setScaffold] = useState(false);
   const [mode, setMode] = useState<NewProjectMode>('create');
   const [projectName, setProjectName] = useState('');
@@ -148,6 +149,7 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({
     const prefs = loadPrefs();
     setMode('create');
     setWorkflow(initialWorkflowRef.current ?? 'code');
+    setVideoWorkflow('remotion');
     setScaffold(false);
     setProjectName('');
     setParentDir(defaultParentRef.current);
@@ -174,10 +176,12 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({
   }, [isOpen, mode]);
 
   // 脚手架只用于视频项目；create-video 把文件夹名当作项目名，只接受字母、数字和 @ . - _
-  const useScaffold = mode === 'create' && workflow === 'video' && scaffold;
+  const showVideoWorkflow = mode === 'create' && workflow === 'video';
+  const showScaffold = showVideoWorkflow && videoWorkflow === 'remotion';
+  const useScaffold = showScaffold && scaffold;
   const nameError = projectNameError(projectName)
     || (useScaffold && projectName.trim() && !isRemotionProjectName(projectName) ? t('使用 Remotion 脚手架时，项目名称只能包含字母、数字和 @ . - _。') : '');
-  const template = workflowTemplate(workflow);
+  const template = workflowTemplate(workflow, videoWorkflow);
   const templateEntries = template ? [...template.files.map((item) => item.file), ...template.dirs.map((dir) => `${dir}/`)] : [];
   // 专属模板自带 AGENTS.md，不再提供通用的 AGENTS.md 起始文件
   const visibleStarters = STARTERS.filter((item) => !(template && item.id === 'agents'));
@@ -271,6 +275,7 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({
             initGit: useScaffold ? false : initGit,
             starterFiles: useScaffold ? [] : effectiveStarters,
             workflow,
+            ...(showVideoWorkflow ? { videoWorkflow } : {}),
             ...(useScaffold ? { scaffold: true } : {}),
           });
           if (!result.ok || !result.path) {
@@ -388,6 +393,13 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({
 
         {mode === 'create' ? (
           <section className="space-y-3">
+            {showVideoWorkflow && (
+              <div className="space-y-2">
+                <SectionHead label={t('视频制作方式')} />
+                <VideoWorkflowPicker value={videoWorkflow} disabled={isSubmitting}
+                  onChange={(value) => { setVideoWorkflow(value); setScaffold(false); setError(''); }} />
+              </div>
+            )}
             <div>
               <label htmlFor="new-project-name" className={fieldLabel}>{t('项目名称')}</label>
               <input
@@ -462,7 +474,7 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({
               <SectionHead label={t('初始化')} />
               {templateEntries.length > 0 && !useScaffold && (
                 <p className="text-2xs text-fg-faint" data-project-template-files>
-                  {t('{type}模板会写入：{files}', { type: t(WORKFLOW_META[workflow].label), files: templateEntries.join(' · ') })}
+                  {t('{type}模板会写入：{files}', { type: t(showVideoWorkflow ? VIDEO_WORKFLOW_LABELS[videoWorkflow] : WORKFLOW_META[workflow].label), files: templateEntries.join(' · ') })}
                 </p>
               )}
               {useScaffold && (
@@ -471,7 +483,7 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({
                 </p>
               )}
               <div className="grid grid-cols-2 gap-2">
-                {workflow === 'video' && (
+                {showScaffold && (
                   <RemotionScaffoldOption checked={scaffold} disabled={isSubmitting} onToggle={() => { setScaffold((prev) => !prev); setError(''); }} />
                 )}
                 <button type="button" role="switch" aria-checked={initGit && !useScaffold} onClick={toggleGit} disabled={isSubmitting || useScaffold}

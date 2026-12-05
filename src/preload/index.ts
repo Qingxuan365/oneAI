@@ -47,6 +47,20 @@ contextBridge.exposeInMainWorld('electronAPI', {
   createProject: (options: CreateProjectOptions) => ipcRenderer.invoke('workspace:create-project', options),
   validateWorkspaceDirectory: (dir: string) => ipcRenderer.invoke('workspace:validate-directory', dir),
   detectProjectWorkflow: (dir: string) => ipcRenderer.invoke('workspace:detect-workflow', dir),
+  listProjectActions: (cwd: string) => ipcRenderer.invoke('project:actions', cwd),
+  listRemotionCompositions: (cwd: string) => ipcRenderer.invoke('project:compositions', cwd),
+  loadAnnotations: (cwd: string, file: string) => ipcRenderer.invoke('annotations:load', cwd, file),
+  saveAnnotations: (cwd: string, file: string, items: unknown, previous: unknown) => ipcRenderer.invoke('annotations:save', cwd, file, items, previous),
+  captureAnnotationImage: (cwd: string, bounds: Electron.Rectangle) => ipcRenderer.invoke('annotations:capture', cwd, bounds),
+  probeAnnotationFps: (cwd: string, file: string) => ipcRenderer.invoke('annotations:fps', cwd, file),
+  readReviewSourceStamp: (cwd: string, file: string) => ipcRenderer.invoke('annotations:source-stamp', cwd, file),
+  scanProjectArtifacts: (cwd: string, output: string) => ipcRenderer.invoke('artifacts:scan', cwd, output),
+  saveWritingSnapshot: (cwd: string, file: string, text: string) => ipcRenderer.invoke('writing:save-snapshot', cwd, file, text),
+  readWritingBaseline: (cwd: string, file: string, gitOnly?: boolean) => ipcRenderer.invoke('writing:baseline', cwd, file, gitOnly),
+  saveSubtitleEdits: (cwd: string, file: string, original: string, edits: unknown) => ipcRenderer.invoke('subtitle:save-edits', cwd, file, original, edits),
+  copyRichMarkdown: (source: string) => ipcRenderer.invoke('writing:copy-rich', source),
+  exportMarkdownHtml: (source: string, name: string) => ipcRenderer.invoke('writing:export-html', source, name),
+  readProjectThumbnail: (cwd: string, file: string) => ipcRenderer.invoke('project:image-thumbnail', cwd, file),
   selectWorkspaceBackgroundImage: (currentPath?: string) => ipcRenderer.invoke('workspace:select-background-image', currentPath),
   readWorkspaceBackgroundImage: (filePath: string) => ipcRenderer.invoke('workspace:read-background-image', filePath),
   listMusic: (dir?: string) => ipcRenderer.invoke('music:list', dir),
@@ -107,6 +121,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   getSessionPorts: (ids: string[]): Promise<Record<string, number[]> | null> =>
     ipcRenderer.invoke('terminal:ports', ids),
 
+  writeReviewInput: (id: string, data: string, seq: number) => ipcRenderer.invoke('terminal:write-review', { id, data, seq }),
   writeSession: (id: string, data: string) =>
     ipcRenderer.invoke('terminal:write', { id, data }),
 

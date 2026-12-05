@@ -1,5 +1,5 @@
 import type { RefObject } from 'react';
-import { ChevronRight, Copy, CornerDownLeft, FilePlus2, FileText, FolderOpen, FolderPlus, PencilLine, Trash2 } from 'lucide-react';
+import { ChevronRight, Copy, CornerDownLeft, FilePlus2, FileText, FolderOpen, FolderPlus, Images, PencilLine, Trash2 } from 'lucide-react';
 import type { DirectoryTreeEntry } from '../../types';
 import type { ContextMenuState } from '../../projectTreeModel';
 import { t } from '../../i18n';
@@ -20,10 +20,11 @@ interface TreeContextMenuProps {
   onNewEntry?: (relDir: string, kind: 'file' | 'dir') => void;
   onRename?: (entry: DirectoryTreeEntry) => void;
   onDelete?: (entry: DirectoryTreeEntry) => void;
+  onOpenImageGrid?: (relative: string) => void;
 }
 
 /** 目录树条目的右键菜单（位置限制在窗口内） */
-export function TreeContextMenu({ contextMenu, menuRef, rootPath, hasActiveTerminal, onInsertPath, onRevealInExplorer, setContextMenu, toggleFolder, previewFile, handleInsert, copyText, onNewEntry, onRename, onDelete }: TreeContextMenuProps) {
+export function TreeContextMenu({ contextMenu, menuRef, rootPath, hasActiveTerminal, onInsertPath, onRevealInExplorer, setContextMenu, toggleFolder, previewFile, handleInsert, copyText, onNewEntry, onRename, onDelete, onOpenImageGrid }: TreeContextMenuProps) {
   const menuItemClass = 'flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-fg-muted transition-colors hover:bg-hover hover:text-fg';
   const { entry, isRoot } = contextMenu;
   const newEntryItems = onNewEntry && entry.isDir && (
@@ -38,7 +39,9 @@ export function TreeContextMenu({ contextMenu, menuRef, rootPath, hasActiveTermi
       </button>
     </>
   );
-  const itemCount = isRoot ? 2 : 10;
+  const imageGridItem = entry.isDir && onOpenImageGrid && <button type="button" role="menuitem" data-tree-menu="image-grid" className={menuItemClass}
+    onClick={() => { setContextMenu(null); onOpenImageGrid(entry.relPath); }}><Images size={13} className="text-fg-subtle" />{t('素材网格')}</button>;
+  const itemCount = (isRoot ? 2 : 10) + (imageGridItem ? 1 : 0);
   const menuLeft = Math.max(8, Math.min(contextMenu.x, window.innerWidth - 208));
   const menuTop = Math.max(48, Math.min(contextMenu.y, window.innerHeight - (itemCount * 30 + 16)));
   // 空白处右键：只在项目根目录新建
@@ -46,6 +49,7 @@ export function TreeContextMenu({ contextMenu, menuRef, rootPath, hasActiveTermi
     return (
       <div ref={menuRef} role="menu" data-tree-root-menu style={{ left: menuLeft, top: menuTop }} className="glass-popover fixed z-50 w-48 overflow-hidden rounded-popover border border-line-strong/80 py-1">
         {newEntryItems}
+        {imageGridItem}
       </div>
     );
   }
@@ -57,6 +61,7 @@ export function TreeContextMenu({ contextMenu, menuRef, rootPath, hasActiveTermi
       className="glass-popover fixed z-50 w-48 overflow-hidden rounded-popover border border-line-strong/80 py-1"
     >
       {newEntryItems}
+      {imageGridItem}
       {newEntryItems && <div className="my-1 border-t border-line/70" role="separator" />}
       {contextMenu.entry.isDir ? (
         <button

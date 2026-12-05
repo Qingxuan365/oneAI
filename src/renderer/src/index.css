@@ -830,6 +830,9 @@ html, body, #root {
     @apply btn border border-line-strong/80 bg-control/85 text-fg-muted enabled:hover:bg-control-hover enabled:hover:text-fg;
     box-shadow: var(--glass-shadow-btn), inset 0 1px 0 var(--glass-spec-edge);
   }
+  .btn-ghost {
+    @apply rounded-lg text-fg-muted transition-colors enabled:hover:bg-hover/85 enabled:hover:text-fg disabled:cursor-not-allowed disabled:opacity-50;
+  }
   .btn-danger {
     @apply btn border border-danger/45 bg-danger/10 text-danger enabled:hover:bg-danger/20;
     box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.08);

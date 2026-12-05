@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { BookOpen, Clock, Info, Keyboard, LucideIcon, Palette, RotateCcw, Settings, SlidersHorizontal, SquareTerminal, TerminalSquare, Users } from 'lucide-react';
-import { Account, AppSettings, CustomCli, UpdateState } from '../types';
+import { Account, AppSettings, CliUpdateInfo, CustomCli, UpdateState } from '../types';
 import { stopRestReminderVoice } from '../restReminderVoice';
 import { Modal } from './Modal';
 import { T, t } from '../i18n';
@@ -14,6 +14,7 @@ import { TimeTab } from './settings/TimeTab';
 import { ShortcutsTab } from './settings/ShortcutsTab';
 import { GuideTab } from './settings/GuideTab';
 import { AboutTab, hasPendingUpdate } from './settings/AboutTab';
+import { CliUpdatesSection } from './settings/CliUpdatesSection';
 
 interface SettingsModalProps {
   isOpen: boolean;
@@ -33,6 +34,7 @@ interface SettingsModalProps {
   onCustomClisChange: (customClis: CustomCli[]) => void;
   onRedetectClis: () => void | Promise<void>;
   onOpenCliInstaller?: () => void;
+  onRunCliUpdate?: (update: CliUpdateInfo) => void;
   /** 各账号当前的任务数（键为账号 id） */
   accountTaskCounts?: Record<string, number>;
   /** 软件更新状态与操作 */
@@ -72,6 +74,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onCustomClisChange,
   onRedetectClis,
   onOpenCliInstaller,
+  onRunCliUpdate,
   accountTaskCounts,
   updateState = null,
   onCheckForUpdates,
@@ -186,7 +189,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           {tab === 'shortcuts' && <ShortcutsTab />}
           {tab === 'guide' && <GuideTab />}
 
-          {tab === 'about' && (
+          {tab === 'about' && <>
             <AboutTab
               settings={settings}
               update={update}
@@ -195,7 +198,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               onOpenUpdate={onOpenUpdate}
               onOpenUpdateRelease={onOpenUpdateRelease}
             />
-          )}
+            {onRunCliUpdate && <CliUpdatesSection clis={[...fallbackKnownClis, ...settings.customClis]} installed={installed}
+              onRedetect={onRedetectClis} onRunUpdate={onRunCliUpdate} />}
+          </>}
         </div>
       </div>
     </Modal>

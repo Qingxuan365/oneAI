@@ -4,6 +4,7 @@
  */
 
 export type ProjectWorkflow = 'code' | 'video' | 'writing';
+export type VideoWorkflow = 'remotion' | 'openchatcut';
 
 export const PROJECT_WORKFLOWS: readonly ProjectWorkflow[] = ['code', 'video', 'writing'];
 
@@ -45,9 +46,9 @@ export const WORKFLOW_TEMPLATES: Record<Exclude<ProjectWorkflow, 'code'>, Workfl
           '- `assets/`: source media such as images, audio, footage and fonts.',
           '- `out/`: rendered videos and stills. Never edit files here by hand; change the source and render again.', '',
           '## Workflow', '',
-          '1. Agree on the scene list in `script.md` before writing animation code.',
-          '2. Build each scene as its own component so it can be previewed and rendered alone.',
-          '3. Render to `out/`, review, then fix issues in the source.', '',
+          '1. Record the target aspect ratio, frame rate and scene timings in `script.md`.',
+          '2. Build the Remotion compositions and check scene timing in Studio.',
+          '3. Render a versioned MP4 to `out/`. Review the render in OneAI and use timestamps or frame numbers to locate revisions.', '',
           '## Commands', '',
           '<!-- Preview, render, voice-over and QA commands, e.g. `npx remotion studio` and `npx remotion render <id> out/<id>.mp4`. -->', '',
           '## Style', '',
@@ -99,7 +100,45 @@ export const WORKFLOW_TEMPLATES: Record<Exclude<ProjectWorkflow, 'code'>, Workfl
 };
 
 /** 某类型的起始模板；编程项目没有专属模板 */
-export function workflowTemplate(workflow: ProjectWorkflow | undefined): WorkflowTemplate | null {
+const openChatCutTemplate: WorkflowTemplate = {
+  dirs: ['assets', 'out'],
+  files: [
+    {
+      file: 'AGENTS.md',
+      content: (name) => lines(
+        `# ${name}`, '',
+        'Read `edit-brief.md` before editing. Use the listed files in `assets/` or the paths named in the brief as read-only sources.', '',
+        '1. Start the local editor with the OpenChatCut action in OneAI Project scripts. Connect your Agent using the URL and credentials from OpenChatCut Settings → MCP. The default port is 5199. Run `openchatcut_status` and `list_projects` to verify the connection and identify the project.',
+        '2. Open the intended project in the editor. Call `target_project`, load the relevant editing skill from the tool catalog, then call `begin_edit_session` in manual mode. Use the session ID with `read_project` to inspect the timeline and `import_assets` to import the selected local files.',
+        '3. Assemble the cut in the draft session. Check durations, cuts, audio and any requested captions. Submit with `review_edit_session` and verify the status is `applied` after approval.',
+        '4. Export a versioned MP4 from the OpenChatCut editor to `out/`. Review in OneAI and write down time-coded changes for the next cut.', '',
+        'OpenChatCut setup and editing reference: https://github.com/0xsline/OpenChatCut/tree/v0.2.17/skills/openchatcut',
+      ),
+    },
+    {
+      file: 'edit-brief.md',
+      content: (name) => lines(
+        `# ${name}: edit brief`, '',
+        '- OpenChatCut project name or ID:',
+        '- Target platform, aspect ratio and duration:',
+        '- Source files and relevant time ranges:',
+        '- Story order and must-keep moments:',
+        '- Cut, caption and audio requirements:',
+        '- Output filename:',
+      ),
+    },
+    {
+      file: 'oneai.json',
+      content: () => JSON.stringify({ actions: [{
+        label: 'OpenChatCut',
+        command: "$app = Join-Path $env:LOCALAPPDATA 'Programs/OpenChatCut/OpenChatCut.exe'; if (Test-Path -LiteralPath $app -PathType Leaf) { Start-Process -FilePath $app } else { Write-Error 'OpenChatCut.exe was not found at the default Windows install location.' }",
+      }] }, null, 2) + '\n',
+    },
+  ],
+};
+
+export function workflowTemplate(workflow: ProjectWorkflow | undefined, videoWorkflow?: VideoWorkflow): WorkflowTemplate | null {
+  if (workflow === 'video' && videoWorkflow === 'openchatcut') return openChatCutTemplate;
   return workflow && workflow !== 'code' ? WORKFLOW_TEMPLATES[workflow] : null;
 }
 
