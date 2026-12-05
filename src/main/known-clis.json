@@ -8,7 +8,8 @@
       "powershellCommand": "irm https://code.kimi.com/kimi-code/install.ps1 | iex",
       "docsUrl": "https://code.kimi.com",
       "requiresGit": true
-    }
+    },
+    "update": { "versionUrl": "https://code.kimi.com/kimi-code/latest", "command": "irm https://code.kimi.com/kimi-code/install.ps1 | iex" }
   },
   {
     "id": "codex",
@@ -53,7 +54,8 @@
       "featuredOrder": 7,
       "powershellCommand": "irm https://x.ai/cli/install.ps1 | iex",
       "docsUrl": "https://docs.x.ai/overview"
-    }
+    },
+    "update": { "versionUrl": "https://x.ai/cli/stable", "command": "irm https://x.ai/cli/install.ps1 | iex" }
   },
   {
     "id": "agy",
@@ -63,53 +65,7 @@
       "featuredOrder": 3,
       "powershellCommand": "irm https://antigravity.google/cli/install.ps1 | iex",
       "docsUrl": "https://antigravity.google/docs/getting-started"
-    }
-  },
-  {
-    "id": "qwen",
-    "name": "Qwen Code",
-    "command": "qwen",
-    "installer": {
-      "featuredOrder": 8,
-      "powershellCommand": "irm https://qwen-code-assets.oss-cn-hangzhou.aliyuncs.com/installation/install-qwen-standalone.ps1 | iex",
-      "docsUrl": "https://github.com/QwenLM/qwen-code"
-    }
-  },
-  { "id": "aider", "name": "Aider", "command": "aider" },
-  { "id": "amp", "name": "Amp", "command": "amp" },
-  { "id": "droid", "name": "Droid", "command": "droid" },
-  { "id": "crush", "name": "Crush", "command": "crush" },
-  { "id": "goose", "name": "Goose", "command": "goose" },
-  { "id": "iflow", "name": "iFlow CLI", "command": "iflow" },
-  { "id": "auggie", "name": "Auggie", "command": "auggie" },
-  {
-    "id": "kiro-cli",
-    "name": "Kiro CLI",
-    "command": "kiro-cli",
-    "installer": {
-      "featuredOrder": 9,
-      "powershellCommand": "irm https://cli.kiro.dev/install.ps1 | iex",
-      "docsUrl": "https://kiro.dev/docs/cli/installation/"
-    }
-  },
-  { "id": "cline", "name": "Cline", "command": "cline" },
-  { "id": "vibe", "name": "Mistral Vibe", "command": "vibe" },
-  { "id": "kilo", "name": "Kilo Code", "command": "kilo", "aliases": ["kilocode"] },
-  { "id": "continue", "name": "Continue", "command": "cn" },
-  { "id": "openhands", "name": "OpenHands", "command": "openhands" },
-  { "id": "junie", "name": "Junie CLI", "command": "junie" },
-  { "id": "codebuddy", "name": "CodeBuddy", "command": "codebuddy" },
-  {
-    "id": "pi",
-    "name": "Pi",
-    "command": "pi",
-    "installer": {
-      "featuredOrder": 4,
-      "powershellCommand": "irm https://pi.dev/install.ps1 | iex",
-      "docsUrl": "https://pi.dev",
-      "requiresNode": true,
-      "minNodeVersion": "22.19.0"
     },
-    "update": { "npmPackage": "@earendil-works/pi-coding-agent", "command": "pi update --self" }
+    "update": { "versionUrl": "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/{platform}.json", "command": "agy update" }
   }
 ]

@@ -82,8 +82,7 @@ try {
         import fsp from 'node:fs/promises';
         import os from 'node:os';
         import path from 'node:path';
-        import { execFileSync, fork } from 'node:child_process';
-        import { once } from 'node:events';
+        import { execFileSync } from 'node:child_process';
 
         const fixtureRoot = process.env.ONEAI_CHECK_FIXTURE_ROOT!;
         (globalThis as any).__ONEAI_TEST_PATHS__ = {
@@ -98,12 +97,11 @@ try {
 
         import { PtyManager, PtyOutputBatcher } from './src/main/pty-manager';
         import { findActiveShellRoots, terminalShellReader } from './src/main/terminal-shell-activity';
-        import { CounterReader } from './src/main/system-stats';
         import { computeSessionUsage, parseAgyUsage, parseAgyUsageGroups, parseTomlStrings, readCodexRateWindows } from './src/main/quota-service';
         import { estimateModelCostUsd } from './src/main/model-pricing';
         import { buildDashboardStats, readDiskCache, scheduleSaveDiskCache } from './src/main/usage-stats';
         import { computeDashboardView, dashboardFilterOptions, reconcileDashboardFilter } from './src/renderer/src/dashboardMetrics';
-        import { startOutcome, isTerminalProtocolReply, isCliBlockingPrompt, isQuotaExhaustedOutput, terminalPlainText } from './src/renderer/src/taskStatus';
+        import { startOutcome, isTerminalProtocolReply, isCliApprovalPrompt, isCliBlockingPrompt, isQuotaExhaustedOutput, terminalPlainText } from './src/renderer/src/taskStatus';
         import { isQuotaExhausted, isRelayCli, pickRelayAccount } from './src/renderer/src/quotaRelay';
         import { StallProfiler, formatStallSummary, summarizeStallProfile } from './src/main/stall-profiler';
         import { detectLanguage, isLanguage, translate } from './src/shared/i18n';
@@ -117,9 +115,13 @@ try {
         import { parseXml } from './src/main/ooxml';
         import { parseCustomGeometry } from './src/main/pptx-geometry';
         import { cssGradient, slideUnit, svgGradient } from './src/renderer/src/slideLayout';
+        import { buildSelectionPrompt, buildTimestampPrompt, formatMediaTime, lineRangeOfOffsets, locateLinesInSource, relativeToCwd, MAX_QUOTE_CHARS } from './src/renderer/src/previewSelection';
+        import { findCueIndex, parseSubtitleTime, parseSubtitles, subtitleCandidates } from './src/renderer/src/subtitles';
         import { externalAppKindOf } from './src/shared/external-apps';
         import { columnName, delimiterOf, parseDelimited } from './src/renderer/src/delimitedText';
         import { activeOutlineIndex, outlineScrollTopFor } from './src/renderer/src/markdownOutline';
+        import { runningOverviewTasks, sameSnapshot, trimSnapshotLines, SNAPSHOT_LINES } from './src/renderer/src/runningOverview';
+        import { filterGuide, GUIDE_CHAPTERS } from './src/renderer/src/guideContent';
         import { LongScreenshotStitcher } from './src/main/screenshot-stitch';
         import { LongShotWheelGate, wheelDeltaPx } from './src/renderer/src/longScreenshot';
         import { resolveShortcut } from './src/renderer/src/shortcuts';
@@ -135,10 +137,11 @@ try {
         import { normalizeEntryPath, parseTarListLine } from './src/main/archive-preview';
         import { resolveHtmlRequest } from './src/main/html-preview';
         import { serveFileRange } from './src/main/music-library';
-        import { createProjectDirectory, validateProjectName, validateWorkspaceDirectory } from './src/main/project-create';
+        import { createProjectDirectory, detectProjectWorkflow, validateProjectName, validateWorkspaceDirectory } from './src/main/project-create';
+        import { effectiveWorkflow, hasRemotionDependency, isProjectWorkflow, isRemotionProjectName, workflowTemplate } from './src/shared/workflows';
         import { MOTION_IDLE_MS, msUntilIdle, shouldPauseMotion } from './src/renderer/src/motionPause';
-        import { ensureFolder, normalizeState as normalizeFolderState, reorderFolders, suggestProjectParentDir, togglePinFolder } from './src/renderer/src/workspaceState';
-        import { listLocalGitBranches, readGitBranch, switchLocalGitBranch } from './src/main/git-branch';
+        import { ensureFolder, normalizeState as normalizeFolderState, reorderFolders, setFolderWorkflow, suggestProjectParentDir, togglePinFolder } from './src/renderer/src/workspaceState';
+        import { hasGitMarker, listLocalGitBranches, readGitBranch, switchLocalGitBranch } from './src/main/git-branch';
         import { commitGitChanges, parseGitDiffNumstat, parseGitStatusPorcelain, readGitChangeDiff, readGitStatus } from './src/main/git-commit';
         import { listGitConflicts, readGitConflictDiff } from './src/main/git-conflicts';
         import { setBoundedMap } from './src/main/fs-utils';
@@ -146,9 +149,11 @@ try {
         import { buildReleaseUrl, canUseAutoUpdater, compareSemver, extractVersionFromReleaseUrl, normalizeReleaseNotes, selectLocalizedReleaseNotes } from './src/main/updater';
         import { detectInstalledClis, isNodeVersionAtLeast, listKnownClis, mergePathStrings, parseNodeVersion } from './src/main/cli-detect';
         import { buildInstallQueue, cleanInstallLogChunk, CliInstallerService, selectInstallableClis } from './src/main/cli-installer';
-        import { checkCliUpdates, compareVersions, LATEST_CACHE_TTL_MS, parseCliVersion, selectUpdatableClis } from './src/main/cli-updates';
+        import { checkCliUpdates, compareVersions, latestSourceOf, LATEST_CACHE_TTL_MS, parseCliVersion, parseLatestVersion } from './src/main/cli-updates';
         import { CLI_PREREQUISITES, planCliPrerequisites } from './src/shared/cliPrerequisites';
-        import { buildHandoffFilePath, buildHandoffNotePrompt, buildHandoffPrompt, buildHandoffTaskTitle, buildReviewPrompt, buildReviewTaskTitle } from './src/renderer/src/reviewPrompt';
+        import { buildHandoffFilePath, buildHandoffNotePrompt, buildHandoffPrompt, buildHandoffTaskTitle, buildReviewPrompt, buildReviewTaskTitle, firstSessionPrompt, formatSessionPrompts, handoffNoteBlocker, reviewGitContext } from './src/renderer/src/reviewPrompt';
+        import { prepareHandoffFile, statHandoffFile } from './src/main/handoff-files';
+        import { nextDraftState } from './src/renderer/src/terminalSession';
         import { describeGreetingSlotRanges, normalizeTimeString, resolveWorkGreeting } from './src/renderer/src/workGreeting';
         import { readWorkspaceBackgroundImage } from './src/main/workspace-background';
         import { BUILTIN_MACOS_WALLPAPERS, clampBackgroundBlur, clampBackgroundOpacity } from './src/renderer/src/workspaceBackgrounds';
@@ -160,7 +165,8 @@ try {
         import { checkAccountLogin } from './src/main/account-login';
         import { setLanguage as setRendererLanguage } from './src/renderer/src/i18n';
         import { quotaCliOf, sanitizeCustomClis, toCliDef } from './src/renderer/src/customClis';
-        import { summaryFormatOf } from './src/renderer/src/taskSummary';
+        import { buildPromptHistoryRequest, summaryFormatOf } from './src/renderer/src/taskSummary';
+        import { parseCodexUserLine, readTaskPrompts } from './src/main/task-prompts';
         import { parseCreateTableColumns, readSqliteTable } from './src/main/sqlite-reader';
         import { execFile as execFileOffThread } from './src/main/exec-worker';
         import { buildScreenshotTargets } from './src/renderer/src/screenshotTargets';
@@ -177,8 +183,9 @@ try {
         import { attentionTasks } from './src/renderer/src/sidebarModel';
         import { normalizeState, taskFolder } from './src/renderer/src/workspaceState';
         import { computeMarkdownStats, isMarkdownFile } from './src/shared/markdownStats';
+        import { findTypographyIssues, fixTypography } from './src/shared/cjkTypography';
         import { promisify } from 'node:util';
-        import { deleteSessionHistory, listAgySessions, listOpencodeSessions, listPiSessions } from './src/main/session-history';
+        import { deleteSessionHistory, listAgySessions, listOpencodeSessions } from './src/main/session-history';
         import { playRestReminderVoice, resolveRestReminderAudioPath, stopRestReminderVoice } from './src/renderer/src/restReminderVoice';
 
         test('Traditional Chinese is detected, translated, and accepted by main-process i18n', () => {
@@ -194,6 +201,108 @@ try {
           assert.equal(getLanguage(), 'zh-TW');
           assert.equal(t('选择工作目录'), '選擇工作目錄');
           setLanguage('zh-CN');
+        });
+
+        test('guide content has unique entries and search needs every keyword to match', () => {
+          const titles = GUIDE_CHAPTERS.flatMap((c) => c.items.map((i) => i.title));
+          assert.ok(GUIDE_CHAPTERS.length >= 10 && titles.length >= 40);
+          assert.equal(new Set(titles).size, titles.length);
+          assert.equal(new Set(GUIDE_CHAPTERS.map((c) => c.id)).size, GUIDE_CHAPTERS.length);
+          assert.ok(GUIDE_CHAPTERS.every((c) => c.items.length > 0 && c.items.every((i) => i.title && i.desc)));
+          const id = (s) => s;
+          assert.equal(filterGuide(GUIDE_CHAPTERS, '   ', id), GUIDE_CHAPTERS);
+          const shots = filterGuide(GUIDE_CHAPTERS, '截图', id);
+          assert.ok(shots.length >= 1 && shots.every((c) => c.items.length > 0));
+          assert.deepEqual(filterGuide(GUIDE_CHAPTERS, '截图 不存在的词', id), []);
+          const upper = filterGuide(GUIDE_CHAPTERS, 'GIT', id);
+          assert.ok(upper.some((c) => c.items.length > 0));
+          const english = filterGuide(GUIDE_CHAPTERS, 'screenshot', (s) => (s === '区域截图与长截图' ? 'Region and scrolling screenshots' : s));
+          assert.equal(english.flatMap((c) => c.items).length, 1);
+        });
+
+        test('runningOverview lists alive tasks in sidebar order and trims terminal snapshots', () => {
+          const mk = (id, cwd, status) => ({ id, groupId: 'codex', title: id, status, cwd, createdAt: 1 });
+          const folders = [{ path: 'D:/b', isExpanded: true }, { path: 'D:/a', isExpanded: false }];
+          const tasks = [mk('a1', 'D:/a', 'running'), mk('b1', 'D:/b', 'idle'), mk('b2', 'D:/b', 'stopped'), mk('a2', 'D:/a', 'error'), mk('b3', 'D:/b', 'waiting'), mk('a3', 'D:/a', 'starting')];
+          assert.deepEqual(runningOverviewTasks(folders, tasks).map((t) => t.id), ['b1', 'b3', 'a1', 'a3']);
+          assert.deepEqual(runningOverviewTasks(folders, []), []);
+          assert.deepEqual(trimSnapshotLines(['', '  ', 'a  ', '', '', '', 'b', '\t', '']), ['a', '', 'b']);
+          assert.deepEqual(trimSnapshotLines([]), []);
+          assert.deepEqual(trimSnapshotLines(['   ', '']), []);
+          const many = Array.from({ length: 40 }, (_, i) => 'line ' + i);
+          assert.equal(trimSnapshotLines(many).length, SNAPSHOT_LINES);
+          assert.equal(trimSnapshotLines(many).at(-1), 'line 39');
+          assert.deepEqual(trimSnapshotLines(many, 2), ['line 38', 'line 39']);
+          assert.deepEqual(trimSnapshotLines(many, 0), []);
+          const snap = ['x', 'y'];
+          assert.equal(sameSnapshot(snap, snap), true);
+          assert.equal(sameSnapshot(snap, ['x', 'y']), true);
+          assert.equal(sameSnapshot(snap, ['x', 'z']), false);
+          assert.equal(sameSnapshot(snap, ['x']), false);
+          assert.equal(sameSnapshot(null, null), true);
+          assert.equal(sameSnapshot(null, []), false);
+          assert.equal(sameSnapshot(undefined, null), false);
+        });
+
+        test('previewSelection builds multi-line and single-line prompts with path and line refs', () => {
+          assert.equal(relativeToCwd('D:\\\\Proj\\\\docs\\\\a.md', 'd:/proj/'), 'docs/a.md');
+          assert.equal(relativeToCwd('D:/Other/a.md', 'D:/Proj'), 'D:/Other/a.md');
+          assert.equal(relativeToCwd('./notes/b.md', 'D:/Proj'), 'notes/b.md');
+          const prompt = buildSelectionPrompt({ text: '第一段\\n\\n第二段\\n', startLine: 12, endLine: 14 }, 'D:/Proj/docs/a.md', 'D:/Proj');
+          assert.equal(prompt.multiline, '\\u0060docs/a.md:12-14\\u0060\\n> 第一段\\n>\\n> 第二段\\n');
+          assert.equal(prompt.singleLine, 'docs/a.md:12-14 "第一段 第二段" ');
+          assert.equal(buildSelectionPrompt({ text: 'x', startLine: 3, endLine: 3 }, 'a.md', '').singleLine, 'a.md:3 "x" ');
+          assert.equal(buildSelectionPrompt({ text: 'x' }, 'D:/Proj/my notes.md', 'D:/Proj').singleLine, '"my notes.md" "x" ');
+          assert.equal(buildSelectionPrompt({ text: '  \\n\\t' }, 'a.md', ''), null);
+          const long = buildSelectionPrompt({ text: 'a'.repeat(MAX_QUOTE_CHARS + 50) }, 'a.md', '');
+          assert.ok(long.multiline.endsWith('\\n> …\\n'));
+          assert.ok(long.singleLine.length < 260);
+          assert.ok(!long.singleLine.includes('\\n'));
+        });
+
+        test('previewSelection maps offsets and rendered text back to source lines and formats media time', () => {
+          const content = 'l1\\nl2\\nl3\\n';
+          assert.deepEqual(lineRangeOfOffsets(content, 0, 2), { startLine: 1, endLine: 1 });
+          assert.deepEqual(lineRangeOfOffsets(content, 3, 9), { startLine: 2, endLine: 3 });
+          assert.deepEqual(lineRangeOfOffsets(content, 0, 6), { startLine: 1, endLine: 2 }, 'selection ending at a line start excludes that line');
+          const source = '# 标题\\n\\n这是第一段文字，讲了很多事情。\\n\\n- 列表项一\\n- 列表项二\\n';
+          assert.deepEqual(locateLinesInSource(source, '这是第一段文字，讲了很多事情。'), { startLine: 3, endLine: 3 });
+          assert.deepEqual(locateLinesInSource(source, '这是第一段文字，讲了很多事情。\\n列表项一\\n列表项二'), { startLine: 3, endLine: 6 });
+          assert.equal(locateLinesInSource('重复\\n重复\\n', '重复'), undefined, 'ambiguous first line is not located');
+          assert.equal(locateLinesInSource(source, '不存在的句子'), undefined);
+          assert.equal(formatMediaTime(0), '00:00.0');
+          assert.equal(formatMediaTime(12.34), '00:12.3');
+          assert.equal(formatMediaTime(3725.06), '1:02:05.0');
+          assert.equal(formatMediaTime(Number.NaN), '00:00.0');
+          const ts = buildTimestampPrompt('D:/Proj/out/v1.mp4', 'D:/Proj', 12.34, '第一句\\n字幕');
+          assert.equal(ts.singleLine, 'out/v1.mp4 @ 00:12.3 "第一句 字幕" ');
+          assert.equal(ts.multiline, ts.singleLine);
+          assert.equal(buildTimestampPrompt('v.mp4', '', 1).singleLine, 'v.mp4 @ 00:01.0 ');
+        });
+
+        test('subtitles parse SRT, WebVTT and ASS timing and text and find the active cue', () => {
+          assert.equal(parseSubtitleTime('01:02:03,456'), 3723.456);
+          assert.equal(parseSubtitleTime('02:03.5'), 123.5);
+          assert.equal(parseSubtitleTime('0:00:01.20'), 1.2);
+          assert.ok(Number.isNaN(parseSubtitleTime('abc')));
+          const srt = '\\uFEFF1\\r\\n00:00:01,000 --> 00:00:02,500\\r\\n<i>你好</i>\\r\\n世界\\r\\n\\r\\n2\\r\\n00:00:03,000 --> 00:00:04,000\\r\\nSecond\\r\\n\\r\\n3\\r\\nbroken --> line\\r\\nskip\\r\\n';
+          const cues = parseSubtitles(srt, 'a.srt');
+          assert.deepEqual(cues, [{ start: 1, end: 2.5, text: '你好\\n世界' }, { start: 3, end: 4, text: 'Second' }]);
+          const vtt = 'WEBVTT\\n\\nNOTE 注释\\n\\n00:05.000 --> 00:06.000 position:10% align:start\\nLater\\n\\nintro\\n00:01.000 --> 00:02.000\\nFirst\\n';
+          assert.deepEqual(parseSubtitles(vtt, 'a.vtt').map((cue) => [cue.start, cue.end, cue.text]), [[1, 2, 'First'], [5, 6, 'Later']]);
+          const ass = '[Script Info]\\nTitle: x\\n\\n[V4+ Styles]\\nFormat: Name, Fontname\\n\\n[Events]\\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\\nDialogue: 0,0:00:01.50,0:00:03.00,Default,,0,0,0,,{\\\\an8}第一行\\\\N第二行, 含逗号\\nComment: 0,0:00:04.00,0:00:05.00,Default,,0,0,0,,忽略\\nDialogue: 0,0:00:04.00,0:00:05.00,Default,,0,0,0,,a\\\\hb\\n';
+          assert.deepEqual(parseSubtitles(ass, 'a.ass'), [{ start: 1.5, end: 3, text: '第一行\\n第二行, 含逗号' }, { start: 4, end: 5, text: 'a b' }]);
+          assert.deepEqual(parseSubtitles('', 'a.srt'), []);
+          assert.equal(findCueIndex(cues, 0.5), -1);
+          assert.equal(findCueIndex(cues, 1), 0);
+          assert.equal(findCueIndex(cues, 2.6), -1, 'gap between cues shows nothing');
+          assert.equal(findCueIndex(cues, 3.5), 1);
+          assert.equal(findCueIndex(cues, 9), -1);
+          assert.equal(findCueIndex([], 1), -1);
+          const overlap = [{ start: 0, end: 10, text: 'long' }, { start: 2, end: 3, text: 'short' }];
+          assert.equal(findCueIndex(overlap, 5), 0, 'an earlier long cue stays active after a short one ends');
+          assert.deepEqual(subtitleCandidates('D:/p/clip.v2.mp4'), ['D:/p/clip.v2.srt', 'D:/p/clip.v2.vtt', 'D:/p/clip.v2.ass', 'D:/p/clip.v2.ssa']);
+          assert.deepEqual(subtitleCandidates('D:\\\\p.d\\\\clip'), ['D:\\\\p.d\\\\clip.srt', 'D:\\\\p.d\\\\clip.vtt', 'D:\\\\p.d\\\\clip.ass', 'D:\\\\p.d\\\\clip.ssa']);
         });
 
         test('PtyOutputBatcher emits monotonic seq and preserves surrogate pairs', async () => {
@@ -241,43 +350,6 @@ try {
           assert.deepEqual([...findActiveShellRoots(records.join(';'), roots)], [10, 40]);
           assert.deepEqual([...findActiveShellRoots(records.filter((row) => !row.startsWith('12,')).join(';'), roots)], [10, 40]);
           assert.deepEqual([...findActiveShellRoots(records.filter((row) => !/^1[23],/.test(row)).join(';'), roots)], [40]);
-        });
-
-        test('Windows sampler sees a silent command under a Pi-style Node CLI and clears it after exit', { skip: process.platform !== 'win32' }, async () => {
-          const cliPath = path.join(fixtureRoot, 'pi-coding-agent', 'cli.js');
-          await fsp.mkdir(path.dirname(cliPath), { recursive: true });
-          await fsp.writeFile(path.join(path.dirname(cliPath), 'package.json'), '{"type":"commonjs"}');
-          await fsp.writeFile(cliPath, [
-            "const { spawn } = require('node:child_process');",
-            "const child = spawn('powershell.exe', ['-NoProfile', '-Command', 'Start-Sleep -Seconds 30'], { windowsHide: true, stdio: 'ignore' });",
-            "child.on('spawn', () => process.send('running'));",
-            "child.on('exit', () => process.send('ended'));",
-            "process.on('message', () => child.kill());",
-            "process.on('disconnect', () => child.kill());",
-          ].join('\\n'));
-          const cli = fork(cliPath, [], { stdio: ['ignore', 'ignore', 'ignore', 'ipc'] });
-          const nextMessage = async () => (await once(cli, 'message', { signal: AbortSignal.timeout(5_000) }))[0];
-          const otherReader = new CounterReader("while ($null -ne [Console]::In.ReadLine()) { [Console]::Out.WriteLine('ok') }");
-          try {
-            assert.equal(await nextMessage(), 'running');
-            const snapshot = await terminalShellReader.read();
-            assert.ok(snapshot);
-            assert.ok(findActiveShellRoots(snapshot, [process.pid]).has(process.pid));
-            assert.equal(await otherReader.read(), 'ok');
-            const inFlight = terminalShellReader.read();
-            otherReader.dispose();
-            assert.ok(await inFlight, 'disabling another sampler does not interrupt shell activity');
-            const ended = nextMessage();
-            cli.send('stop');
-            assert.equal(await ended, 'ended');
-            const after = await terminalShellReader.read();
-            assert.ok(after);
-            assert.equal(findActiveShellRoots(after, [process.pid]).has(process.pid), false);
-          } finally {
-            if (cli.connected) cli.disconnect();
-            otherReader.dispose();
-            terminalShellReader.dispose();
-          }
         });
 
         test('PtyManager snapshot, fast-exit tracking, restart fresh options and command wrapping', async () => {
@@ -386,9 +458,7 @@ try {
           spawned[1].emitData('hi');
           assert.ok(mgr.getSessionSnapshot('task-1').seq > deadSnap.seq);
 
-          // Pi uses useConptyDll while pwsh / wsl open interactive shells directly
-          await mgr.createSession({ id: 'task-pi', command: 'pi --continue', cwd: workDir });
-          assert.equal(spawned.at(-1)!.options.useConptyDll, true);
+          // pwsh / wsl open interactive shells directly
           await mgr.createSession({ id: 'task-pwsh', command: 'pwsh', cwd: workDir });
           assert.equal(spawned.at(-1)!.file, 'pwsh.exe');
           assert.deepEqual(spawned.at(-1)!.args, ['-NoExit', '-ExecutionPolicy', 'Bypass']);
@@ -713,6 +783,94 @@ try {
           assert.equal(missing.active?.usage, undefined);
           assert.equal(missing.empty?.usage, undefined);
           assert.equal(missing.empty?.usageScope, undefined);
+        });
+
+        test('task prompt history lists every user prompt of the task session in order', async () => {
+          const project = path.join(fixtureRoot, 'prompt-project');
+          await fsp.mkdir(project, { recursive: true });
+          const now = Date.now();
+          const iso = (offset: number) => new Date(now + offset).toISOString();
+
+          // Claude：只收用户真正输入的文字，跳过命令标签、工具结果与 meta 消息，并带上时间
+          const claudeHome = path.join(fixtureRoot, 'prompt-claude');
+          const claudeDir = path.join(claudeHome, 'projects', project.replace(/[^a-zA-Z0-9]/g, '-'));
+          await fsp.mkdir(claudeDir, { recursive: true });
+          const claudeRows = [
+            { type: 'user', timestamp: iso(-3_000), message: { content: 'first prompt\\nsecond line' } },
+            { type: 'assistant', message: { content: 'ok' } },
+            { type: 'user', timestamp: iso(-2_500), message: { content: '<command-name>/clear</command-name>' } },
+            { type: 'user', timestamp: iso(-2_400), isMeta: true, message: { content: 'meta' } },
+            { type: 'user', timestamp: iso(-2_300), message: { content: [{ type: 'tool_result', content: 'x' }] } },
+            { type: 'user', timestamp: iso(-2_000), message: { content: [{ type: 'text', text: 'second prompt' }] } },
+          ];
+          await fsp.writeFile(path.join(claudeDir, 'claude-sess.jsonl'), 'partial-line\\n' + claudeRows.map((row) => JSON.stringify(row)).join('\\n') + '\\n');
+          const claudeTask = { id: 'c1', cliId: 'claude', cwd: project, createdAt: now - 60_000, configDir: claudeHome };
+          const claude = await readTaskPrompts({ taskId: 'c1', tasks: [claudeTask] });
+          assert.equal(claude.ok, true);
+          assert.deepEqual(claude.prompts.map((p) => p.text), ['first prompt\\nsecond line', 'second prompt']);
+          assert.equal(claude.prompts[1].at, now - 2_000);
+          assert.equal(claude.truncated, undefined);
+
+          // Codex：只认 event_msg/user_message；同文件夹两个任务按创建时间各自归属
+          const codexHome = path.join(fixtureRoot, 'prompt-codex');
+          const writeRollout = async (id: string, birthOffset: number, prompts: string[]) => {
+            const birth = new Date(now + birthOffset);
+            const dir = path.join(codexHome, 'sessions', String(birth.getFullYear()),
+              String(birth.getMonth() + 1).padStart(2, '0'), String(birth.getDate()).padStart(2, '0'));
+            await fsp.mkdir(dir, { recursive: true });
+            const rows = [
+              { type: 'session_meta', payload: { id, cwd: project, source: 'cli', timestamp: birth.toISOString() } },
+              { type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'AGENTS.md instructions' }] } },
+              ...prompts.map((message, i) => ({ type: 'event_msg', timestamp: iso(birthOffset + i + 1), payload: { type: 'user_message', message } })),
+            ];
+            await fsp.writeFile(path.join(dir, 'rollout-' + id + '.jsonl'), rows.map((row) => JSON.stringify(row)).join('\\n') + '\\n');
+          };
+          await writeRollout('codex-a', -50_000, ['a1', 'a2']);
+          await writeRollout('codex-b', -20_000, ['b1']);
+          const taskA = { id: 'xa', cliId: 'codex', cwd: project, createdAt: now - 55_000, configDir: codexHome };
+          const taskB = { id: 'xb', cliId: 'codex', cwd: project, createdAt: now - 25_000, configDir: codexHome };
+          const codexA = await readTaskPrompts({ taskId: 'xa', tasks: [taskA, taskB] });
+          const codexB = await readTaskPrompts({ taskId: 'xb', tasks: [taskA, taskB] });
+          assert.deepEqual(codexA.prompts.map((p) => p.text), ['a1', 'a2']);
+          assert.deepEqual(codexB.prompts.map((p) => p.text), ['b1']);
+          assert.equal(parseCodexUserLine('{"type":"event_msg","payload":{"type":"user_message","message":"   "}}'), null);
+          assert.equal(parseCodexUserLine('{"type":"event_msg","payload":{"type":"user_message"'), null);
+
+          // Kimi：本机只有 state.json 里的最后一条，取完整原文而不是摘要截断版
+          const kimiHome = path.join(fixtureRoot, 'prompt-kimi');
+          await fsp.mkdir(path.join(kimiHome, 'sessions', 'p', 'k1'), { recursive: true });
+          const longPrompt = 'k'.repeat(300);
+          await fsp.writeFile(path.join(kimiHome, 'sessions', 'p', 'k1', 'state.json'), JSON.stringify({ id: 'k1', cwd: project, createdAt: now - 1_000, lastPrompt: longPrompt }));
+          const kimi = await readTaskPrompts({ taskId: 'k', tasks: [{ id: 'k', cliId: 'kimi', cwd: project, createdAt: now - 2_000, configDir: kimiHome }] });
+          assert.deepEqual(kimi.prompts.map((p) => p.text), [longPrompt]);
+
+          // 没有会话、参数无效、不支持的 CLI
+          const none = await readTaskPrompts({ taskId: 'n', tasks: [{ id: 'n', cliId: 'claude', cwd: path.join(fixtureRoot, 'no-such'), createdAt: now, configDir: claudeHome }] });
+          assert.deepEqual(none, { ok: true, prompts: [], error: 'no-session' });
+          assert.equal((await readTaskPrompts(null)).error, 'unsupported');
+          assert.equal((await readTaskPrompts({ taskId: 'g', tasks: [{ id: 'g', cliId: 'grok', cwd: project, createdAt: now }] })).error, 'unsupported');
+          assert.equal((await readTaskPrompts({ taskId: 'r', tasks: [{ id: 'r', cliId: 'claude', cwd: 'relative', createdAt: now }] })).error, 'unsupported');
+
+          // 渲染进程请求：只带同 CLI 的任务，账号被删除或 CLI 不支持时返回 null
+          const accounts = [{ id: 'acc', configDir: codexHome }];
+          const clis = [{ id: 'wrap', sessionFormat: 'codex' }];
+          const tasks = [
+            { id: 't1', groupId: 'codex', cwd: project, createdAt: 1, accountId: 'acc' },
+            { id: 't2', groupId: 'wrap', cwd: project, createdAt: 2, historyId: 'h' },
+            { id: 't3', groupId: 'claude', cwd: project, createdAt: 3 },
+            { id: 't4', groupId: 'codex', cwd: project, createdAt: 4, accountId: 'gone' },
+            { id: 't5', groupId: 'terminal', cwd: project, createdAt: 5 },
+          ];
+          assert.deepEqual(buildPromptHistoryRequest('t1', tasks, accounts, clis), {
+            taskId: 't1',
+            tasks: [
+              { id: 't1', cliId: 'codex', cwd: project, createdAt: 1, configDir: codexHome },
+              { id: 't2', cliId: 'codex', cwd: project, createdAt: 2, historyId: 'h' },
+            ],
+          });
+          assert.equal(buildPromptHistoryRequest('t4', tasks, accounts, clis), null);
+          assert.equal(buildPromptHistoryRequest('t5', tasks, accounts, clis), null);
+          assert.equal(buildPromptHistoryRequest('missing', tasks, accounts, clis), null);
         });
 
         test('file-preview, path helpers, LRU bounded map and terminal path extractor handle edge cases', async () => {
@@ -1778,6 +1936,13 @@ try {
               { startLine: 1, endLine: 2, kind: 'change', insertBeforeLine: 1, deletedLines: ['hello initial'] },
             ]);
           }
+          // 字幕等只取内容的读取可以跳过 Git 修改标记，内容不变
+          const previewNoGit = await readPreview(repo, 'first.txt', false);
+          assert.equal(previewNoGit.kind, 'text');
+          if (previewNoGit.kind === 'text' && previewWithChanges.kind === 'text') {
+            assert.equal(previewNoGit.changes, undefined);
+            assert.equal(previewNoGit.content, previewWithChanges.content);
+          }
           const partialCommit = await commitGitChanges(subdir, ['first.txt', bracketFile], 'feat: update first and add bracket note');
           assert.equal(partialCommit.ok, true);
           const committedFiles = git('show', '--name-only', '--format=', 'HEAD').trim().split(/\\r?\\n/).sort();
@@ -1954,7 +2119,7 @@ try {
           assert.equal(groups[2].five.pct, -1);
           assert.equal(groups[2].seven.pct, 100);
 
-          // buildDashboardStats deduplicates by entry.key, normalizes project paths, preserves Pi native cost, and separates unpriced models
+          // buildDashboardStats deduplicates by entry.key, normalizes project paths, and separates unpriced models
           const day1 = new Date(2026, 10, 20, 10, 0, 0).getTime();
           const day2 = new Date(2026, 10, 21, 10, 0, 0).getTime();
           const stats = buildDashboardStats([
@@ -1981,13 +2146,13 @@ try {
               ],
             },
             {
-              cliId: 'pi',
+              cliId: 'codex',
               accountId: 'default',
               accountName: '默认账号',
               cwd: 'd:/github/oneai/',
               fallbackModel: '',
               entries: [
-                { ts: day2, model: 'custom-unlisted', input: 1000, output: 200, cacheRead: 0, cacheWrite: 0, costUsd: 0.12 },
+                { ts: day2, model: 'custom-unlisted', input: 1000, output: 200, cacheRead: 0, cacheWrite: 0 },
               ],
             },
           ], day2);
@@ -2000,11 +2165,11 @@ try {
           assert.ok(claudeDay1 && claudeDay1.requests === 1 && claudeDay1.input === 100_000 && claudeDay1.costPriced);
           const agyRec = stats.records.find((r) => r.model === 'Orchestrator');
           assert.ok(agyRec && !agyRec.costPriced && agyRec.costUsd === 0);
-          const piRec = stats.records.find((r) => r.model === 'custom-unlisted');
-          assert.ok(piRec && piRec.costPriced && Math.abs(piRec.costUsd - 0.12) < 1e-6);
+          const unpricedRec = stats.records.find((r) => r.model === 'custom-unlisted');
+          assert.ok(unpricedRec && !unpricedRec.costPriced && unpricedRec.costUsd === 0);
         });
 
-        test('Dashboard deduplicates Codex copies and prices Pi requests individually', () => {
+        test('Dashboard deduplicates Codex copies and prices requests individually', () => {
           const now = new Date(2026, 10, 23, 12).getTime();
           const entry = { ts: now, model: 'gpt-5.4', input: 1_000_000, output: 0, cacheRead: 0, cacheWrite: 0 };
           const account = { accountId: 'default', accountName: 'Default', fallbackModel: '' };
@@ -2014,16 +2179,16 @@ try {
             codex,
             { ...codex, entries: [entry, { ...entry, ts: now - 1000 }] },
             { ...codex, accountId: 'other' },
-            { ...account, cliId: 'pi', entries: [
-              entry, { ...entry, costUsd: 1 },
-              unknown, { ...unknown, costUsd: 0 },
+            { ...account, cliId: 'claude', entries: [
+              entry, { ...entry, ts: now - 1000 },
+              unknown, { ...unknown, ts: now - 2000 },
             ] },
           ], now);
           assert.equal(stats.sessions.filter((s) => s.cliId === 'codex').length, 2);
           assert.equal(stats.records[0].requests, 2);
-          const pi = computeDashboardView(stats, { range: 'today', cliId: 'pi', projectKey: 'all', accountKey: 'all' }, now);
-          assert.equal(pi.estimatedCostUsd, 3.5);
-          assert.equal(pi.priceCoveragePct, 75);
+          const claude = computeDashboardView(stats, { range: 'today', cliId: 'claude', projectKey: 'all', accountKey: 'all' }, now);
+          assert.equal(claude.estimatedCostUsd, 5);
+          assert.equal(claude.priceCoveragePct, 50);
         });
 
         test('Dashboard scopes coverage to matching records and keeps the full monthly trend', () => {
@@ -2145,7 +2310,7 @@ try {
             .sort((a, b) => a.installer!.featuredOrder - b.installer!.featuredOrder);
           assert.deepEqual(
             featured.map((cli) => cli.id),
-            ['claude', 'codex', 'agy', 'pi', 'kimi', 'opencode', 'grok', 'qwen', 'kiro-cli'],
+            ['claude', 'codex', 'agy', 'kimi', 'opencode', 'grok'],
           );
           const validInstallerCmd = (cmd: string) =>
             /^irm ['"]?https:\\/\\/[^'"]+['"]? \\| iex$/.test(cmd)
@@ -2157,8 +2322,6 @@ try {
           }
           assert.equal(featured.find((cli) => cli.id === 'claude')?.installer?.requiresGit, true);
           assert.equal(featured.find((cli) => cli.id === 'kimi')?.installer?.requiresGit, true);
-          assert.equal(featured.find((cli) => cli.id === 'pi')?.installer?.requiresNode, true);
-          assert.equal(featured.find((cli) => cli.id === 'pi')?.installer?.minNodeVersion, '22.19.0');
           assert.equal(featured.find((cli) => cli.id === 'opencode')?.installer?.requiresNode, true);
 
           // Node.js version parsing and minimum version comparison
@@ -2274,12 +2437,10 @@ try {
           assert.deepEqual(ran, ['git', 'node', 'kimi', 'pi', 'codex']);
           assert.equal(result.results.pi.ok, true);
         });
-
-        test('CLI update check parses versions, compares, selects updatable CLIs and caches npm latest versions', async () => {
+        test('CLI update check parses versions, resolves npm or manifest sources, returns update commands and caches latest versions', async () => {
           assert.equal(parseCliVersion('2.1.334 (Claude Code)'), '2.1.334');
           assert.equal(parseCliVersion('codex-cli 0.173.0'), '0.173.0');
           assert.equal(parseCliVersion('opencode v2.4.3'), '2.4.3');
-          assert.equal(parseCliVersion('1.5.23'), '1.5.23');
           assert.equal(parseCliVersion('1.7.0' + String.fromCharCode(10)), '1.7.0');
           assert.equal(parseCliVersion('no version'), undefined);
           assert.equal(parseCliVersion(''), undefined);
@@ -2289,11 +2450,24 @@ try {
           assert.ok(compareVersions('1.2.3', '1.10.0') < 0);
           assert.equal(compareVersions('2.4.3', '2.4.3'), 0);
 
-          // Only known CLIs with update metadata, in request order, deduplicated
-          assert.deepEqual(selectUpdatableClis(['pi', 'kimi', 'claude', 'pi', 'nope', 7, null]).map((cli) => cli.id), ['pi', 'claude']);
-          assert.deepEqual(selectUpdatableClis('claude'), []);
-          for (const cli of listKnownClis().filter((item) => item.update)) {
-            assert.ok(cli.update.npmPackage.length > 0 && cli.update.command.length > 0, cli.id + ' update metadata');
+          // Manifest URLs win over npm and get the platform for the CPU architecture
+          assert.equal(latestSourceOf({ command: 'x', npmPackage: 'p', versionUrl: 'https://h/m/{platform}.json' }, 'x64'), 'https://h/m/windows_amd64.json');
+          assert.equal(latestSourceOf({ command: 'x', versionUrl: 'https://h/m/{platform}.json' }, 'arm64'), 'https://h/m/windows_arm64.json');
+          assert.equal(latestSourceOf({ command: 'x', npmPackage: '@a/b' }), '@a/b');
+          assert.equal(latestSourceOf({ command: 'x' }), undefined);
+          // Version endpoints answer with JSON or a bare version string
+          assert.equal(parseLatestVersion('{"version":"1.5.24","url":"x"}'), '1.5.24');
+          assert.equal(parseLatestVersion('1.0.100' + String.fromCharCode(10)), '1.0.100');
+          assert.equal(parseLatestVersion('{}'), undefined);
+          assert.equal(parseLatestVersion('<html>302 Found</html>'), undefined);
+
+          // Every registered update has a command and a version source
+          const registered = listKnownClis().filter((item) => item.update);
+          assert.deepEqual(registered.map((cli) => cli.id).sort(), ['agy', 'claude', 'codex', 'grok', 'kimi', 'opencode']);
+          for (const cli of registered) {
+            assert.ok(cli.update.command.startsWith(cli.command + ' ') || cli.update.command === cli.installer?.powershellCommand, cli.id + ' updates with its own command or the official installer');
+            assert.ok(latestSourceOf(cli.update), cli.id + ' has a latest-version source');
+            if (cli.update.versionUrl) assert.ok(cli.update.versionUrl.startsWith('https://'), cli.id + ' manifest uses https');
           }
 
           const known = [
@@ -2301,45 +2475,53 @@ try {
             { id: 'beta', name: 'Beta', command: 'beta', aliases: ['beta2'], update: { npmPackage: 'beta-pkg', command: 'beta upgrade' } },
             { id: 'gamma', name: 'Gamma', command: 'gamma', update: { npmPackage: 'gamma-pkg', command: 'gamma update' } },
             { id: 'delta', name: 'Delta', command: 'delta', update: { npmPackage: 'delta-pkg', command: 'delta update' } },
+            { id: 'man', name: 'Man', command: 'man', update: { versionUrl: 'https://example.test/{platform}.json', command: 'man update' } },
+            { id: 'nosrc', name: 'NoSrc', command: 'nosrc', update: { command: 'nosrc update' } },
             { id: 'plain', name: 'Plain', command: 'plain' },
           ];
+          const manifest = latestSourceOf(known[4].update);
           const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'oneai-cli-updates-'));
           const cacheFile = path.join(dir, 'cache.json');
           let clock = 1_000_000;
           const fetched = [];
-          const latest = { '@x/alpha': '2.0.0', 'beta-pkg': '1.0.0', 'gamma-pkg': '3.0.0', 'delta-pkg': '1.0.0' };
+          const latest = { '@x/alpha': '2.0.0', 'beta-pkg': '1.0.0', 'gamma-pkg': '3.0.0', 'delta-pkg': '1.0.0', [manifest]: '1.5.25' };
           const versionsRead = [];
           const deps = {
             knownClis: known,
             cacheFile,
             now: () => clock,
-            // gamma is not installed; beta is reached through its alias
-            detectInstalled: async () => [{ id: 'alpha', command: 'alpha' }, { id: 'beta', command: 'beta2' }, { id: 'delta', command: 'delta' }, { id: 'plain', command: 'plain' }],
-            readVersion: async (command) => { versionsRead.push(command); return { alpha: '1.9.9', beta2: '1.0.0', delta: undefined }[command]; },
-            fetchLatest: async (pkg) => { fetched.push(pkg); if (latest[pkg] instanceof Error) throw latest[pkg]; return latest[pkg]; },
+            // gamma is not installed; beta is reached through its alias; nosrc has no version source
+            detectInstalled: async () => ['alpha', 'delta', 'man', 'nosrc', 'plain'].map((id) => ({ id, command: id })).concat([{ id: 'beta', command: 'beta2' }]),
+            readVersion: async (command) => { versionsRead.push(command); return { alpha: '1.9.9', beta2: '1.0.0', delta: undefined, man: '1.5.24', nosrc: '1.0.0' }[command]; },
+            fetchLatest: async (source) => { fetched.push(source); if (latest[source] instanceof Error) throw latest[source]; return latest[source]; },
           };
 
           const first = await checkCliUpdates({ deps });
           assert.equal(first.ok, true);
-          assert.deepEqual(first.updates, [{ cliId: 'alpha', name: 'Alpha', currentVersion: '1.9.9', latestVersion: '2.0.0' }]);
+          assert.deepEqual(first.updates, [
+            { cliId: 'alpha', name: 'Alpha', currentVersion: '1.9.9', latestVersion: '2.0.0', command: 'alpha update' },
+            { cliId: 'man', name: 'Man', currentVersion: '1.5.24', latestVersion: '1.5.25', command: 'man update' },
+          ]);
           assert.ok(!fetched.includes('gamma-pkg'), 'not-installed CLIs are not queried');
+          assert.ok(!versionsRead.includes('nosrc'), 'CLIs without a version source are skipped');
           assert.ok(versionsRead.includes('beta2'), 'reads the version through the detected alias');
-          assert.equal(fetched.length, 3);
+          assert.equal(fetched.length, 4);
 
-          // Within 12 hours the npm cache is reused; force and expiry query again
+          // Within 12 hours the cache is reused; force and expiry query again
           fetched.length = 0;
           clock += 60 * 60 * 1000;
           await checkCliUpdates({ deps });
           assert.equal(fetched.length, 0);
           await checkCliUpdates({ deps, force: true });
-          assert.equal(fetched.length, 3);
+          assert.equal(fetched.length, 4);
           fetched.length = 0;
           clock += LATEST_CACHE_TTL_MS + 1;
           await checkCliUpdates({ deps });
-          assert.equal(fetched.length, 3);
+          assert.equal(fetched.length, 4);
 
-          // One failing registry lookup does not hide the others; all failing reports an error without throwing
+          // One failing lookup does not hide the others; all failing reports an error without throwing
           latest['beta-pkg'] = new Error('timeout');
+          latest[manifest] = new Error('timeout');
           const partial = await checkCliUpdates({ deps, force: true });
           assert.equal(partial.ok, true);
           assert.deepEqual(partial.updates.map((item) => item.cliId), ['alpha']);
@@ -2361,36 +2543,22 @@ try {
           await fsp.rm(dir, { recursive: true, force: true });
         });
 
-        test('Known CLI manifest covers global CLIs and resolves command aliases on PATH', async () => {
-          const known = listKnownClis();
-          const ids = known.map((cli) => cli.id);
-          assert.equal(new Set(ids).size, ids.length, 'known-clis IDs are unique');
-          for (const expectedId of ['vibe', 'kilo', 'continue', 'openhands', 'junie', 'codebuddy']) {
-            assert.equal(ids.includes(expectedId), true, 'manifest includes ' + expectedId);
-          }
-          for (const removedId of ['gemini', 'cursor-agent', 'copilot']) {
-            assert.equal(ids.includes(removedId), false, 'manifest no longer lists ' + removedId);
-          }
+
+        test('Known CLI manifest keeps only the six supported CLIs and ignores others on PATH', async () => {
+          const ids = listKnownClis().map((cli) => cli.id);
+          assert.deepEqual([...ids].sort(), ['agy', 'claude', 'codex', 'grok', 'kimi', 'opencode']);
 
           const origPath = process.env.PATH;
           const origPathAlt = process.env.Path;
           const ext = process.platform === 'win32' ? '.cmd' : '';
-          const runWithBin = async (dirName: string, files: string[]) => {
-            const binDir = path.join(fixtureRoot, dirName);
-            await fsp.mkdir(binDir, { recursive: true });
-            for (const f of files) await fsp.writeFile(path.join(binDir, f + ext), '@echo off\\n');
+          const binDir = path.join(fixtureRoot, 'path-six');
+          await fsp.mkdir(binDir, { recursive: true });
+          for (const f of ['codex', 'kimi', 'pi', 'qwen', 'aider', 'kilocode']) await fsp.writeFile(path.join(binDir, f + ext), '@echo off');
+          try {
             process.env.PATH = binDir;
             process.env.Path = binDir;
-            return detectInstalledClis();
-          };
-          try {
-            const primary = await runWithBin('path-primary', ['agent', 'gemini', 'kilocode']);
-            assert.equal(primary.some((c) => c.id === 'cursor-agent' || c.id === 'gemini'), false, 'removed CLIs are not detected');
-            assert.equal(primary.find((c) => c.id === 'kilo')?.command, 'kilocode');
-
-            const legacy = await runWithBin('path-legacy', ['kilo', 'cn']);
-            assert.equal(legacy.find((c) => c.id === 'kilo')?.command, 'kilo');
-            assert.equal(legacy.find((c) => c.id === 'continue')?.command, 'cn');
+            const found = await detectInstalledClis();
+            assert.deepEqual(found.map((c) => c.id).sort(), ['codex', 'kimi']);
           } finally {
             process.env.PATH = origPath;
             process.env.Path = origPathAlt;
@@ -2454,6 +2622,37 @@ try {
           setRendererLanguage('zh-CN');
         });
 
+        test('Custom review prompts cover the whole session, keep recent prompts within budget and append the focus', () => {
+          setRendererLanguage('zh-CN');
+          const since = new Date(2026, 11, 5, 8, 3).getTime();
+          const session = buildReviewPrompt({ taskTitle: 'A', summary: '最后一条', changedFiles: ['a.ts'], scope: 'session', sessionPrompts: ['先做登录', '再补测试\\n并修复'], sessionSince: since });
+          assert.equal(session.includes('git log --since="2026-12-05 08:03"'), true);
+          assert.equal(session.includes('1) 先做登录 2) 再补测试 并修复'), true);
+          assert.equal(session.includes('最后一条'), false, 'session prompts replace the single-summary context');
+          assert.equal(session.includes('\\n'), false);
+          const sessionPlain = buildReviewPrompt({ taskTitle: 'A', isGitRepo: false, scope: 'session', sessionPrompts: [], sessionSince: since });
+          assert.equal(sessionPlain.includes('2026-12-05 08:03'), true);
+          assert.equal(sessionPlain.includes('git '), false, 'non-Git session review must not ask for git commands');
+          // 没有会话起点时退回普通审核
+          assert.equal(buildReviewPrompt({ taskTitle: 'A', scope: 'session' }), buildReviewPrompt({ taskTitle: 'A' }));
+
+          const many = Array.from({ length: 30 }, (_, i) => 'p' + (i + 1) + ' ' + 'x'.repeat(100));
+          const listed = formatSessionPrompts(many);
+          assert.equal(listed.startsWith('（前 '), true);
+          assert.equal(listed.includes('30) p30'), true, 'latest prompt is always kept');
+          assert.equal(listed.includes('1) p1 '), false, 'oldest prompts are dropped first');
+          assert.equal(listed.length < 1400, true);
+          assert.equal(formatSessionPrompts(['  ', '']), '');
+
+          const focused = buildReviewPrompt({ taskTitle: 'A', focus: '  并发\\n与错误处理 ' });
+          assert.equal(focused.endsWith('本次审核请额外重点关注：并发 与错误处理'), true);
+          assert.equal(buildReviewPrompt({ taskTitle: 'A', focus: '' }), buildReviewPrompt({ taskTitle: 'A' }));
+          setRendererLanguage('en');
+          const enSession = buildReviewPrompt({ taskTitle: 'A', scope: 'session', sessionPrompts: ['do x'], sessionSince: since, focus: 'perf' });
+          assert.equal(enSession.includes('whole session') && enSession.includes('pay extra attention to: perf') && !enSession.includes('{'), true);
+          setRendererLanguage('zh-CN');
+        });
+
         test('Review and handoff prompts adapt to non-Git folders, handoff files and shared workspaces', () => {
           setRendererLanguage('zh-CN');
           const gitReview = buildReviewPrompt({ taskTitle: 'A', changedFiles: ['a.ts'] });
@@ -2481,7 +2680,8 @@ try {
 
           const at = new Date(2026, 11, 3, 8, 5);
           assert.equal(buildHandoffFilePath('Auth Refactor!', at), '.tmp/handoffs/20261203-0805-auth-refactor.md');
-          assert.equal(buildHandoffFilePath('登录重构', at), '.tmp/handoffs/20261203-0805-task.md');
+          assert.equal(buildHandoffFilePath('登录重构', at), '.tmp/handoffs/20261203-0805-登录重构.md', 'CJK titles keep their words');
+          assert.equal(buildHandoffFilePath('***', at), '.tmp/handoffs/20261203-0805-task.md');
           assert.equal(buildHandoffFilePath('x'.repeat(80), at).length <= '.tmp/handoffs/20261203-0805-'.length + 40 + 3, true);
 
           setRendererLanguage('en');
@@ -2490,6 +2690,139 @@ try {
           assert.equal(enPlain.includes(file), true);
           assert.equal(enPlain.includes('{'), false);
           setRendererLanguage('zh-CN');
+        });
+
+        test('Review and handoff context: Git failures stay unknown, worktree diffs, first prompt and total file count', () => {
+          setRendererLanguage('zh-CN');
+          // Git 状态：null 是已知非仓库；读取失败只有 notRepo 才算非仓库，其他失败不下结论
+          assert.equal(reviewGitContext(null).isGitRepo, false);
+          assert.equal(reviewGitContext(undefined).isGitRepo, undefined);
+          assert.equal(reviewGitContext({ ok: false, error: 'git: not found' }).isGitRepo, undefined);
+          assert.equal(reviewGitContext({ ok: false, error: 'x', notRepo: true }).isGitRepo, false);
+          const entries = Array.from({ length: 3 }, (_, i) => ({ path: 'f' + i + '.ts', indexStatus: ' ', worktreeStatus: 'M', status: 'modified' }));
+          const truncated = reviewGitContext({ ok: true, branch: 'main', entries, hasConflicts: false, truncated: true, totalCount: 1500 });
+          assert.deepEqual([truncated.isGitRepo, truncated.branch, truncated.changedFiles.length, truncated.changedCount], [true, 'main', 3, 1500]);
+          // 读取失败时提示词按 Git 仓库处理，不能告诉 Agent「不是 Git 仓库」
+          const unknownReview = buildReviewPrompt({ taskTitle: 'A', ...reviewGitContext({ ok: false, error: 'timeout' }) });
+          assert.equal(unknownReview.includes('不是 Git 仓库'), false);
+          assert.equal(unknownReview.includes('git diff'), true);
+          const unknownHandoff = buildHandoffPrompt({ taskTitle: 'A', ...reviewGitContext(undefined) });
+          assert.equal(unknownHandoff.includes('不是 Git 仓库'), false);
+          // 变更文件数取总数，而不是截断后的条数
+          const many = buildReviewPrompt({ taskTitle: 'A', changedFiles: Array.from({ length: 9 }, (_, i) => 'x' + i), changedCount: 1500 });
+          assert.equal(many.includes('等 1500 个文件'), true);
+
+          // 独立工作树：按相对原分支的全部提交审核，不只看 HEAD
+          const wt = buildReviewPrompt({ taskTitle: 'A', isGitRepo: true, worktreeBase: 'main' });
+          assert.equal(wt.includes('git diff main...HEAD') && wt.includes('git log main..HEAD'), true);
+          assert.equal(wt.includes('git show HEAD'), false);
+          assert.equal(buildReviewPrompt({ taskTitle: 'A', isGitRepo: false, worktreeBase: 'main' }).includes('git '), false, 'non-Git wins over worktree');
+
+          // 「整个会话」读不到指令：不再要求逐条核对指令
+          const since = new Date(2026, 11, 5, 8, 3).getTime();
+          const noPrompts = buildReviewPrompt({ taskTitle: 'A', scope: 'session', sessionPrompts: [], sessionSince: since });
+          assert.equal(noPrompts.includes('git log --since="2026-12-05 08:03"'), true);
+          assert.equal(noPrompts.includes('逐条核对'), false);
+          assert.equal(buildReviewPrompt({ taskTitle: 'A', scope: 'session', sessionPrompts: ['做登录'], sessionSince: since }).includes('逐条核对'), true);
+
+          // 最近一条指令与最初需求
+          const ctx = buildReviewPrompt({ taskTitle: 'A', summary: '继续', firstPrompt: '实现多账号登录' });
+          assert.equal(ctx.includes('最初需求：实现多账号登录') && ctx.includes('最近一条指令：继续'), true);
+          assert.equal(buildReviewPrompt({ taskTitle: 'A', summary: '同一句', firstPrompt: '同一句' }).includes('最初需求'), false);
+          assert.equal(firstSessionPrompt({ ok: true, prompts: [{ text: 'first' }, { text: 'last' }] }), 'first');
+          assert.equal(firstSessionPrompt({ ok: true, truncated: true, prompts: [{ text: 'mid' }, { text: 'last' }] }), null, 'truncated history has no real first prompt');
+          assert.equal(firstSessionPrompt({ ok: true, prompts: [{ text: 'only' }] }), null);
+          assert.equal(firstSessionPrompt({ ok: false, prompts: [], error: 'no-session' }), null);
+          assert.equal(firstSessionPrompt(null), null);
+
+          // 没有交接文件时不再让新会话去读整个 .tmp/handoffs/（可能是别的任务的旧文件）
+          for (const p of [buildHandoffPrompt({ taskTitle: 'A' }), buildHandoffPrompt({ taskTitle: 'A', isGitRepo: false }), buildHandoffPrompt({ taskTitle: 'A', handoffReason: 'quota' })]) {
+            assert.equal(p.includes('.tmp/handoffs'), false);
+          }
+          setRendererLanguage('en');
+          assert.equal(buildHandoffPrompt({ taskTitle: 'A' }).includes('.tmp/handoffs'), false);
+          assert.equal(buildReviewPrompt({ taskTitle: 'A', isGitRepo: true, worktreeBase: 'main' }).includes('git diff main...HEAD'), true);
+          setRendererLanguage('zh-CN');
+        });
+
+        test('Handoff note guard: busy source, approval prompts and unsent drafts block automatic typing', () => {
+          const idleScreen = ['╭───╮', '│ > │', '╰───╯', '  ? for shortcuts'];
+          assert.equal(handoffNoteBlocker('waiting', idleScreen, false), null);
+          assert.equal(handoffNoteBlocker('idle', idleScreen, false), null);
+          assert.equal(handoffNoteBlocker('running', idleScreen, false), 'busy');
+          assert.equal(handoffNoteBlocker('starting', idleScreen, false), 'busy');
+          assert.equal(handoffNoteBlocker('waiting', null, false), 'approval', 'no screen means we cannot rule out a prompt');
+          assert.equal(handoffNoteBlocker('waiting', idleScreen, true), 'draft');
+
+          const claude = ['Bash command', '  rm -rf dist', 'Do you want to proceed?', '❯ 1. Yes', '  2. Yes, and don\\'t ask again', '  3. No'];
+          const codex = ['Would you like to run the following command?', '$ npm test', '› 1. Yes, proceed', '  2. No, and tell Codex what to do differently', 'Press enter to confirm or esc to cancel'];
+          assert.equal(isCliApprovalPrompt(claude), true);
+          assert.equal(isCliApprovalPrompt(codex), true);
+          assert.equal(isCliApprovalPrompt(['Overwrite file? (y/n)']), true);
+          assert.equal(handoffNoteBlocker('waiting', claude, false), 'approval');
+          assert.equal(isCliApprovalPrompt(idleScreen), false);
+          assert.equal(isCliApprovalPrompt(['已完成登录页重构，测试全部通过。', '> ']), false);
+          // 只看末尾：很早以前出现过的确认框不算
+          assert.equal(isCliApprovalPrompt(['Do you want to proceed?', ...Array.from({ length: 20 }, (_, i) => 'output ' + i)]), false);
+
+          assert.equal(nextDraftState(false, 'h'), true);
+          assert.equal(nextDraftState(false, '你好'), true, 'IME commit');
+          assert.equal(nextDraftState(true, '\\r'), false, 'Enter submits');
+          assert.equal(nextDraftState(true, '\\x03'), false, 'Ctrl+C clears');
+          assert.equal(nextDraftState(true, '\\x15'), false, 'Ctrl+U clears');
+          assert.equal(nextDraftState(false, '\\x1b[200~pasted\\x1b[201~'), true, 'bracketed paste');
+          assert.equal(nextDraftState(false, '\\x1b\\r'), true, 'Shift+Enter newline');
+          assert.equal(nextDraftState(true, '\\x1b[A'), true, 'arrow keys keep state');
+          assert.equal(nextDraftState(false, '\\x1b[A'), false);
+          assert.equal(nextDraftState(true, '\\x7f'), true, 'backspace cannot prove the box is empty');
+          assert.equal(nextDraftState(false, ''), false);
+        });
+
+        test('Handoff files: ignored directory, unique names, path guards and stat', async () => {
+          const root = await fsp.mkdtemp(path.join(os.tmpdir(), 'oneai-handoff-'));
+          try {
+            const rel = '.tmp/handoffs/20261205-0900-登录重构.md';
+            const first = await prepareHandoffFile(root, rel);
+            assert.deepEqual(first, { ok: true, path: rel });
+            assert.equal(await fsp.readFile(path.join(root, '.tmp', 'handoffs', '.gitignore'), 'utf8'), '*\\n');
+            assert.equal(await statHandoffFile(root, rel), null, 'not written yet');
+            await fsp.writeFile(path.join(root, rel), '# notes\\n');
+            const stat = await statHandoffFile(root, rel);
+            assert.equal(stat?.size, 8);
+            // 同名文件已存在：换一个新名字，不会读到旧内容
+            assert.deepEqual(await prepareHandoffFile(root, rel), { ok: true, path: '.tmp/handoffs/20261205-0900-登录重构-2.md' });
+            // 已有的 .gitignore 不覆盖
+            await fsp.writeFile(path.join(root, '.tmp', 'handoffs', '.gitignore'), 'custom\\n');
+            await prepareHandoffFile(root, '.tmp/handoffs/a.md');
+            assert.equal(await fsp.readFile(path.join(root, '.tmp', 'handoffs', '.gitignore'), 'utf8'), 'custom\\n');
+
+            for (const bad of ['../x.md', '.tmp/handoffs/../../x.md', '.tmp/handoffs/a/b.md', '.tmp/other/x.md', '.tmp/handoffs/x.txt', 'C:/x.md', 42]) {
+              assert.equal((await prepareHandoffFile(root, bad)).ok, false, String(bad));
+              assert.equal(await statHandoffFile(root, bad), null, String(bad));
+            }
+            assert.equal((await prepareHandoffFile('relative', rel)).ok, false);
+            assert.equal((await prepareHandoffFile(path.join(root, 'missing'), rel)).ok, false);
+          } finally {
+            await fsp.rm(root, { recursive: true, force: true });
+          }
+        });
+
+        test('Git status failures report notRepo only when no .git exists above the directory', async () => {
+          const outside = await fsp.mkdtemp(path.join(os.tmpdir(), 'oneai-status-nogit-'));
+          try {
+            assert.equal(await hasGitMarker(outside), false);
+            const status = await readGitStatus(outside);
+            assert.equal(status.ok, false);
+            assert.equal(!status.ok && status.notRepo, true);
+            // 有 .git 但 git 读取失败（这里是损坏的 .git 文件）：不能当成非仓库
+            await fsp.writeFile(path.join(outside, '.git'), 'gitdir: ./missing-dir\\n');
+            assert.equal(await hasGitMarker(path.join(outside)), true);
+            const broken = await readGitStatus(outside);
+            assert.equal(broken.ok, false);
+            assert.equal(!broken.ok && broken.notRepo, undefined);
+          } finally {
+            await fsp.rm(outside, { recursive: true, force: true });
+          }
         });
 
         test('Quota relay recognises CLI usage-limit messages, exhausted quota and picks the best other account', () => {
@@ -2833,6 +3166,91 @@ try {
           }
         });
 
+        test('project workflows: type checks, video and writing templates, Remotion scaffold and detection', async () => {
+          assert.equal(isProjectWorkflow('video'), true);
+          assert.equal(isProjectWorkflow('Video'), false, 'types are case sensitive');
+          assert.equal(isProjectWorkflow(undefined), false);
+          assert.equal(effectiveWorkflow(undefined, null), 'code', 'no explicit type and nothing detected means a coding project');
+          assert.equal(effectiveWorkflow(undefined, 'video'), 'video', 'detection fills in when nothing was set');
+          assert.equal(effectiveWorkflow('code', 'video'), 'code', 'an explicit type wins over detection');
+          assert.equal(workflowTemplate('code'), null);
+          assert.equal(workflowTemplate(undefined), null);
+
+          // Remotion 识别：dependencies 或 devDependencies 里有 remotion / @remotion/cli；坏 JSON 与其他字段不算
+          assert.equal(hasRemotionDependency(JSON.stringify({ dependencies: { remotion: '^4.0.0', react: '18' } })), true);
+          assert.equal(hasRemotionDependency(JSON.stringify({ devDependencies: { '@remotion/cli': '4' } })), true);
+          assert.equal(hasRemotionDependency(JSON.stringify({ dependencies: { '@remotion/player': '4' } })), false, 'the player alone is not a Remotion video project');
+          assert.equal(hasRemotionDependency(JSON.stringify({ peerDependencies: { remotion: '4' } })), false);
+          assert.equal(hasRemotionDependency(JSON.stringify({ dependencies: ['remotion'] })), false);
+          assert.equal(hasRemotionDependency('{ not json'), false);
+          assert.equal(hasRemotionDependency('null'), false);
+          // create-video 的项目名规则
+          assert.equal(isRemotionProjectName('my-video_1.0'), true);
+          assert.equal(isRemotionProjectName('My Video'), false, 'spaces are rejected');
+          assert.equal(isRemotionProjectName('视频'), false, 'non-ASCII names are rejected');
+
+          const parentRoot = path.join(fixtureRoot, 'project-workflow-parent');
+          fs.mkdirSync(parentRoot, { recursive: true });
+          // 视频项目：专属 AGENTS.md 替代通用的，script.md、assets/、out/；README 等通用起始文件照常写入
+          const video = await createProjectDirectory({ parentDir: parentRoot, name: 'clip-one', initGit: false, starterFiles: ['agents', 'readme'], workflow: 'video' });
+          assert.equal(video.ok, true);
+          assert.deepEqual(video.createdFiles, ['assets/', 'out/', 'AGENTS.md', 'script.md', 'README.md']);
+          assert.match(fs.readFileSync(path.join(video.path!, 'AGENTS.md'), 'utf8'), /video project/, 'the video AGENTS.md replaces the generic one');
+          assert.match(fs.readFileSync(path.join(video.path!, 'script.md'), 'utf8'), /^# clip-one: script/);
+          assert.equal(fs.statSync(path.join(video.path!, 'out')).isDirectory(), true);
+          // 写作项目
+          const writing = await createProjectDirectory({ parentDir: parentRoot, name: 'essay-one', initGit: false, workflow: 'writing' });
+          assert.deepEqual(writing.createdFiles, ['drafts/', 'final/', 'assets/', 'AGENTS.md', 'ideas.md']);
+          assert.match(fs.readFileSync(path.join(writing.path!, 'AGENTS.md'), 'utf8'), /Do not invent facts/);
+          // 未知类型当作编程项目，不写专属文件
+          const bogus = await createProjectDirectory({ parentDir: parentRoot, name: 'plain-one', initGit: false, workflow: 'podcast' });
+          assert.equal(bogus.ok, true);
+          assert.deepEqual(fs.readdirSync(bogus.path!), []);
+
+          // 脚手架：只建空目录，不写起始文件、不 git init；只对视频项目生效
+          let gitRuns = 0;
+          const scaffold = await createProjectDirectory(
+            { parentDir: parentRoot, name: 'remotion-one', initGit: true, starterFiles: ['readme'], workflow: 'video', scaffold: true },
+            async () => { gitRuns += 1; },
+          );
+          assert.equal(scaffold.ok, true);
+          assert.equal(scaffold.scaffold, true);
+          assert.equal(gitRuns, 0, 'create-video handles Git itself');
+          assert.deepEqual(fs.readdirSync(scaffold.path!), [], 'create-video needs an empty folder');
+          const badName = await createProjectDirectory({ parentDir: parentRoot, name: 'My Clip', workflow: 'video', scaffold: true });
+          assert.equal(badName.ok, false);
+          assert.match(badName.error || '', /Remotion/);
+          assert.equal(fs.existsSync(path.join(parentRoot, 'My Clip')), false, 'a rejected scaffold name creates nothing');
+          const writingScaffold = await createProjectDirectory({ parentDir: parentRoot, name: 'essay two', workflow: 'writing', scaffold: true });
+          assert.equal(writingScaffold.ok, true, 'scaffold is ignored outside video projects');
+          assert.equal(writingScaffold.scaffold, undefined);
+          assert.ok(fs.readdirSync(writingScaffold.path!).includes('ideas.md'));
+
+          // 自动识别：只认项目根目录 package.json 里的 Remotion 依赖；读不到、太大或坏 JSON 时为 null
+          fs.writeFileSync(path.join(scaffold.path!, 'package.json'), JSON.stringify({ dependencies: { remotion: '4' } }));
+          assert.equal(await detectProjectWorkflow(scaffold.path), 'video');
+          fs.writeFileSync(path.join(bogus.path!, 'package.json'), '{ broken');
+          assert.equal(await detectProjectWorkflow(bogus.path), null);
+          assert.equal(await detectProjectWorkflow(video.path), null, 'no package.json');
+          assert.equal(await detectProjectWorkflow(path.join(parentRoot, 'missing')), null);
+          assert.equal(await detectProjectWorkflow(''), null);
+          assert.equal(await detectProjectWorkflow(42), null);
+          const huge = path.join(parentRoot, 'huge-one');
+          fs.mkdirSync(huge);
+          fs.writeFileSync(path.join(huge, 'package.json'), JSON.stringify({ dependencies: { remotion: '4' }, pad: 'x'.repeat(600 * 1024) }));
+          assert.equal(await detectProjectWorkflow(huge), null, 'oversized package.json is not read');
+
+          // 侧栏文件夹：设置类型、保存后只恢复合法值
+          const folders = [{ path: 'D:/a', isExpanded: true }, { path: 'D:/b', isExpanded: false, pinned: true }];
+          const typed = setFolderWorkflow(folders, 'd:/A', 'writing');
+          assert.equal(typed[0].workflow, 'writing');
+          assert.equal(typed[1], folders[1], 'other folders are untouched');
+          assert.equal(setFolderWorkflow(folders, 'D:/missing', 'video'), folders);
+          const restored = normalizeFolderState({ tasks: [], folders: [{ path: 'D:/a', isExpanded: true, workflow: 'video' }, { path: 'D:/b', isExpanded: true, workflow: 'podcast' }] }, 'D:/a');
+          assert.equal(restored.folders.find((item) => item.path === 'D:/a').workflow, 'video');
+          assert.ok(!('workflow' in restored.folders.find((item) => item.path === 'D:/b')), 'unknown saved types are dropped');
+        });
+
         test('project-create validates names, creates directories, handles git init and existing folders', async () => {
           setLanguage('zh-CN');
           const parentRoot = path.join(fixtureRoot, 'project-create-parent');
@@ -3006,37 +3424,13 @@ try {
           assert.equal(await readSqliteTable(path.join(fixtureRoot, 'missing.db'), ['items']), null);
         });
 
-        test('session-history lists Pi, Antigravity CLI and OpenCode sessions with proper filtering and resume commands', async () => {
-          // 1. Pi JSONL sessions (custom session_info name, user prompt fallback, empty session filtered out)
-          const piRoot = path.join(fixtureRoot, 'pi-sessions');
-          const piSub = path.join(piRoot, '--D--Demo--');
-          await fsp.mkdir(piSub, { recursive: true });
-          const piNormal = path.join(piSub, '2026-12-01_11111111-1111-1111-1111-111111111111.jsonl');
-          const piRenamed = path.join(piSub, '2026-12-02_22222222-2222-2222-2222-222222222222.jsonl');
-          const piEmpty = path.join(piSub, '2026-12-02_33333333-3333-3333-3333-333333333333.jsonl');
-          await fsp.writeFile(piNormal, [
-            JSON.stringify({ type: 'session', version: 3, id: '11111111-1111-1111-1111-111111111111', cwd: 'D:/Demo/App' }),
-            JSON.stringify({ type: 'message', message: { role: 'user', content: [{ type: 'text', text: '排查 Pi 历史读取' }] } }),
-          ].join('\\n'));
-          await fsp.writeFile(piRenamed, [
-            JSON.stringify({ type: 'session', version: 3, id: '22222222-2222-2222-2222-222222222222', cwd: 'D:/Demo/App' }),
-            JSON.stringify({ type: 'message', message: { role: 'user', content: 'first prompt' } }),
-            JSON.stringify({ type: 'session_info', name: 'Renamed Pi Task' }),
-          ].join('\\n'));
-          await fsp.writeFile(piEmpty, JSON.stringify({ type: 'session', version: 3, id: '33333333-3333-3333-3333-333333333333', cwd: 'D:/Demo/App' }) + '\\n');
-          const piList = await listPiSessions(piRoot);
-          assert.equal(piList.length, 2);
-          const piById = new Map(piList.map((item) => [item.id, item]));
-          assert.equal(piById.get('11111111-1111-1111-1111-111111111111')?.title, '排查 Pi 历史读取');
-          assert.equal(piById.get('11111111-1111-1111-1111-111111111111')?.command, 'pi --session 11111111-1111-1111-1111-111111111111');
-          assert.equal(piById.get('22222222-2222-2222-2222-222222222222')?.title, 'Renamed Pi Task');
-
+        test('session-history lists Antigravity CLI and OpenCode sessions with proper filtering and resume commands', async () => {
           const sqliteMod = (() => {
             try { return require('node:sqlite'); } catch { return null; }
           })();
           if (!sqliteMod?.DatabaseSync) return;
 
-          // 2. Antigravity CLI conversation_summaries.db (only conversations/*.db count as live sessions; leftover brain/<id> dirs after clean are ignored)
+          // 1. Antigravity CLI conversation_summaries.db (only conversations/*.db count as live sessions; leftover brain/<id> dirs after clean are ignored)
           const agyRoot = path.join(fixtureRoot, 'agy-home');
           await fsp.mkdir(path.join(agyRoot, 'conversations'), { recursive: true });
           await fsp.mkdir(path.join(agyRoot, 'brain', 'agy-cli-1'), { recursive: true });
@@ -3122,7 +3516,7 @@ try {
             agyDb.close();
           }
 
-          // 3. OpenCode opencode.db (session_v2 + WAL, filtering child & archived sessions)
+          // 2. OpenCode opencode.db (session_v2 + WAL, filtering child & archived sessions)
           const ocDbPath = path.join(fixtureRoot, 'opencode.db');
           const ocDb = new sqliteMod.DatabaseSync(ocDbPath);
           ocDb.exec(\`
@@ -4017,6 +4411,120 @@ try {
           assert.deepEqual(mdEntry?.markdownStats, { words: 422, minutes: 2 });
           assert.equal(hiddenEntry?.markdownStats, undefined);
           assert.equal(txtEntry?.markdownStats, undefined);
+        });
+        test('cjkTypography detects, fixes, skips regions, preserves CRLF, stays idempotent, honors limit, and meets 1MB perf budget', () => {
+          assert.deepEqual(findTypographyIssues(''), []);
+          assert.equal(fixTypography(''), '');
+
+          // Rule 1: cjk-latin-space
+          assert.deepEqual(findTypographyIssues('用Claude写作'), [
+            { rule: 'cjk-latin-space', line: 1, column: 1, length: 0, original: '', replacement: ' ' },
+            { rule: 'cjk-latin-space', line: 1, column: 7, length: 0, original: '', replacement: ' ' },
+          ]);
+          assert.equal(fixTypography('用Claude写作'), '用 Claude 写作');
+          assert.equal(fixTypography('第3章'), '第 3 章');
+
+          // Rule 2: fullwidth-punct
+          assert.deepEqual(findTypographyIssues('你好, 世界;测试:看!吗?'), [
+            { rule: 'fullwidth-punct', line: 1, column: 2, length: 2, original: ', ', replacement: '，' },
+            { rule: 'fullwidth-punct', line: 1, column: 6, length: 1, original: ';', replacement: '；' },
+            { rule: 'fullwidth-punct', line: 1, column: 9, length: 1, original: ':', replacement: '：' },
+            { rule: 'fullwidth-punct', line: 1, column: 11, length: 1, original: '!', replacement: '！' },
+            { rule: 'fullwidth-punct', line: 1, column: 13, length: 1, original: '?', replacement: '？' },
+          ]);
+          assert.equal(fixTypography('你好, 世界;测试:看!吗?'), '你好，世界；测试：看！吗？');
+          assert.equal(fixTypography('你好.'), '你好。');
+          assert.equal(fixTypography('你好. 世界'), '你好。世界');
+          assert.equal(fixTypography('你好.世界'), '你好。世界');
+          assert.equal(fixTypography('你好 (世界) 吗'), '你好（世界）吗');
+
+          // Rule 3: dash
+          assert.deepEqual(findTypographyIssues('甲——乙—丙––丁–戊'), [
+            { rule: 'dash', line: 1, column: 1, length: 2, original: '——', replacement: '--' },
+            { rule: 'dash', line: 1, column: 4, length: 1, original: '—', replacement: '--' },
+            { rule: 'dash', line: 1, column: 6, length: 2, original: '––', replacement: '--' },
+          ]);
+          assert.equal(fixTypography('甲——乙—丙––丁–戊'), '甲--乙--丙--丁–戊');
+
+          // Rule 4: space-around-fullwidth (keeps line-leading indent and line-trailing spaces)
+          assert.deepEqual(findTypographyIssues('你好 ， 世界'), [
+            { rule: 'space-around-fullwidth', line: 1, column: 2, length: 1, original: ' ', replacement: '' },
+            { rule: 'space-around-fullwidth', line: 1, column: 4, length: 1, original: ' ', replacement: '' },
+          ]);
+          assert.equal(fixTypography('  （一） 标题  \\n  「引用」  '), '  （一）标题  \\n  「引用」  ');
+
+          // Negative cases
+          const englishSample = 'Hello, world! v1.0 foo(bar) a, b 中文... 中文.md 用(Claude)写作';
+          assert.deepEqual(findTypographyIssues(englishSample), []);
+          assert.equal(fixTypography(englishSample), englishSample);
+
+          // Markdown syntax: image "![" keeps its "!", spaces after list / quote / heading / task markers are kept
+          const mdSyntax = ['如下图![示意](a.png)', '- 「引用」', '> （注）说明', '1. 《书名》', '## 「标题」', '- [ ] 「待办」', '  * > 「嵌套」', '正文 「中间」'];
+          assert.equal(fixTypography(mdSyntax.join('\\n')), [...mdSyntax.slice(0, -1), '正文「中间」'].join('\\n'));
+
+          // Skipped regions
+          const skippedDoc = [
+            '---',
+            'title: 中文English, test——dash',
+            '---',
+            '\`\`\`ts',
+            'const x = "中文English, test——dash";',
+            '\`\`\`',
+            '~~~md',
+            '中文English',
+            '~~~',
+            '行内 \`中文English\` 与 \`\`中文English \`inner\` \`\`, 网址 http://example.com/中文English 与 https://example.com/中文English(1)',
+            '链接 [用Claude写作](https://example.com/中文English) 与图片 ![用Claude写作](img/中文English.png)',
+            '标签 <span data-x="中文English">用Claude写作</span> <!-- 中文English -->',
+          ].join('\\n');
+          const expectedSkippedDoc = [
+            '---',
+            'title: 中文English, test——dash',
+            '---',
+            '\`\`\`ts',
+            'const x = "中文English, test——dash";',
+            '\`\`\`',
+            '~~~md',
+            '中文English',
+            '~~~',
+            '行内 \`中文English\` 与 \`\`中文English \`inner\` \`\`, 网址 http://example.com/中文English 与 https://example.com/中文English(1)',
+            '链接 [用 Claude 写作](https://example.com/中文English) 与图片 ![用 Claude 写作](img/中文English.png)',
+            '标签 <span data-x="中文English">用 Claude 写作</span> <!-- 中文English -->',
+          ].join('\\n');
+          assert.equal(fixTypography(skippedDoc), expectedSkippedDoc);
+
+          // CRLF preservation & line/column tracking
+          const crlfInput = '第一行用Claude\\r\\n第二行你好, 世界\\r\\n';
+          const crlfIssues = findTypographyIssues(crlfInput);
+          assert.deepEqual(crlfIssues, [
+            { rule: 'cjk-latin-space', line: 1, column: 4, length: 0, original: '', replacement: ' ' },
+            { rule: 'fullwidth-punct', line: 2, column: 5, length: 2, original: ', ', replacement: '，' },
+          ]);
+          assert.equal(fixTypography(crlfInput), '第一行用 Claude\\r\\n第二行你好，世界\\r\\n');
+
+          // Idempotence on combined rules
+          const mixed = '用Claude写作, 并测试 (第3章) ——「全部通过」!  \\r\\n  （保留缩进） 与空格  ';
+          const fixedOnce = fixTypography(mixed);
+          const fixedTwice = fixTypography(fixedOnce);
+          assert.equal(fixedTwice, fixedOnce);
+          assert.deepEqual(findTypographyIssues(fixedOnce), []);
+
+          // Limit truncation vs full fix
+          const many = '用A'.repeat(600);
+          assert.equal(findTypographyIssues(many).length, 500);
+          assert.equal(findTypographyIssues(many, 10).length, 10);
+          assert.equal(findTypographyIssues(many, 0).length, 0);
+          assert.deepEqual(findTypographyIssues(fixTypography(many)), []);
+
+          // Performance: 1 MB mixed text within 200 ms
+          const chunk = '第1章用Claude写作, 测试 (例子) ——「正常」. \`跳过English\` https://a.com/中文English\\n';
+          const bigText = chunk.repeat(Math.ceil((1024 * 1024) / chunk.length));
+          const t0 = performance.now();
+          const bigFixed = fixTypography(bigText);
+          const elapsedMs = performance.now() - t0;
+          assert.ok(bigText.length >= 1024 * 1024);
+          assert.ok(bigFixed.length > bigText.length);
+          assert.ok(elapsedMs < 200, \`1 MB fixTypography took \${elapsedMs.toFixed(1)} ms (>= 200 ms)\`);
         });
       `,
     },

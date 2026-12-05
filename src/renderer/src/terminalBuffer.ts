@@ -17,6 +17,15 @@ export function readTerminalText(term: Terminal): string {
   return lines.join('\n');
 }
 
+/** 读取终端当前屏幕（不含回滚区）的每一行文字。只读 rows 行，开销与回滚区长度无关，供「运行中」总览预览。 */
+export function readScreenLines(term: Terminal): string[] {
+  const buf = term.buffer.active;
+  const lines: string[] = [];
+  const end = Math.min(buf.length, buf.baseY + term.rows);
+  for (let y = buf.baseY; y < end; y++) lines.push(buf.getLine(y)?.translateToString(true) ?? '');
+  return lines;
+}
+
 export interface LogicalLine {
   text: string;
   /** text 中每个 UTF-16 单元对应的终端单元格：1 起始的列、行号和占用列数（中文为 2） */

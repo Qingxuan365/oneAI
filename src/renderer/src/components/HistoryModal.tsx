@@ -1,10 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Check, Copy, CornerDownLeft, FolderOpen, GitBranch, History, Search, Trash2 } from 'lucide-react';
+import { Check, Copy, CornerDownLeft, FolderOpen, GitBranch, Hash, History, Search, Trash2 } from 'lucide-react';
 import { BrandIcon } from './BrandIcon';
 import { Modal } from './Modal';
 import { HistoryEntry } from '../types';
 import { folderKey, folderName, historySessionKey } from '../workspaceState';
 import { formatAgo } from '../taskSummary';
+import { dayGroup, formatTime, highlight } from './historyText';
 import { t } from '../i18n';
 
 const CLI_LABELS: Record<string, string> = {
@@ -12,35 +13,12 @@ const CLI_LABELS: Record<string, string> = {
   codex: 'Codex',
   kimi: 'Kimi Code',
   agy: 'Antigravity',
-  pi: 'Pi',
   opencode: 'OpenCode',
 };
 
 const cliLabel = (cliId: string) => CLI_LABELS[cliId] ?? cliId;
 
 const entryKey = (entry: HistoryEntry) => historySessionKey(entry.cliId, entry.accountId, entry.id);
-
-function formatTime(timestamp: number): string {
-  const date = new Date(timestamp);
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
-}
-
-/** 按本地日期分段：今天 / 昨天 / 更早 */
-function dayGroup(timestamp: number): '今天' | '昨天' | '更早' {
-  const startOfToday = new Date().setHours(0, 0, 0, 0);
-  if (timestamp >= startOfToday) return '今天';
-  if (timestamp >= startOfToday - 86_400_000) return '昨天';
-  return '更早';
-}
-
-/** 标题里高亮搜索关键词（多个关键词按空白拆分，忽略大小写） */
-function highlight(text: string, keywords: string[]): React.ReactNode {
-  if (keywords.length === 0) return text;
-  const pattern = new RegExp(`(${keywords.map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})`, 'gi');
-  const parts = text.split(pattern);
-  return parts.map((part, index) => (index % 2 === 1 ? <mark key={index} className="history-mark">{part}</mark> : part));
-}
 
 interface HistoryModalProps {
   isOpen: boolean;
@@ -163,10 +141,11 @@ export const HistoryModal: React.FC<HistoryModalProps> = ({ isOpen, onClose, onR
     }
   };
 
-  const copyCommand = async (entry: HistoryEntry) => {
+  // 复制恢复命令或会话 ID：copiedKey 带上类型前缀，两个按钮各自显示「已复制」
+  const copyText = async (entry: HistoryEntry, kind: 'command' | 'session') => {
     try {
-      await navigator.clipboard.writeText(entry.command);
-      const key = entryKey(entry);
+      await navigator.clipboard.writeText(kind === 'command' ? entry.command : entry.id);
+      const key = `${kind}:${entryKey(entry)}`;
       setCopiedKey(key);
       window.setTimeout(() => setCopiedKey((current) => (current === key ? null : current)), 1500);
     } catch {
@@ -347,12 +326,12 @@ export const HistoryModal: React.FC<HistoryModalProps> = ({ isOpen, onClose, onR
                 <span className="mr-1.5 flex shrink-0 items-center opacity-0 transition-opacity focus-within:opacity-100 group-hover/row:opacity-100">
                   <button
                     type="button"
-                    onClick={() => void copyCommand(entry)}
+                    onClick={() => void copyText(entry, 'command')}
                     aria-label={t('复制恢复命令')}
-                    title={copiedKey === key ? t('已复制') : t('复制恢复命令')}
+                    title={copiedKey === `command:${key}` ? t('已复制') : t('复制恢复命令')}
                     className="icon-btn"
                   >
-                    {copiedKey === key ? <Check size={14} className="text-success" /> : <Copy size={14} />}
+                    {copiedKey === `command:${key}` ? <Check size={14} className="text-success" /> : <Copy size={14} />}
                   </button>
                   <button
                     type="button"
@@ -363,6 +342,16 @@ export const HistoryModal: React.FC<HistoryModalProps> = ({ isOpen, onClose, onR
                     className="icon-btn enabled:hover:text-danger"
                   >
                     <Trash2 size={14} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void copyText(entry, 'session')}
+                    aria-label={t('复制会话 ID')}
+                    title={copiedKey === `session:${key}` ? t('已复制') : t('复制会话 ID')}
+                    className="icon-btn"
+                    data-history-copy-session
+                  >
+                    {copiedKey === `session:${key}` ? <Check size={14} className="text-success" /> : <Hash size={14} />}
                   </button>
                 </span>
               )}

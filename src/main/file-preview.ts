@@ -203,7 +203,8 @@ export async function openPreviewExternally(cwd: string, candidate: string): Pro
   return (await shell.openPath(file.target)) === '';
 }
 
-export async function readPreview(cwd: string, candidate: string): Promise<FilePreviewResult> {
+/** gitChanges 为 false 时不计算 Git 修改标记（如视频旁的字幕只取内容，省掉一次 git 子进程） */
+export async function readPreview(cwd: string, candidate: string, gitChanges = true): Promise<FilePreviewResult> {
   const target = await resolveInside(cwd, candidate);
   if (!target) return { kind: 'error', path: String(candidate), message: t('文件不存在，或不在当前任务工作目录内') };
   try {
@@ -242,7 +243,7 @@ export async function readPreview(cwd: string, candidate: string): Promise<FileP
     if (buffer.subarray(0, 8192).includes(0)) return { kind: 'binary', path: target, size };
     const content = buffer.toString('utf8');
     const totalLines = content.length === 0 ? 1 : content.replace(/\r\n?/g, '\n').split('\n').length;
-    const changes = await readPreviewFileChanges(target, totalLines);
+    const changes = gitChanges ? await readPreviewFileChanges(target, totalLines) : undefined;
     // HTML 额外提供沙箱页面地址：只开放任务工作目录，渲染进程可切换「页面 / 源码」
     const root = isHtmlFile(target) || isMarkdownFile(target) ? await safeRealpath(path.resolve(String(cwd || ''))) : null;
     const pageUrl = root ? grantHtmlPreview(root, target) : null;
@@ -298,7 +299,8 @@ export function setupFilePreview() {
     return Promise.all(list.map((item) => resolveWithRoots(root, pasteDir, String(item))));
   });
   ipcMain.handle('preview:allow-dropped', (_event, paths: unknown) => allowPreviewFilePaths(paths));
-  ipcMain.handle('preview:read', (_event, cwd: string, filePath: string) => readPreview(cwd, filePath));
+  ipcMain.handle('preview:read', (_event, cwd: string, filePath: string, options?: { gitChanges?: boolean }) =>
+    readPreview(cwd, filePath, options?.gitChanges !== false));
   ipcMain.handle('preview:sheet', async (_event, cwd: string, filePath: string, index: number) => {
     const file = await statInside(cwd, filePath);
     if (!file || officeKindOf(file.target) !== 'workbook' || file.size > MAX_WORKBOOK_FILE_BYTES) return null;

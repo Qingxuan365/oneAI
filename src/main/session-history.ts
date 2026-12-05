@@ -34,7 +34,6 @@ const DEFAULT_DELETE_ROOTS = [
   path.join(home, '.codex', 'sessions'),
   path.join(home, '.codex', 'archived_sessions'),
   path.join(home, '.kimi-code', 'sessions'),
-  path.join(home, '.pi', 'agent', 'sessions'),
 ];
 let dynamicDeleteRoots: string[] = [...DEFAULT_DELETE_ROOTS];
 
@@ -43,7 +42,6 @@ const claudeCache = new Map<string, { sig: string; base: Omit<HistoryEntry, 'acc
 const codexMetaCache = new Map<string, { sig: string; meta: { id: string; cwd: string; prompt?: string } | null }>();
 const codexIndexCache = new Map<string, { sig: string; names: Map<string, string> }>();
 const kimiCache = new Map<string, { sig: string; base: Omit<HistoryEntry, 'accountId' | 'accountName'> | null; targets?: string[] }>();
-const piCache = new Map<string, { sig: string; base: Omit<HistoryEntry, 'accountId' | 'accountName'> | null; targets?: string[] }>();
 const agyHistoryWorkspaceCache = new Map<string, { sig: string; workspaces: Map<string, string> }>();
 const agyDbCache = new Map<string, { sig: string; entries: HistoryEntry[] }>();
 const opencodeDbCache = new Map<string, { sig: string; entries: HistoryEntry[] }>();
@@ -371,19 +369,6 @@ function normalizeCwd(raw: string): string {
   return process.platform === 'win32' ? trimmed.replace(/\//g, '\\') : trimmed;
 }
 
-function extractTextFromContent(content: unknown): string {
-  if (typeof content === 'string') return content.trim();
-  if (Array.isArray(content)) {
-    for (const part of content) {
-      if (part && typeof part === 'object' && (part as { type?: unknown }).type === 'text' && typeof (part as { text?: unknown }).text === 'string') {
-        const text = (part as { text: string }).text.trim();
-        if (text) return text;
-      }
-    }
-  }
-  return '';
-}
-
 function parseIsoTimestamp(raw: unknown): number {
   if (typeof raw === 'number' && Number.isFinite(raw)) {
     if (raw <= 0) return 0;
@@ -424,88 +409,6 @@ function workspaceUriToPath(raw: unknown): string {
     }
   }
   return normalizeCwd(candidate);
-}
-
-// Pi：~/.pi/agent/sessions/<encoded-cwd>/<timestamp>_<uuid>.jsonl
-export async function listPiSessions(sessionsRoot = path.join(home, '.pi', 'agent', 'sessions')): Promise<HistoryEntry[]> {
-  const files = await listFiles(sessionsRoot, (name) => name.endsWith('.jsonl'), 2);
-  const result = await Promise.all((await newest(files)).map(async ({ file, mtime, size }): Promise<HistoryEntry | null> => {
-    const sig = `${mtime}:${size}`;
-    const hit = piCache.get(file);
-    if (hit && hit.sig === sig) {
-      setBoundedMap(piCache, file, hit, MAX_HISTORY_CACHE);
-      if (!hit.base) return null;
-      if (hit.targets) recordDeleteTarget(targetKey('pi', hit.base.id), hit.targets);
-      return { ...hit.base };
-    }
-    try {
-      const head = await readSlice(file, 'head', 64 * 1024);
-      const headLines = head.split('\n');
-      let id = '';
-      let cwd = '';
-      let customName = '';
-      let firstUserText = '';
-
-      for (const line of headLines) {
-        if (!line) continue;
-        try {
-          const item = JSON.parse(line);
-          if (!id && item?.type === 'session') {
-            if (typeof item.id === 'string') id = item.id.trim();
-            if (typeof item.cwd === 'string') cwd = normalizeCwd(item.cwd);
-          } else if (item?.type === 'session_info' && typeof item.name === 'string' && item.name.trim()) {
-            customName = item.name.trim();
-          } else if (!firstUserText && item?.type === 'message' && item.message?.role === 'user') {
-            const text = extractTextFromContent(item.message.content);
-            if (text) firstUserText = text;
-          }
-        } catch { /* 行被截断则跳过 */ }
-      }
-
-      if (!id || !SAFE_ID.test(id) || !cwd) {
-        setBoundedMap(piCache, file, { sig, base: null }, MAX_HISTORY_CACHE);
-        return null;
-      }
-
-      // 大文件尾部可能追加了重命名后的 session_info
-      if (size > 64 * 1024) {
-        const tail = await readSlice(file, 'tail', 32 * 1024);
-        if (tail.includes('"session_info"')) {
-          for (const line of tail.split('\n')) {
-            if (!line.includes('"session_info"')) continue;
-            try {
-              const item = JSON.parse(line);
-              if (item?.type === 'session_info' && typeof item.name === 'string' && item.name.trim()) {
-                customName = item.name.trim();
-              }
-            } catch { /* 行被截断则跳过 */ }
-          }
-        }
-      }
-
-      const title = customName || firstUserText;
-      if (!title) {
-        setBoundedMap(piCache, file, { sig, base: null }, MAX_HISTORY_CACHE);
-        return null;
-      }
-
-      const targets = [file];
-      recordDeleteTarget(targetKey('pi', id), targets);
-      const base: Omit<HistoryEntry, 'accountId' | 'accountName'> = {
-        id,
-        cliId: 'pi',
-        title: clip(title),
-        cwd,
-        updatedAt: mtime,
-        command: `pi --session ${id}`,
-      };
-      setBoundedMap(piCache, file, { sig, base, targets }, MAX_HISTORY_CACHE);
-      return { ...base };
-    } catch {
-      return null;
-    }
-  }));
-  return result.filter((item): item is HistoryEntry => item !== null);
 }
 
 async function readAgyHistoryWorkspaces(root: string): Promise<Map<string, string>> {
@@ -775,7 +678,6 @@ export async function deleteSessionHistory(
         claudeCache.delete(target);
         codexMetaCache.delete(target);
         kimiCache.delete(path.join(target, 'state.json'));
-        piCache.delete(target);
       }
       deleteTargets.delete(key);
       deleted++;
@@ -848,7 +750,6 @@ export async function listSessionHistory(accounts: HistoryAccountRef[] = []): Pr
     ...codexScopes.map((scope) => listCodexScope(scope)),
     ...kimiScopes.map((scope) => listKimiScope(scope)),
     listAgySessions(),
-    listPiSessions(),
     listOpencodeSessions(),
   ]);
   return all.flat().sort((a, b) => b.updatedAt - a.updatedAt);

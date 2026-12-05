@@ -180,7 +180,7 @@ export const DashboardView: React.FC<DashboardViewProps> = React.memo(({
             <div className="flex items-start gap-2 rounded-xl border border-line/70 bg-surface/40 px-3.5 py-2.5 text-2xs leading-relaxed text-fg-faint">
               <Info size={13} className="mt-0.5 shrink-0 text-fg-subtle" aria-hidden="true" />
               <p>
-                {t('汇总本机 Claude Code、Codex、Antigravity 与 Pi 的历史会话记录；API 等值成本按公开费率对已收录模型估算（Pi 优先采用日志原生费用），内部模型与未定价模型记为「未定价」并计入价格覆盖率，仅供参考而非实际账单。')}
+                {t('汇总本机 Claude Code、Codex 与 Antigravity 的历史会话记录；API 等值成本按公开费率对已收录模型估算，内部模型与未定价模型记为「未定价」并计入价格覆盖率，仅供参考而非实际账单。')}
               </p>
             </div>
           </>

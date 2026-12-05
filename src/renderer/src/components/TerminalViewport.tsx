@@ -7,12 +7,13 @@ import { ArrowDown, ArrowUp } from 'lucide-react';
 import '@xterm/xterm/css/xterm.css';
 import { RestartSessionOptions, TaskSession, ThemeId } from '../types';
 import { TerminalSearchBar } from './TerminalSearchBar';
+import { QueuedPromptGateBar } from './QueuedPromptGateBar';
 import { t } from '../i18n';
 import { isTerminalProtocolReply } from '../taskStatus';
 import { extractPathMatches, PathMatchItem, quoteTerminalPath } from '../../../shared/paths';
-import { resizePty, writePty, type QueuedPromptBlockReason, type TerminalInstance } from '../terminalSession';
+import { nextDraftState, resizePty, writePty, type QueuedPromptBlockReason, type TerminalInstance } from '../terminalSession';
 import { animateScrollToBottom, animateScrollToTop, hasContentAbove, playBottomBounce, playTopBounce } from '../terminalScrollTop';
-import { disposeTerminalSafely, getLogicalLine, matchToLinkRange, readTerminalText, sanitizeTerminalData, type LogicalLine } from '../terminalBuffer';
+import { disposeTerminalSafely, getLogicalLine, matchToLinkRange, readScreenLines, readTerminalText, sanitizeTerminalData, type LogicalLine } from '../terminalBuffer';
 import { attachImeAnchor, findDrawnCursorAnchor, IME_ANCHOR_FINDERS } from '../terminalImeAnchor';
 import { resolveXtermTheme } from '../terminalThemes';
 import { useTerminalSearch } from '../hooks/useTerminalSearch';
@@ -30,11 +31,21 @@ export interface TerminalViewportRef {
   insertTextToActiveTerminal: (text: string) => boolean;
   /** 把文字粘贴到指定任务的终端（不切换任务），返回是否写入 */
   insertTextToTerminal: (taskId: string, text: string) => boolean;
+  /** 粘贴文件预览生成的提示词：终端开启括号粘贴时用多行版本，否则用单行版本（避免普通 shell 逐行执行） */
+  insertPromptToTerminal: (taskId: string, prompt: { multiline: string; singleLine: string }) => boolean;
   runCommandInActiveTerminal: (taskId: string, command: string) => Promise<boolean>;
   /** 新任务就绪后自动投递提示词；gate 未完成前只等待不发送（如交接时等原会话写好交接文件） */
   queuePromptOnReady: (taskId: string, prompt: string, options?: { gate?: Promise<unknown>; raw?: boolean }) => void;
+  /** 提前放行排队提示词的 gate（不再等交接文件） */
+  releasePromptGate: (taskId: string) => void;
+  /** 排队提示词是否还在等 gate；gate 的轮询据此在任务关闭或提前放行后停止 */
+  isPromptGated: (taskId: string) => boolean;
   /** 立即把单行提示词投递到指定任务的终端并回车，返回是否写入成功 */
   sendPromptToTask: (taskId: string, prompt: string) => Promise<boolean>;
+  /** 用户输入后输入框里是否可能还有未发送的内容（自动投递前的保护） */
+  hasUnsentInput: (taskId: string) => boolean;
+  /** 读取指定任务终端当前屏幕的文字；终端还没创建（任务从未打开过）时返回 null，不会为此创建实例 */
+  readScreenSnapshot: (taskId: string) => string[] | null;
 }
 
 export type { QueuedPromptBlockReason } from '../terminalSession';
@@ -196,7 +207,7 @@ export const TerminalViewport = React.memo(forwardRef<TerminalViewportRef, Termi
   tasksRef.current = tasks;
   const activeTaskIdRef = useRef(activeTaskId);
   activeTaskIdRef.current = activeTaskId;
-  const { pendingPromptsRef, cancelQueuedPrompt, noteQueuedPromptOutput, queuePromptOnReady, sendPromptToTask } = useQueuedPrompts({
+  const { pendingPromptsRef, gatedTaskIds, cancelQueuedPrompt, noteQueuedPromptOutput, queuePromptOnReady, releaseQueuedPromptGate, isPromptGated, sendPromptToTask, hasUnsentInput } = useQueuedPrompts({
     instancesRef, tasksRef, activeTaskIdRef, hiddenRef, onQueuedPromptBlockedRef,
   });
 
@@ -344,6 +355,11 @@ export const TerminalViewport = React.memo(forwardRef<TerminalViewportRef, Termi
     return true;
   };
 
+  const insertPromptToTerminal = (taskId: string, prompt: { multiline: string; singleLine: string }): boolean => {
+    const multiline = instancesRef.current.get(taskId)?.term.modes.bracketedPasteMode === true;
+    return insertTextToTerminal(taskId, multiline ? prompt.multiline : prompt.singleLine);
+  };
+
   const insertTextToActiveTerminal = (text: string): boolean => Boolean(activeTaskId) && insertTextToTerminal(activeTaskId!, text);
 
   const runCommandInActiveTerminal = async (taskId: string, command: string): Promise<boolean> => {
@@ -371,9 +387,17 @@ export const TerminalViewport = React.memo(forwardRef<TerminalViewportRef, Termi
     exportActiveTerminalLog,
     insertTextToActiveTerminal,
     insertTextToTerminal,
+    insertPromptToTerminal,
     runCommandInActiveTerminal,
     queuePromptOnReady,
+    releasePromptGate: releaseQueuedPromptGate,
+    isPromptGated,
     sendPromptToTask,
+    hasUnsentInput,
+    readScreenSnapshot: (taskId: string) => {
+      const instance = instancesRef.current.get(taskId);
+      return instance ? readScreenLines(instance.term) : null;
+    },
   }));
 
   // 动态更新所有已有终端的字体大小、行高与光标样式，实时触发自适应排版
@@ -636,6 +660,7 @@ export const TerminalViewport = React.memo(forwardRef<TerminalViewportRef, Termi
           // 焦点报告与设备/颜色/光标查询应答由 xterm 自动发送，不应算作用户手动输入而中断交接、审核或模型切换。
           if (!isTerminalProtocolReply(data)) {
             instance.inputVersion++;
+            instance.hasDraft = nextDraftState(instance.hasDraft, data);
             if (term.buffer.active.type === 'alternate') {
               if (data === '\x1b[1;5H' && !instance.altAtTop) {
                 instance.altAtTop = true;
@@ -764,6 +789,7 @@ export const TerminalViewport = React.memo(forwardRef<TerminalViewportRef, Termi
             && e.key === 'Enter' && e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey) {
             e.preventDefault();
             instance.inputVersion++;
+            instance.hasDraft = true;
             writePty(task.id, '\x1b\r');
             return false;
           }
@@ -862,6 +888,7 @@ export const TerminalViewport = React.memo(forwardRef<TerminalViewportRef, Termi
 
         const instance: TerminalInstance = {
           inputVersion: 0,
+          hasDraft: false,
           term,
           fitAddon,
           searchAddon,
@@ -1207,6 +1234,10 @@ export const TerminalViewport = React.memo(forwardRef<TerminalViewportRef, Termi
         onToggleRegex={handleToggleRegex}
         resultText={searchResultText}
       />
+
+      {activeTaskId && !hidden && gatedTaskIds.has(activeTaskId) && (
+        <QueuedPromptGateBar onSendNow={() => releaseQueuedPromptGate(activeTaskId)} />
+      )}
 
       {/* 留白加在外层容器上，不能加在 .xterm 上 */}
       <div ref={containerRef} className="term-host w-full h-full overflow-hidden px-6 py-2" style={{ display: tasks.length === 0 ? 'none' : 'block' }} />

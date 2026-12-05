@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo } from 'react';
-import { ArrowUpCircle, ChevronRight, ChevronsDownUp, ChevronsUpDown, FolderPlus, History, House, LayoutDashboard, PanelLeftOpen, Plus, Scissors, Settings } from 'lucide-react';
+import { ArrowUpCircle, ChevronRight, ChevronsDownUp, ChevronsUpDown, FolderPlus, History, House, LayoutDashboard, MonitorPlay, PanelLeftOpen, Plus, Scissors, Settings } from 'lucide-react';
+import { isTaskAlive } from '../taskStatus';
 import { Account, CliDef, FolderEntry, GitStatusResult, HistoryEntry, MusicStream, TaskSession, UpdateState, WorkScheduleGreetings } from '../types';
 import { folderKey, orderedTasks, RecentFolder, taskFolder } from '../workspaceState';
 import { AppLogo } from './AppLogo';
@@ -17,12 +18,14 @@ import { useTaskRuntimeInfo } from '../hooks/useTaskRuntimeInfo';
 import { useSidebarMenu } from '../hooks/useSidebarMenu';
 import { usePersistentState } from '../hooks/usePersistentState';
 import type { SidebarTreeContext } from './sidebar/treeContext';
+import type { ReviewOptions } from '../reviewPrompt';
 import { SidebarContextMenu } from './sidebar/SidebarContextMenu';
 import { CollapsedTaskStrip } from './sidebar/CollapsedTaskStrip';
 import { SidebarHeader } from './sidebar/SidebarHeader';
 import { FolderSection } from './sidebar/FolderSection';
 import { RecentTasks } from './sidebar/RecentTasks';
 import { AttentionTasks } from './sidebar/AttentionTasks';
+import type { ProjectWorkflow } from '../../../shared/workflows';
 
 export interface SidebarProps {
   isCollapsed: boolean;
@@ -39,7 +42,7 @@ export interface SidebarProps {
   /** 递增时立即刷新各已展开文件夹的 Git 改动统计（如工作树合并或提交后） */
   gitChangesTick?: number;
   /** 任务行第二行：任务会话里最近一条用户消息；text 为 null 表示新会话，缺省表示尚未读到（仅 Claude / Codex / Kimi 任务显示这一行） */
-  summaries?: Record<string, { text: string | null; costUsd?: number }>;
+  summaries?: Record<string, { text: string | null; costUsd?: number; sessionId?: string }>;
   /** 各任务当前使用的模型名（任务 id → 模型） */
   taskModels?: Record<string, string>;
   /** 「新会话 · 时间」与品牌区提示语使用的时钟偏移（小时），与状态栏时钟一致 */
@@ -69,14 +72,20 @@ export interface SidebarProps {
   onAddFolder: () => void;
   onOpenDashboard?: () => void;
   onOpenHome?: () => void;
-  /** 有新版本的 CLI 个数，大于 0 时在「主页」卡片上显示提示 */
-  homeBadge?: number;
+  /** 打开「运行中」总览（右侧一行两张卡片列出所有存活的终端） */
+  onOpenRunning?: () => void;
+  /** 「运行中」总览是否正在显示 */
+  isRunningActive?: boolean;
   onSelectTask: (taskId: string) => void;
   onToggleFolder: (folderPath: string) => void;
   onOpenFolderTree?: (folderPath: string) => void;
   onReorderFolder: (sourcePath: string, targetPath: string) => void;
   /** 置顶或取消置顶文件夹 */
   onToggleFolderPin: (folderPath: string) => void;
+  /** 文件夹实际的项目类型（手动设置优先，其余自动识别） */
+  workflowOf?: (folderPath: string) => ProjectWorkflow;
+  /** 文件夹右键「项目类型」 */
+  onSetFolderWorkflow?: (folderPath: string, workflow: ProjectWorkflow) => void;
   /** 一键新建：用该 CLI 的默认命令在文件夹里直接启动；accountId 缺省为默认账号 */
   onNewTask: (folderPath: string, cliId: string, accountId?: string) => void;
   /** 打开新建任务弹窗，自定义 CLI、名称、命令与目录 */
@@ -91,9 +100,13 @@ export interface SidebarProps {
   onWorktreeAction?: (taskId: string, action: 'merge' | 'discard') => void;
   onRenameTask?: (taskId: string, title: string) => void;
   /** 一键审核：把指定任务当前完成的功能交给另一个 CLI Agent 审核；可复用右键菜单已按需读到的 Git 状态 */
-  onReviewTask?: (taskId: string, cliId: string, accountId?: string, prefetchedGitStatus?: GitStatusResult | null) => void;
+  /** options 来自「自定义审核」弹窗：上下文范围与补充重点 */
+  onReviewTask?: (taskId: string, cliId: string, accountId?: string, prefetchedGitStatus?: GitStatusResult | null, options?: ReviewOptions) => void;
   /** 一键交接：在上下文较长时新建一个任务窗口继续推进当前未完成的功能 */
   onHandoffTask?: (taskId: string, cliId: string, accountId?: string, prefetchedGitStatus?: GitStatusResult | null) => void;
+  /** 提示词历史：打开任务会话里发过的提示词列表；canOpenPromptHistory 判断该任务的 CLI 是否有可读的会话记录 */
+  onOpenPromptHistory?: (taskId: string) => void;
+  canOpenPromptHistory?: (task: TaskSession) => boolean;
   onResumeHistory?: (entry: HistoryEntry) => void;
   onOpenHistory?: () => void;
   onOpenSettings?: () => void;
@@ -146,12 +159,15 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
   onAddFolder,
   onOpenDashboard,
   onOpenHome,
-  homeBadge = 0,
+  onOpenRunning,
+  isRunningActive = false,
   onSelectTask,
   onToggleFolder,
   onOpenFolderTree,
   onReorderFolder,
   onToggleFolderPin,
+  workflowOf,
+  onSetFolderWorkflow,
   onNewTask,
   onCustomNewTask,
   onReorderTask,
@@ -163,6 +179,8 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
   onRenameTask,
   onReviewTask,
   onHandoffTask,
+  onOpenPromptHistory,
+  canOpenPromptHistory,
   onResumeHistory,
   onOpenHistory,
   onOpenSettings,
@@ -206,7 +224,6 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
   const cliOf = (task: TaskSession) => cliMap.get(task.groupId);
   const accountOf = (task: TaskSession) => (task.accountId ? accountMap.get(task.accountId) : undefined);
 
-  const runningCount = useMemo(() => tasks.filter((task) => task.status === 'running' || task.status === 'starting').length, [tasks]);
   const allFoldersExpanded = folders.length > 0 && folders.every((folder) => folder.isExpanded);
   const updateBadge = describeUpdateBadge(updateState, ignoredUpdateVersion, Boolean(onOpenUpdate));
 
@@ -216,6 +233,8 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
 
   // 侧栏拖到较窄时：分支徽标只留图标，分区标题的「历史」只留图标，把宽度留给名称
   const isNarrow = Boolean(width && width < 280);
+  // 分区标题字号为 13px，略宽一些的侧栏里「历史」也只留图标，避免与「新建项目」挤出标题行
+  const compactHistory = Boolean(width && width < 300);
   const attention = useMemo(
     () => attentionTasks(orderedTasks(folders, tasks), unreadTaskIds, isDashboardActive ? null : activeTaskId, attentionSince),
     [folders, tasks, unreadTaskIds, isDashboardActive, activeTaskId, attentionSince],
@@ -239,12 +258,13 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
     folders, isDashboardActive, activeTaskId, unreadTaskIds, summaries, taskModels, clockOffsetHours, taskOrder, gitBranches, gitChanges,
     worktreeStats, ports, onOpenUrl: openUrl,
     cliOf, accountOf, rename, drag, menu, setMenu, menuTriggerRef, openNewMenu,
-    onSelectTask, onCloseTask, onRenameTask, onReorderTask, onReorderFolder, onToggleFolderPin, onToggleFolder, onOpenFolderTree,
+    onSelectTask, onCloseTask, onRenameTask, onReorderTask, onReorderFolder, onToggleFolderPin, onToggleFolder, onOpenFolderTree, workflowOf,
     onRevealFolder: revealFolder, compactBranches: isNarrow,
   };
   const contextMenu = (
     <SidebarContextMenu
       menuCtl={menuCtl}
+      summaries={summaries}
       folders={folders}
       tasks={tasks}
       isCollapsed={isCollapsed}
@@ -264,23 +284,49 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
       onPinRecentFolder={onPinRecentFolder}
       onReviewTask={onReviewTask}
       onHandoffTask={onHandoffTask}
+      onOpenPromptHistory={onOpenPromptHistory}
+      canOpenPromptHistory={canOpenPromptHistory}
       onRestartTask={onRestartTask}
       onCloseTask={onCloseTask}
       onWorktreeAction={onWorktreeAction}
       onRenameTask={onRenameTask}
       onToggleFolderPin={onToggleFolderPin}
+      workflowOf={workflowOf}
+      onSetFolderWorkflow={onSetFolderWorkflow}
     />
   );
 
-  const isHomeActive = !isDashboardActive && activeTaskId === null;
+  const isHomeActive = !isDashboardActive && !isRunningActive && activeTaskId === null;
+  // 「运行中」入口：数字是存活（启动中 / 运行中 / 空闲 / 等待输入）的终端数，与总览里的卡片数一致
+  const aliveCount = useMemo(() => tasks.filter((task) => isTaskAlive(task.status)).length, [tasks]);
+  const runningLabel = t('运行中的终端（{n}）', { n: aliveCount });
+  const runningButton = onOpenRunning && (
+    <button
+      type="button"
+      data-running-nav
+      onClick={onOpenRunning}
+      aria-current={isRunningActive ? 'page' : undefined}
+      aria-label={runningLabel}
+      title={runningLabel}
+      className={isCollapsed
+        ? `relative flex h-9 w-9 shrink-0 items-center justify-center rounded-lg transition-colors ${isRunningActive ? 'bg-selected text-accent' : 'text-fg-muted hover:bg-hover/80 hover:text-fg'}`
+        : `sidebar-nav-card relative ${aliveCount > 0 ? 'pr-5' : ''} ${isRunningActive ? 'sidebar-nav-card-active' : ''}`}
+    >
+      <MonitorPlay size={isCollapsed ? 16 : 15} className={isCollapsed ? undefined : 'shrink-0 text-accent'} aria-hidden="true" />
+      {!isCollapsed && <span data-running-label className={`min-w-0 truncate ${aliveCount > 0 ? 'text-success' : ''}`}>{t('会话面板')}</span>}
+      {aliveCount > 0 && (isCollapsed
+        ? <span data-running-count className="absolute right-0.5 top-0.5 min-w-[0.875rem] rounded-full bg-success/90 px-0.5 text-center text-[9px] font-semibold leading-[0.875rem] text-canvas tabular-nums" aria-hidden="true">{aliveCount}</span>
+        : <span data-running-count className="absolute right-1 top-1 min-w-[1rem] rounded-full bg-success px-[3px] text-center text-[9.5px] font-semibold leading-4 text-canvas tabular-nums" aria-hidden="true">{aliveCount}</span>)}
+    </button>
+  );
   const homeButton = onOpenHome && (
     <button
       type="button"
       data-home-nav
       onClick={onOpenHome}
       aria-current={isHomeActive ? 'page' : undefined}
-      aria-label={homeBadge > 0 ? t('主页，{n} 个 CLI 有新版本', { n: homeBadge }) : t('主页')}
-      title={homeBadge > 0 ? t('主页，{n} 个 CLI 有新版本', { n: homeBadge }) : t('主页')}
+      aria-label={t('主页')}
+      title={t('主页')}
       // 与数据面板卡片一致：处于主页时用选中态
       className={isCollapsed
         ? `relative flex h-9 w-9 shrink-0 items-center justify-center rounded-lg transition-colors ${isHomeActive ? 'bg-selected text-accent' : 'text-fg-muted hover:bg-hover/80 hover:text-fg'}`
@@ -288,9 +334,6 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
     >
       <House size={isCollapsed ? 16 : 15} className={isCollapsed ? undefined : 'shrink-0 text-accent'} aria-hidden="true" />
       {!isCollapsed && <span className="min-w-0 truncate">{t('主页')}</span>}
-      {homeBadge > 0 && (isCollapsed
-        ? <span data-home-badge className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-accent" aria-hidden="true" />
-        : <span data-home-badge className="shrink-0 rounded-full bg-accent px-1.5 text-footnote font-semibold leading-4 text-canvas tabular-nums" aria-hidden="true">{homeBadge}</span>)}
     </button>
   );
 
@@ -302,7 +345,7 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
           <AppLogo size={20} />
         </div>
 
-        {(onOpenDashboard || onOpenHome) && (
+        {(onOpenDashboard || onOpenHome || onOpenRunning) && (
           <div className="flex w-full shrink-0 flex-col items-center gap-1 pb-1.5">
             {onOpenDashboard && <button
               type="button"
@@ -317,6 +360,7 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
             >
               <LayoutDashboard size={16} />
             </button>}
+            {runningButton}
             {homeButton}
           </div>
         )}
@@ -367,8 +411,8 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
       <SidebarHeader updateState={updateState} updateBadge={updateBadge} onOpenUpdate={onOpenUpdate}
         greeting={<HomeGreeting clockOffsetHours={clockOffsetHours} workStartTime={workStartTime} workEndTime={workEndTime} greetingMessages={greetingMessages} />} />
 
-      {/* 入口卡片一行两个：数据面板与主页；设置在底栏 */}
-      <div className="sidebar-nav-cards grid shrink-0 grid-cols-2 gap-1.5 px-2.5 pb-2 pt-1">
+      {/* 入口卡片一行排开：数据面板、运行中与主页；设置在底栏 */}
+      <div className={`sidebar-nav-cards grid shrink-0 gap-1.5 px-2.5 pb-2 pt-1 ${[onOpenDashboard, onOpenRunning, onOpenHome].filter(Boolean).length >= 3 ? 'grid-cols-3' : 'grid-cols-2'}`}>
           {onOpenDashboard && <button
             type="button"
             data-dashboard-nav
@@ -380,6 +424,7 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
             <LayoutDashboard size={15} className="shrink-0 text-accent" aria-hidden="true" />
             <span className="min-w-0 truncate">{t('数据面板')}</span>
           </button>}
+          {runningButton}
           {homeButton}
       </div>
 
@@ -397,7 +442,7 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
             aria-label={projectsCollapsed ? t('展开项目') : t('收起项目')}
             className="flex min-w-0 shrink-0 items-center gap-1 rounded-md px-0.5 hover:text-fg"
           >
-            <ChevronRight size={11} className={`shrink-0 transition-transform ${projectsCollapsed ? '' : 'rotate-90'}`} aria-hidden="true" />
+            <ChevronRight size={13} className={`shrink-0 transition-transform ${projectsCollapsed ? '' : 'rotate-90'}`} aria-hidden="true" />
             <span data-sidebar-projects-title className="min-w-0 truncate">{t('项目（{n}）', { n: folders.length })}</span>
           </button>
           <span className="ml-auto flex shrink-0 items-center gap-0.5">
@@ -409,7 +454,7 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
                 title={allFoldersExpanded ? t('折叠所有文件夹') : t('展开所有文件夹')}
                 aria-label={allFoldersExpanded ? t('折叠所有文件夹') : t('展开所有文件夹')}
               >
-                {allFoldersExpanded ? <ChevronsDownUp size={13} /> : <ChevronsUpDown size={13} />}
+                {allFoldersExpanded ? <ChevronsDownUp size={14} /> : <ChevronsUpDown size={14} />}
               </button>
             )}
             {onOpenHistory && (
@@ -421,8 +466,8 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
                 title={t('查看所有 CLI 的历史会话 (Ctrl+Shift+H)')}
                 className="sidebar-section-btn gap-1 px-1.5"
               >
-                <History size={13} aria-hidden="true" />
-                {!isNarrow && <span>{t('历史')}</span>}
+                <History size={14} aria-hidden="true" />
+                {!compactHistory && <span>{t('历史')}</span>}
               </button>
             )}
             <button
@@ -431,21 +476,13 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
               onClick={onAddFolder}
               aria-label={t('新建项目')}
               title={t('创建新项目或打开已有文件夹加入侧栏；不会结束已在运行的终端')}
-              className="sidebar-section-btn gap-1 pl-1.5 pr-0"
+              className={`sidebar-section-btn gap-1 ${isNarrow ? 'w-7' : 'px-1.5'}`}
             >
-              <Plus size={14} aria-hidden="true" />
-              <span>{t('新建项目')}</span>
+              <Plus size={15} aria-hidden="true" />
+              {!isNarrow && <span>{t('新建项目')}</span>}
             </button>
           </span>
         </div>
-
-        {/* 标题下一行：运行中任务数，有任务运行时圆点与文字转为绿色并加粗突出，否则保持默认灰字 */}
-        {!projectsCollapsed && (
-          <div data-sidebar-running data-active={runningCount > 0 ? 'true' : undefined} className={`flex items-center gap-1.5 px-2 pb-1.5 text-2xs tabular-nums ${runningCount > 0 ? 'font-semibold text-success' : 'text-fg-subtle'}`}>
-            <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${runningCount > 0 ? 'bg-success' : 'bg-fg-faint/50'}`} aria-hidden="true" />
-            <span className="min-w-0 truncate">{t('运行中任务（{n}）', { n: runningCount })}</span>
-          </div>
-        )}
 
         {!projectsCollapsed && folders.length === 0 && (
           <div className="px-2 py-3">
@@ -461,7 +498,7 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
           </div>
         )}
 
-        {!projectsCollapsed && <div className="space-y-1.5">
+        {!projectsCollapsed && <div className="space-y-2.5">
           {folders.map((folder) => (
             <FolderSection
               key={folderKey(folder.path)}

@@ -6,6 +6,13 @@ export function defaultWorkspacePath(): string {
   try { return window.electronAPI?.getHomeDir?.() || ''; } catch { return ''; }
 }
 
+/** OneAI 支持的 CLI（与 known-clis.json 一致）：首页、欢迎页与「设置 → CLI」只展示它们，不含系统终端与自定义 CLI */
+export const FEATURED_CLI_IDS: readonly string[] = ['claude', 'codex', 'agy', 'grok', 'kimi', 'opencode'];
+
+export function isFeaturedCli(id: string): boolean {
+  return FEATURED_CLI_IDS.includes(id);
+}
+
 /** 统一按 CLI 显示名称首字母顺序排序；系统终端（id === 'terminal'）固定排在最后 */
 export function sortClisAlphabetically<T extends { id: string; name: string }>(list: readonly T[]): T[] {
   return [...list].sort((a, b) => {
@@ -32,7 +39,6 @@ export const MODEL_PICKER_COMMANDS: ReadonlyMap<string, string> = new Map([
   ['kimi', '/model'],
   ['opencode', '/models'],
   ['agy', '/model'],
-  ['pi', '/model'],
 ]);
 
 export type DetectedCli = { id: string; name: string; command: string };

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { CliDef, FolderEntry, TaskSession } from '../types';
-import { folderKey, loadAppState, moveBefore, reorderFolders, scheduleSaveAppState, taskFolder, togglePinFolder } from '../workspaceState';
+import { folderKey, loadAppState, moveBefore, reorderFolders, scheduleSaveAppState, setFolderWorkflow, taskFolder, togglePinFolder } from '../workspaceState';
+import type { ProjectWorkflow } from '../../../shared/workflows';
 
 // 启动时读取已保存的状态（旧的各工作区数据在首次启动时迁移）
 const INITIAL_STATE = loadAppState();
@@ -29,6 +30,9 @@ export function useWorkspace() {
   const toggleFolderPin = useCallback((folderPath: string) => {
     setFolders((current) => togglePinFolder(current, folderPath));
   }, []);
+  const changeFolderWorkflow = useCallback((folderPath: string, workflow: ProjectWorkflow) => {
+    setFolders((current) => setFolderWorkflow(current, folderPath, workflow));
+  }, []);
   // 任务只能在所属文件夹内调整顺序
   const reorderTask = useCallback((sourceId: string, targetId: string) => {
     setTasks((current) => {
@@ -56,6 +60,6 @@ export function useWorkspace() {
     lastFolder, setLastFolder,
     extraClis, setExtraClis, extraClisRef,
     activeTaskId, setActiveTaskId, activeTaskIdRef,
-    reorderFolder, reorderTask, toggleFolderPin,
+    reorderFolder, reorderTask, toggleFolderPin, changeFolderWorkflow,
   };
 }

@@ -36,7 +36,7 @@ const BACKGROUND_BATCH_WINDOW_MS = 120;
 /**
  * Windows 下终止 PTY 会话及其整棵子进程树：
  * 1. node-pty 在收到首个输出字节前 _isReady 为 false，直接调用 session.kill() 会被挂入延迟队列而不生效；
- * 2. useConptyDll（Pi 会话）及 CLI 以 windowsHide 拉起的后台子进程（如 MCP Server）不在控制台进程枚举内；
+ * 2. CLI 以 windowsHide 拉起的后台子进程（如 MCP Server）不在控制台进程枚举内；
  * 因此通过 taskkill /T /F 按根 PID 兜底清理整棵进程树。退出阶段使用同步短超时确保子进程不残留。
  */
 function killProcessTree(session: PtyProcess, sync = false): void {
@@ -388,9 +388,6 @@ export class PtyManager {
           COLORTERM: 'truecolor',
         }, undefined, accountUnset),
         useConpty: isWindows,
-        // Pi 在开启原始输入前就写入鼠标追踪序列，系统自带 ConPTY 会吞掉这类序列，导致滚轮无法滚动 Pi 的全屏视窗；
-        // node-pty 自带的 conpty.dll（OpenConsole）会原样透传，因此仅 Pi 会话使用它。
-        useConptyDll: isWindows && /^pi(\s|$)/i.test(rawCommand),
       });
 
       if (this.generations.get(id) !== generation) {

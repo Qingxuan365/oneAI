@@ -50,7 +50,6 @@ export const DEFAULT_SETTINGS: AppSettings = {
   topbarDateVisible: true,
   statusBarVisible: true,
   autoCheckUpdates: true,
-  checkCliUpdates: true,
   ignoredUpdateVersion: '',
   accounts: [],
   customClis: [],

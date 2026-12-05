@@ -1,3 +1,4 @@
+import type { ProjectWorkflow } from './workflows';
 export type AccountCliId = 'codex' | 'claude' | 'kimi' | 'grok';
 
 export interface SessionAccount {
@@ -11,7 +12,7 @@ export interface LoginStatus {
   detail?: string;           // 可显示的补充信息，如 Claude 返回的邮箱；无则缺省
 }
 
-export type HistoryCliId = 'claude' | 'codex' | 'kimi' | 'agy' | 'pi' | 'opencode';
+export type HistoryCliId = 'claude' | 'codex' | 'kimi' | 'agy' | 'opencode';
 
 export interface HistoryEntry {
   id: string;
@@ -80,7 +81,21 @@ export interface TaskSummary {
   costUsd?: number;
 }
 
-export type UsageCli = 'claude' | 'codex' | 'agy' | 'pi';
+/** 任务会话里用户发过的一条提示词（at 为发送时间，读不到时缺省） */
+export interface TaskPrompt {
+  text: string;
+  at?: number;
+}
+
+/** 提示词历史：按发送顺序由早到晚；Kimi Code 本机只保存最后一条；truncated 表示只读了会话文件末尾 */
+export interface TaskPromptsResult {
+  ok: boolean;
+  prompts: TaskPrompt[];
+  truncated?: boolean;
+  error?: 'unsupported' | 'no-session' | 'read-failed';
+}
+
+export type UsageCli = 'claude' | 'codex' | 'agy';
 
 export interface UsageRow {
   cliId: UsageCli;
@@ -428,6 +443,10 @@ export interface CreateProjectOptions {
   name: string;
   initGit?: boolean;
   starterFiles?: ProjectStarterFile[];
+  /** 项目类型：视频与写作项目额外写入专属的起始文件与目录 */
+  workflow?: ProjectWorkflow;
+  /** 只建空目录，留给终端里的 Remotion 脚手架（create-video 要求空目录），不写起始文件也不初始化 Git */
+  scaffold?: boolean;
 }
 
 export interface CreateProjectResult {
@@ -437,6 +456,8 @@ export interface CreateProjectResult {
   gitWarning?: string;
   /** 实际写入的起始文件名，如 README.md */
   createdFiles?: string[];
+  /** 只建了空目录，等待脚手架命令 */
+  scaffold?: boolean;
   error?: string;
 }
 
@@ -556,7 +577,16 @@ export type GitStatusResult =
       insertions?: number;
       deletions?: number;
     }
-  | { ok: false; error: string };
+  /** notRepo：确认目录不在 Git 仓库内（向上找不到 .git）；其他失败（git 未安装、超时等）不设 */
+  | { ok: false; error: string; notRepo?: boolean };
+
+/** 一键交接：准备交接文件的结果，path 是实际使用的相对路径（重名时带序号） */
+export type PrepareHandoffFileResult = { ok: true; path: string } | { ok: false; error: string };
+
+export interface HandoffFileStat {
+  size: number;
+  mtimeMs: number;
+}
 
 export type GitChangeDiffResult = { ok: true; diff: string } | { ok: false; error: string };
 
@@ -618,10 +648,12 @@ export interface CliInstallerMeta {
   minNodeVersion?: string;
 }
 
-/** 已安装 CLI 的更新方式：最新版本查 npm 官方源，更新执行 CLI 自带的更新命令 */
+/** 已安装 CLI 的更新方式：最新版本查官方版本地址（versionUrl，返回 { version } JSON 或纯文本版本号）或 npm 官方源，更新时在新终端执行 command（CLI 自带更新命令或重跑官方安装脚本） */
 export interface CliUpdateMeta {
-  npmPackage: string;
   command: string;
+  npmPackage?: string;
+  /** 官方版本地址，{platform} 按本机架构替换为 windows_amd64 / windows_arm64 */
+  versionUrl?: string;
 }
 
 export interface KnownCliInfo {
@@ -638,6 +670,8 @@ export interface CliUpdateInfo {
   name: string;
   currentVersion: string;
   latestVersion: string;
+  /** 更新命令，取自 known-clis.json */
+  command: string;
 }
 
 export interface CliUpdateCheckResult {

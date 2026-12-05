@@ -4,7 +4,7 @@ import { msUntilIdle, shouldPauseMotion } from '../motionPause';
 const INPUT_EVENTS = ['pointerdown', 'pointermove', 'keydown', 'wheel'] as const;
 
 /**
- * 无人观看时暂停装饰性循环动画：在 <html> 上维护 data-motion-paused，CSS 与星云画布据此切到静态画面。
+ * 无人观看时暂停装饰性循环动画：在 <html> 上维护 data-motion-paused，CSS 据此切到静态画面。
  * 键鼠事件只记录时间；进入空闲用一个按需重设的定时器判断，不轮询。
  */
 export function useMotionPause() {

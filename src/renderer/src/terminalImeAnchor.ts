@@ -25,30 +25,6 @@ export function findKimiInputAnchor(term: Terminal): { row: number; col: number 
   return null;
 }
 
-/**
- * Pi 隐藏真实光标，在输入框里画一个反色空格作为光标，真实光标则停在行尾之外。
- * 输入框夹在两条整行横线之间：自下而上找到相邻两条横线，取其间的反色单元格作为定位点。
- */
-export function findPiInputAnchor(term: Terminal): { row: number; col: number } | null {
-  const buf = term.buffer.active;
-  const reusableCell = buf.getNullCell();
-  const isBorder = (y: number) => /^[─━═]{20,}$/.test(buf.getLine(buf.viewportY + y)?.translateToString(true).trim() ?? '');
-  let lower = -1;
-  for (let y = term.rows - 1; y >= 0; y--) {
-    if (!isBorder(y)) continue;
-    if (lower >= 0) {
-      for (let r = y + 1; r < lower; r++) {
-        const line = buf.getLine(buf.viewportY + r);
-        for (let x = 0; line && x < line.length; x++) {
-          if (line.getCell(x, reusableCell)?.isInverse()) return { row: r, col: x };
-        }
-      }
-    }
-    lower = y;
-  }
-  return null;
-}
-
 export type InputAnchorFinder = (term: Terminal) => { row: number; col: number } | null;
 
 /**
@@ -77,7 +53,6 @@ export function findDrawnCursorAnchor(term: Terminal): { row: number; col: numbe
 /** 各 CLI 专用的输入法定位点查找方式，未列出的 CLI 使用 findDrawnCursorAnchor 通用规则。 */
 export const IME_ANCHOR_FINDERS: Record<string, InputAnchorFinder> = {
   kimi: findKimiInputAnchor,
-  pi: findPiInputAnchor,
 };
 
 export function attachImeAnchor(term: Terminal, host: HTMLElement, find: InputAnchorFinder): () => void {

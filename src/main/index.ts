@@ -10,6 +10,8 @@ import { setupGitWorktree } from './git-worktree';
 import { setupGitCommit } from './git-commit';
 import { setupGitConflicts } from './git-conflicts';
 import { setupTaskSummary } from './task-summary';
+import { setupTaskPrompts } from './task-prompts';
+import { setupHandoffFiles } from './handoff-files';
 import { cliInstallerService, setupCliInstaller } from './cli-installer';
 import { setupCliUpdates } from './cli-updates';
 import { setupWorkspaceStore } from './workspace-store';
@@ -284,6 +286,8 @@ function setupIPC() {
   setupGitCommit();
   setupGitConflicts();
   setupTaskSummary();
+  setupTaskPrompts();
+  setupHandoffFiles();
   setupCliInstaller(() => mainWindow);
   setupCliUpdates();
   setupUpdater(() => mainWindow, () => {

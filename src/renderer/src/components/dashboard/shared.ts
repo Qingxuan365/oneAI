@@ -8,21 +8,18 @@ export const CLI_LABELS: Record<UsageCli, string> = {
   codex: 'Codex',
   agy: 'Antigravity',
   claude: 'Claude Code',
-  pi: 'Pi',
 };
 
 export const CLI_BAR_CLASSES: Record<UsageCli, string> = {
   codex: 'bg-accent',
   agy: 'bg-warning',
   claude: 'bg-violet',
-  pi: 'bg-success',
 };
 
 export const CLI_DOT_CLASSES: Record<UsageCli, string> = {
   codex: 'bg-accent',
   agy: 'bg-warning',
   claude: 'bg-violet',
-  pi: 'bg-success',
 };
 
 export const RANGE_OPTIONS: Array<{ id: DashboardRange; label: string }> = [

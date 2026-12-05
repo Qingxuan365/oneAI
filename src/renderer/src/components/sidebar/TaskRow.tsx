@@ -58,9 +58,11 @@ export function TaskRow({ task, folderId, folderTasks, ctx }: TaskRowProps) {
       >
         {isRunning && <span className="task-neon-ring task-neon-ring-connected" aria-hidden="true" data-task-neon="running" />}
         {isActive && !isRunning && <span className="absolute inset-y-1.5 left-0 w-0.5 rounded-full bg-accent" aria-hidden="true" />}
-        <div className={`flex min-w-0 flex-1 flex-col justify-center pl-2.5 pr-2 ${hasSummary || hasMeta ? 'min-h-[2.75rem] gap-0.5 py-1' : 'h-8'}`}>
-          <div className="flex w-full min-w-0 items-center gap-2">
-            <BrandIcon icon={cli?.icon ?? task.groupId} size={16} />
+        {/* 与普通行同样是「图标块 + 两行文字」，重命名时行高不变 */}
+        <div className={`flex min-w-0 flex-1 items-center gap-2.5 pl-1.5 pr-2 ${hasSummary || hasMeta ? 'min-h-[3rem] py-1.5' : 'h-10'}`}>
+          <span className="task-icon-tile" aria-hidden="true"><BrandIcon icon={cli?.icon ?? task.groupId} size={16} /></span>
+          <div className={`flex min-w-0 flex-1 flex-col justify-center ${hasSummary ? 'gap-0.5' : ''}`}>
+          <div className="flex w-full min-w-0 items-center">
             <input
               autoFocus
               value={editing.draft}
@@ -76,11 +78,12 @@ export function TaskRow({ task, folderId, folderTasks, ctx }: TaskRowProps) {
             />
           </div>
           {hasSummary && (
-            <span className="flex w-full min-w-0 items-center gap-2 pl-6 text-xs font-normal text-fg-faint opacity-50">
+            <span className="flex w-full min-w-0 items-center gap-2 text-xs font-normal text-fg-faint opacity-50">
               <span data-task-summary className="min-w-0 flex-1 truncate">{summaryLine}</span>
-              {model && <span data-task-model className="max-w-[45%] shrink-0 truncate font-mono text-2xs">{model}</span>}
+              {model && <span data-task-model className="max-w-[45%] min-w-0 shrink truncate font-mono text-2xs">{model}</span>}
             </span>
           )}
+          </div>
         </div>
       </div>
     );
@@ -144,7 +147,7 @@ export function TaskRow({ task, folderId, folderTasks, ctx }: TaskRowProps) {
     >
       {isRunning && <span className="task-neon-ring task-neon-ring-connected" aria-hidden="true" data-task-neon="running" />}
       {/* 选中态参照 macOS 侧栏：整行圆角填色，不加竖条、描边或角标；第三行与主按钮平级，避免按钮内嵌套可点击端口 */}
-      <div className={`flex min-w-0 flex-1 flex-col justify-center rounded-lg pl-2.5 pr-1 ${hasSummary || hasMeta ? 'min-h-[2.75rem] gap-0.5 py-1' : 'h-8'}`}>
+      <div className={`flex min-w-0 flex-1 flex-col justify-center rounded-lg pl-1.5 pr-1 ${hasSummary || hasMeta ? 'min-h-[3rem] gap-0.5 py-1.5' : 'h-10'}`}>
       <button
         type="button"
         data-keep-focus
@@ -164,10 +167,11 @@ export function TaskRow({ task, folderId, folderTasks, ctx }: TaskRowProps) {
         }}
         aria-current={isActive ? 'true' : undefined}
         title={`${task.title}${task.errorMessage ? ` -- ${t('启动失败：{reason}', { reason: task.errorMessage })}` : ''}${onRenameTask ? t('（双击或按 F2 重命名）') : ''}`}
-        className={`flex w-full min-w-0 flex-col justify-center text-left ${hasSummary ? 'gap-0.5' : ''}`}
+        className="flex w-full min-w-0 items-center gap-2.5 text-left"
       >
+        <span className="task-icon-tile" aria-hidden="true"><BrandIcon icon={cli?.icon ?? task.groupId} size={16} /></span>
+        <span className={`flex min-w-0 flex-1 flex-col justify-center ${hasSummary ? 'gap-0.5' : ''}`}>
         <div className="flex w-full min-w-0 items-center gap-2">
-        <BrandIcon icon={cli?.icon ?? task.groupId} size={16} />
         <span className="truncate">{task.title}</span>
         <span className="sr-only">{t('，')}{cli?.name ?? task.groupId}</span>
         {/* 任务状态：圆点 + 文字，紧跟在标题后 */}
@@ -193,19 +197,20 @@ export function TaskRow({ task, folderId, folderTasks, ctx }: TaskRowProps) {
         </span>
         </div>
         {hasSummary && (
-          <span className="flex w-full min-w-0 items-center gap-2 pl-6 text-xs font-normal text-fg-faint">
+          <span className="flex w-full min-w-0 items-center gap-2 text-xs font-normal text-fg-faint">
             <span data-task-summary className="min-w-0 flex-1 truncate" title={summaryLine.trim() ? summaryLine : undefined}>{summaryLine}</span>
             {model && (
-              <span data-task-model className="max-w-[45%] shrink-0 truncate font-mono text-2xs text-fg-subtle" title={t('当前模型：{model}', { model })}>{model}</span>
+              <span data-task-model className="max-w-[45%] min-w-0 shrink truncate font-mono text-2xs text-fg-subtle" title={t('当前模型：{model}', { model })}>{model}</span>
             )}
           </span>
         )}
+        </span>
       </button>
       {hasMeta && (
         <div
           data-task-meta
           onClick={() => onSelectTask(task.id)}
-          className="flex w-full min-w-0 cursor-pointer items-center gap-1.5 overflow-hidden pl-6 text-2xs font-normal text-fg-faint"
+          className="flex w-full min-w-0 cursor-pointer items-center gap-1.5 overflow-hidden pl-[2.375rem] text-2xs font-normal text-fg-faint"
         >
           {task.worktree && (
             <span

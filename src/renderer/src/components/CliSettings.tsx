@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Download, Pencil, Plus, RotateCw, Trash2 } from 'lucide-react';
 import { CustomCli, SessionFormat } from '../types';
-import { sortClisAlphabetically } from '../clis';
+import { isFeaturedCli, sortClisAlphabetically } from '../clis';
 import { SESSION_FORMATS, newCustomCliId, validateCustomCli } from '../customClis';
 import { t } from '../i18n';
 import { BrandIcon } from './BrandIcon';
@@ -61,7 +61,7 @@ export const CliSettings: React.FC<CliSettingsProps> = ({ fallbackKnownClis, cus
   }, []);
   // 只列出本机已安装的已知 CLI，与欢迎页一致；检测结果出来之前先列出全部，避免一打开是空白
   const sortedKnownClis = useMemo(
-    () => sortClisAlphabetically(installed ? knownClis.filter((cli) => installed[cli.id]) : knownClis),
+    () => sortClisAlphabetically(knownClis.filter((cli) => isFeaturedCli(cli.id) && (!installed || installed[cli.id]))),
     [knownClis, installed],
   );
   const sortedCustomClis = useMemo(() => sortClisAlphabetically(customClis), [customClis]);

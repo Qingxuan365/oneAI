@@ -12,7 +12,7 @@ const SHELL_POLL_INTERVAL_MS = 2_000;
 const HIDDEN_MUTED_SHELL_POLL_INTERVAL_MS = 15_000;
 const QUIET_SHELL_POLL_GRACE_MS = 12_000;
 const SHELL_ACTIVITY_TTL_MS = 6_000;
-const SHELL_ACTIVITY_CLIS = new Set(['claude', 'codex', 'agy', 'kimi', 'pi']);
+const SHELL_ACTIVITY_CLIS = new Set(['claude', 'codex', 'agy', 'kimi']);
 const STARTUP_GRACE_MS = 5_000;
 
 interface UseSessionsOptions {

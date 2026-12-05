@@ -4,6 +4,9 @@ import type { ProjectStarterFile } from '../../../shared/types';
 import { Modal } from './Modal';
 import { BrandIcon } from './BrandIcon';
 import { t, T } from '../i18n';
+import { isRemotionProjectName, workflowTemplate, type ProjectWorkflow } from '../../../shared/workflows';
+import { WORKFLOW_META } from './WorkflowBadge';
+import { ProjectTypePicker, RemotionScaffoldOption } from './ProjectTypePicker';
 
 export type NewProjectMode = 'create' | 'existing';
 
@@ -18,6 +21,10 @@ export interface NewProjectAddedOptions {
   rememberParentDir?: string;
   /** 添加后立即在该项目里启动的 CLI */
   startCliId?: string;
+  /** 视频与写作项目的类型；编程项目不记录，保留自动识别 */
+  workflow?: ProjectWorkflow;
+  /** 只建了空目录，需要在终端里运行 Remotion 脚手架 */
+  scaffold?: boolean;
 }
 
 export interface NewProjectModalProps {
@@ -31,6 +38,8 @@ export interface NewProjectModalProps {
   recentParents?: string[];
   /** 本机可用的 CLI，用于「创建后启动」 */
   clis?: NewProjectCli[];
+  /** 打开时预选的项目类型（主页三张入口卡片），缺省为编程 */
+  initialWorkflow?: ProjectWorkflow;
   /** 创建或打开已有文件夹成功后的回调 */
   onProjectAdded: (folderPath: string, options?: NewProjectAddedOptions) => void;
 }
@@ -111,8 +120,11 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({
   defaultExistingDir,
   recentParents = [],
   clis = [],
+  initialWorkflow,
   onProjectAdded,
 }) => {
+  const [workflow, setWorkflow] = useState<ProjectWorkflow>(initialWorkflow ?? 'code');
+  const [scaffold, setScaffold] = useState(false);
   const [mode, setMode] = useState<NewProjectMode>('create');
   const [projectName, setProjectName] = useState('');
   const [parentDir, setParentDir] = useState(defaultParentDir);
@@ -129,10 +141,14 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({
   // 只在弹窗打开的那一刻重置；打开期间默认存放位置随侧栏数据变化时，不清掉用户已输入的内容
   const defaultParentRef = useRef(defaultParentDir);
   defaultParentRef.current = defaultParentDir;
+  const initialWorkflowRef = useRef(initialWorkflow);
+  initialWorkflowRef.current = initialWorkflow;
   useEffect(() => {
     if (!isOpen) return;
     const prefs = loadPrefs();
     setMode('create');
+    setWorkflow(initialWorkflowRef.current ?? 'code');
+    setScaffold(false);
     setProjectName('');
     setParentDir(defaultParentRef.current);
     setInitGit(prefs.initGit);
@@ -157,7 +173,15 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({
     return () => cancelAnimationFrame(raf);
   }, [isOpen, mode]);
 
-  const nameError = projectNameError(projectName);
+  // 脚手架只用于视频项目；create-video 把文件夹名当作项目名，只接受字母、数字和 @ . - _
+  const useScaffold = mode === 'create' && workflow === 'video' && scaffold;
+  const nameError = projectNameError(projectName)
+    || (useScaffold && projectName.trim() && !isRemotionProjectName(projectName) ? t('使用 Remotion 脚手架时，项目名称只能包含字母、数字和 @ . - _。') : '');
+  const template = workflowTemplate(workflow);
+  const templateEntries = template ? [...template.files.map((item) => item.file), ...template.dirs.map((dir) => `${dir}/`)] : [];
+  // 专属模板自带 AGENTS.md，不再提供通用的 AGENTS.md 起始文件
+  const visibleStarters = STARTERS.filter((item) => !(template && item.id === 'agents'));
+  const workflowOption = workflow !== 'code' ? { workflow } : {};
   const previewPath = joinPreviewPath(parentDir, projectName);
 
   // 停止输入 250 ms 后检查：存放位置不存在、或同名文件夹已存在时提前提示，不必等到提交
@@ -228,7 +252,8 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({
     setError('');
   };
 
-  const startOption = chosenCli ? { startCliId: chosenCli.id } : {};
+  const startOption = chosenCli && !useScaffold ? { startCliId: chosenCli.id } : {};
+  const effectiveStarters = starters.filter((id) => visibleStarters.some((item) => item.id === id));
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -240,12 +265,19 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({
         const trimmedParent = parentDir.trim();
         const trimmedName = projectName.trim();
         if (window.electronAPI?.createProject) {
-          const result = await window.electronAPI.createProject({ parentDir: trimmedParent, name: trimmedName, initGit, starterFiles: starters });
+          const result = await window.electronAPI.createProject({
+            parentDir: trimmedParent,
+            name: trimmedName,
+            initGit: useScaffold ? false : initGit,
+            starterFiles: useScaffold ? [] : effectiveStarters,
+            workflow,
+            ...(useScaffold ? { scaffold: true } : {}),
+          });
           if (!result.ok || !result.path) {
             setError(result.error || t('创建项目文件夹失败，请检查项目名称和存放位置。'));
             return;
           }
-          onProjectAdded(result.path, { gitWarning: result.gitWarning, rememberParentDir: trimmedParent, ...startOption });
+          onProjectAdded(result.path, { gitWarning: result.gitWarning, rememberParentDir: trimmedParent, ...startOption, ...workflowOption, ...(result.scaffold ? { scaffold: true } : {}) });
           onClose();
         } else {
           const fallbackPath = joinPreviewPath(trimmedParent, trimmedName);
@@ -253,7 +285,7 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({
             setError(t('请输入项目名称和存放位置。'));
             return;
           }
-          onProjectAdded(fallbackPath, { rememberParentDir: trimmedParent, ...startOption });
+          onProjectAdded(fallbackPath, { rememberParentDir: trimmedParent, ...startOption, ...workflowOption });
           onClose();
         }
       } else {
@@ -264,9 +296,9 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({
             setError(check.error || t('文件夹不存在，请重新选择或检查路径。'));
             return;
           }
-          onProjectAdded(check.path, startOption);
+          onProjectAdded(check.path, { ...startOption, ...workflowOption });
         } else {
-          onProjectAdded(trimmedDir, startOption);
+          onProjectAdded(trimmedDir, { ...startOption, ...workflowOption });
         }
         onClose();
       }
@@ -288,7 +320,7 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({
   const submitLabel = isSubmitting
     ? (mode === 'create' ? t('正在创建…') : t('正在打开…'))
     : mode === 'create'
-      ? (chosenCli ? t('创建并启动 {name}', { name: chosenCli.name }) : t('创建项目'))
+      ? (useScaffold ? t('创建并运行脚手架') : chosenCli ? t('创建并启动 {name}', { name: chosenCli.name }) : t('创建项目'))
       : (chosenCli ? t('打开并启动 {name}', { name: chosenCli.name }) : t('打开文件夹'));
 
   const optionCard = (active: boolean) => `hud-item project-option ${active ? 'project-option-on' : ''}`;
@@ -313,7 +345,7 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({
             {t('取消')}
           </button>
           <button type="submit" form="new-project-form" disabled={isSubmitting || !canSubmit} className="btn-primary" data-project-submit>
-            {chosenCli ? <BrandIcon icon={chosenCli.icon} size={13} /> : mode === 'create' ? <FolderPlus size={13} /> : <FolderOpen size={13} />}
+            {useScaffold ? <TerminalSquare size={13} /> : chosenCli ? <BrandIcon icon={chosenCli.icon} size={13} /> : mode === 'create' ? <FolderPlus size={13} /> : <FolderOpen size={13} />}
             <span>{submitLabel}</span>
           </button>
         </>
@@ -340,6 +372,11 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({
               <span>{label}</span>
             </button>
           ))}
+        </div>
+
+        <div className="space-y-2">
+          <SectionHead label={t('项目类型')} />
+          <ProjectTypePicker value={workflow} disabled={isSubmitting} onChange={(id) => { setWorkflow(id); setError(''); }} />
         </div>
 
         {error && (
@@ -423,9 +460,22 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({
 
             <div className="space-y-2 pt-1">
               <SectionHead label={t('初始化')} />
+              {templateEntries.length > 0 && !useScaffold && (
+                <p className="text-2xs text-fg-faint" data-project-template-files>
+                  {t('{type}模板会写入：{files}', { type: t(WORKFLOW_META[workflow].label), files: templateEntries.join(' · ') })}
+                </p>
+              )}
+              {useScaffold && (
+                <p className="text-2xs leading-relaxed text-fg-faint" data-project-scaffold-note>
+                  {t('脚手架需要空目录：OneAI 只创建文件夹，模板文件与 Git 由 create-video 处理。命令需要联网，会在新的终端任务里运行，由你在终端里选择模板。')}
+                </p>
+              )}
               <div className="grid grid-cols-2 gap-2">
-                <button type="button" role="switch" aria-checked={initGit} onClick={toggleGit} disabled={isSubmitting}
-                  className={optionCard(initGit)} id="new-project-init-git" data-project-option="git">
+                {workflow === 'video' && (
+                  <RemotionScaffoldOption checked={scaffold} disabled={isSubmitting} onToggle={() => { setScaffold((prev) => !prev); setError(''); }} />
+                )}
+                <button type="button" role="switch" aria-checked={initGit && !useScaffold} onClick={toggleGit} disabled={isSubmitting || useScaffold}
+                  className={`${optionCard(initGit && !useScaffold)} disabled:opacity-50`} id="new-project-init-git" data-project-option="git">
                   <span className="project-option-icon"><GitBranch size={14} aria-hidden="true" /></span>
                   <span className="min-w-0 flex-1 text-left">
                     <span className="block truncate text-ui font-medium text-fg">{t('Git 仓库')}</span>
@@ -433,9 +483,9 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({
                   </span>
                   <span className="project-option-check" aria-hidden="true"><Check size={11} /></span>
                 </button>
-                {STARTERS.map(({ id, file, hint, icon: Icon }) => (
-                  <button key={id} type="button" role="switch" aria-checked={starters.includes(id)} onClick={() => toggleStarter(id)} disabled={isSubmitting}
-                    className={optionCard(starters.includes(id))} data-project-option={id} title={t(hint)}>
+                {visibleStarters.map(({ id, file, hint, icon: Icon }) => (
+                  <button key={id} type="button" role="switch" aria-checked={starters.includes(id) && !useScaffold} onClick={() => toggleStarter(id)} disabled={isSubmitting || useScaffold}
+                    className={`${optionCard(starters.includes(id) && !useScaffold)} disabled:opacity-50`} data-project-option={id} title={t(hint)}>
                     <span className="project-option-icon"><Icon size={14} aria-hidden="true" /></span>
                     <span className="min-w-0 flex-1 text-left">
                       <span className="block truncate font-mono text-xs font-medium text-fg">{file}</span>
@@ -472,7 +522,7 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({
           </section>
         )}
 
-        {visibleClis.length > 0 && (
+        {visibleClis.length > 0 && !useScaffold && (
           <div className="space-y-2" data-project-start-cli>
             <SectionHead label={t('完成后启动')} />
             <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label={t('完成后启动')}>

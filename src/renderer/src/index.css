@@ -847,7 +847,7 @@ html, body, #root {
   }
   /* 侧栏分区标题（macOS 侧栏 section header）：11px 半粗灰字，不画分隔线，不加底色、随列表滚动 */
   .sidebar-section-head {
-    @apply flex items-center gap-1.5 px-2 pb-1 pt-3 text-subhead font-semibold text-fg-faint;
+    @apply flex items-center gap-1.5 px-2 pb-1 pt-3 text-ui font-semibold text-fg-faint;
   }
   /* 侧栏顶部一行两张入口卡片（数据面板、主页）：常态是浅底加细边框的圆角卡片，悬停加深，当前页用选中色 */
   .sidebar-nav-card {
@@ -865,7 +865,7 @@ html, body, #root {
     @apply flex h-8 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-lg px-2 text-ui text-fg-muted transition-colors hover:bg-hover/80 hover:text-fg;
   }
   .sidebar-section-btn {
-    @apply flex h-6 shrink-0 items-center justify-center rounded-md font-normal text-fg-subtle transition-colors hover:bg-hover/80 hover:text-fg;
+    @apply flex h-7 shrink-0 items-center justify-center rounded-md font-normal text-fg-subtle transition-colors hover:bg-hover/80 hover:text-fg;
   }
   .task-neon-running {
     overflow: hidden;
@@ -1754,25 +1754,14 @@ input[type='range'].seek-input:disabled { cursor: not-allowed; }
 .home-start {
   position: relative;
   isolation: isolate;
+  /* 整体宽度由底部快捷键行决定，上面各区块（.home-fill）不参与撑宽、撑满同宽 */
+  width: max-content;
+  max-width: 100%;
 }
-/* 头部漩涡星云：画布中心对准徽标（徽标中心距顶部 2.75rem），四周渐隐 */
-.home-nebula {
-  position: absolute;
-  top: -6.25rem;
-  left: 50%;
-  z-index: -1;
-  width: min(52rem, 100vw);
-  height: 18rem;
-  transform: translateX(-50%);
-  pointer-events: none;
-  /* 若隐若现：只作氛围，不抢内容 */
-  opacity: 0.42;
-  /* 顶部被滚动区域裁掉的部分提前淡出，避免出现硬边 */
-  -webkit-mask: radial-gradient(ellipse 50% 50% at 50% 50%, #000 50%, transparent 100%), linear-gradient(to bottom, transparent 0, #000 34%);
-  -webkit-mask-composite: source-in;
-  mask: radial-gradient(ellipse 50% 50% at 50% 50%, #000 50%, transparent 100%) intersect, linear-gradient(to bottom, transparent 0, #000 34%);
+.home-fill {
+  width: 0;
+  min-width: 100%;
 }
-:root[data-theme-mode='light'] .home-nebula { opacity: 0.38; }
 
 .home-emblem {
   position: relative;
@@ -1977,14 +1966,11 @@ input[type='range'].seek-input:disabled { cursor: not-allowed; }
 }
 
 .home-shortcuts {
-  position: relative;
-  left: 50%;
-  display: inline-flex;
-  width: max-content;
+  display: flex;
+  justify-content: center;
   align-items: center;
   gap: 0.75rem;
   margin-top: 1.75rem;
-  transform: translateX(-50%);
   white-space: nowrap;
   font-size: 0.6875rem;
   color: rgb(var(--color-fg-faint));
@@ -2011,12 +1997,8 @@ input[type='range'].seek-input:disabled { cursor: not-allowed; }
   animation: home-reveal 520ms cubic-bezier(0.22, 1, 0.36, 1) both;
   animation-delay: calc(var(--home-delay, 0) * 70ms);
 }
-.home-shortcuts.home-reveal { animation-name: home-reveal-centered; }
 @keyframes home-reveal {
   from { opacity: 0; transform: translateY(8px); }
-}
-@keyframes home-reveal-centered {
-  from { opacity: 0; transform: translate(-50%, 8px); }
 }
 @media (prefers-reduced-motion: reduce) {
   .home-reveal,
@@ -2188,6 +2170,27 @@ input[type='range'].seek-input:disabled { cursor: not-allowed; }
   transition: border-color 160ms ease;
 }
 .settings-row:hover { border-color: rgb(var(--color-line-strong)); }
+/* 设置 → 说明：章节标签与功能条目，沿用设置行的玻璃层次 */
+.guide-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  border-radius: 9999px;
+  border: 1px solid rgb(var(--color-line) / 0.85);
+  background: rgb(var(--color-elevated) / 0.45);
+  padding: 0.15rem 0.6rem;
+  font-size: 0.75rem;
+  color: rgb(var(--color-fg-muted));
+  transition: border-color 160ms ease, color 160ms ease;
+}
+.guide-chip:hover { border-color: rgb(var(--color-accent) / 0.5); color: rgb(var(--color-fg)); }
+.guide-item {
+  border-radius: 0.75rem;
+  border: 1px solid rgb(var(--color-line) / 0.85);
+  background: linear-gradient(180deg, rgb(var(--color-elevated) / 0.55), rgb(var(--color-canvas) / 0.35));
+  box-shadow: inset 0 1px 0 var(--glass-spec-edge);
+  padding: 0.6rem 0.875rem;
+}
 
 /* ---------------------------------------------------------------
  * 新建项目弹窗：分段切换（滑块指示）、路径状态行、选项卡片与「完成后启动」CLI 胶囊
@@ -2544,6 +2547,228 @@ input[type='range'].seek-input:disabled { cursor: not-allowed; }
   font-size: 0.75rem;
   color: rgb(var(--color-fg));
 }
+.media-preview-send {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  margin-left: auto;
+  border-radius: 9999px;
+  padding: 0.05rem 0.55rem;
+  font-family: system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+  color: rgb(var(--color-accent));
+  background: rgb(var(--color-accent) / 0.1);
+}
+.media-preview-send:hover { background: rgb(var(--color-accent) / 0.18); }
+/* 视频上叠加的当前字幕：只占底部，不接收鼠标，不挡住播放控件的点击 */
+.media-preview-caption {
+  position: absolute;
+  left: 6%;
+  right: 6%;
+  bottom: 3.4rem;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+  text-align: center;
+}
+.media-preview-caption > span {
+  white-space: pre-line;
+  border-radius: 0.35rem;
+  padding: 0.15rem 0.6rem;
+  font-size: 0.95rem;
+  line-height: 1.45;
+  color: #fff;
+  background: rgb(0 0 0 / 0.62);
+  text-shadow: 0 1px 2px rgb(0 0 0 / 0.8);
+}
+.subtitle-cues {
+  display: flex;
+  min-height: 0;
+  flex-direction: column;
+  border-radius: 0.6rem;
+  border: 1px solid rgb(var(--color-line) / 0.9);
+  overflow: hidden;
+}
+.subtitle-cues-head {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.35rem 0.6rem;
+  font-size: 0.6875rem;
+  color: rgb(var(--color-fg-subtle));
+  border-bottom: 1px solid rgb(var(--color-line) / 0.7);
+}
+.subtitle-cues-head > span:first-of-type { flex: 1; }
+.subtitle-cues-list {
+  position: relative;
+  max-height: 16rem;
+  overflow-y: auto;
+  padding: 0.2rem;
+}
+.subtitle-cue {
+  /* 屏幕外的行跳过布局与绘制，数千条字幕也只排版可见的几行 */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 1.6rem;
+  display: flex;
+  width: 100%;
+  gap: 0.6rem;
+  border-radius: 0.4rem;
+  padding: 0.2rem 0.45rem;
+  text-align: left;
+  font-size: 0.75rem;
+  line-height: 1.45;
+  color: rgb(var(--color-fg-muted));
+}
+.subtitle-cue:hover { background: rgb(var(--color-fg) / 0.06); }
+.subtitle-cue[aria-current='true'] { color: rgb(var(--color-fg)); background: rgb(var(--color-selected)); }
+.subtitle-cue-time {
+  flex-shrink: 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.6875rem;
+  font-variant-numeric: tabular-nums;
+  color: rgb(var(--color-fg-faint));
+  padding-top: 0.05rem;
+}
+.subtitle-cue-text { min-width: 0; white-space: pre-line; overflow-wrap: anywhere; }
+/* 侧栏项目卡片：淡面板底色 + 顶部高光 + 发丝描边 + 柔和投影；包含当前任务的卡片底色略亮、投影更深，像浮起一层。
+ * 不用左侧色条与强描边，选中态仍由任务行的整块填色表达 */
+.folder-card {
+  background: linear-gradient(180deg, rgb(var(--color-fg) / 0.045), rgb(var(--color-fg) / 0.018));
+  box-shadow:
+    inset 0 1px 0 var(--glass-spec-edge),
+    inset 0 0 0 1px rgb(var(--color-line) / 0.55),
+    0 1px 2px rgb(0 0 0 / 0.08);
+  transition: background 0.2s ease, box-shadow 0.2s ease, opacity 0.15s ease;
+}
+.folder-card:hover {
+  box-shadow:
+    inset 0 1px 0 var(--glass-spec-edge),
+    inset 0 0 0 1px rgb(var(--color-line) / 0.8),
+    0 2px 6px -2px rgb(0 0 0 / 0.14);
+}
+.folder-card[data-current='true'] {
+  background: linear-gradient(180deg, rgb(var(--color-accent) / 0.08), rgb(var(--color-fg) / 0.02) 70%);
+  box-shadow:
+    inset 0 1px 0 var(--glass-spec-edge),
+    inset 0 0 0 1px rgb(var(--color-accent) / 0.16),
+    0 8px 20px -12px rgb(0 0 0 / 0.5);
+}
+/* 文件夹图标块：圆角小方块，强调色淡底；参考线从它的中心向下延伸 */
+.folder-card-icon {
+  display: grid;
+  place-items: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  border-radius: 0.5rem;
+  color: rgb(var(--color-accent));
+  background: linear-gradient(180deg, rgb(var(--color-accent) / 0.18), rgb(var(--color-accent) / 0.09));
+  box-shadow: inset 0 1px 0 var(--glass-spec-edge), inset 0 0 0 1px rgb(var(--color-accent) / 0.12);
+}
+.folder-card-tasks { margin-left: 2.25rem; }
+/* 任务行的 CLI 图标块：中性浅底，跨标题与摘要两行 */
+.task-icon-tile {
+  display: grid;
+  flex-shrink: 0;
+  place-items: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  border-radius: 0.5rem;
+  background: rgb(var(--color-fg) / 0.06);
+  box-shadow: inset 0 1px 0 var(--glass-spec-edge), inset 0 0 0 1px rgb(var(--color-line) / 0.5);
+}
+[data-hud-active='true'] .task-icon-tile { background: rgb(var(--color-canvas) / 0.55); }
+
+/* 「运行中」总览：盖在终端区上的实底层（不用 backdrop-filter，避免大面积模糊持续占用 GPU），下层终端照常保活 */
+.running-overview {
+  background:
+    radial-gradient(120% 60% at 50% -10%, rgb(var(--color-accent) / 0.07), transparent 60%),
+    rgb(var(--color-canvas) / 0.97);
+}
+/* 卡片：与侧栏项目卡片同一套玻璃层次；悬停微微抬起，当前任务带淡淡强调色 */
+.running-card {
+  border-radius: 1rem;
+  background: linear-gradient(180deg, rgb(var(--color-fg) / 0.05), rgb(var(--color-fg) / 0.02));
+  box-shadow:
+    inset 0 1px 0 var(--glass-spec-edge),
+    inset 0 0 0 1px rgb(var(--color-line) / 0.6),
+    0 1px 2px rgb(0 0 0 / 0.08);
+  transition: transform 0.18s ease, box-shadow 0.18s ease, background 0.18s ease;
+}
+.running-card:hover {
+  transform: translateY(-2px);
+  box-shadow:
+    inset 0 1px 0 var(--glass-spec-edge),
+    inset 0 0 0 1px rgb(var(--color-accent) / 0.35),
+    0 12px 28px -16px rgb(0 0 0 / 0.55);
+}
+.running-card:focus-visible {
+  outline: 2px solid rgb(var(--color-accent) / 0.7);
+  outline-offset: 2px;
+}
+.running-card[data-current='true'] {
+  background: linear-gradient(180deg, rgb(var(--color-accent) / 0.09), rgb(var(--color-fg) / 0.02) 65%);
+  box-shadow:
+    inset 0 1px 0 var(--glass-spec-edge),
+    inset 0 0 0 1px rgb(var(--color-accent) / 0.22),
+    0 8px 20px -14px rgb(0 0 0 / 0.5);
+}
+/* 终端快照：比卡片更深的凹陷面板，顶部渐隐表示上方还有内容 */
+.running-card-screen {
+  background: rgb(var(--color-canvas) / 0.7);
+  box-shadow: inset 0 0 0 1px rgb(var(--color-line) / 0.45), inset 0 2px 6px rgb(0 0 0 / 0.12);
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  -webkit-mask-image: linear-gradient(180deg, transparent 0, #000 2.25rem);
+  mask-image: linear-gradient(180deg, transparent 0, #000 2.25rem);
+}
+.running-card-enter {
+  opacity: 0;
+  transform: translateX(-3px);
+  transition: opacity 0.15s ease, transform 0.15s ease;
+}
+.running-card:hover .running-card-enter,
+.running-card:focus-visible .running-card-enter { opacity: 1; transform: none; }
+@media (prefers-reduced-motion: reduce) {
+  .running-card, .running-card-enter { transition: none; }
+  .running-card:hover { transform: none; }
+}
+
+/* 文件预览的中文排版检查：标题行下方的可收起面板，列表限高滚动，不遮挡正文 */
+.typography-panel {
+  flex-shrink: 0;
+  border-bottom: 1px solid rgb(var(--color-line) / 0.7);
+  background: rgb(var(--color-panel) / 0.7);
+}
+.typography-panel-head {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.3rem 0.5rem 0.3rem 0.75rem;
+  font-size: 0.75rem;
+  color: rgb(var(--color-fg-muted));
+}
+.typography-panel-head .btn-primary { display: inline-flex; align-items: center; gap: 0.25rem; }
+.typography-panel-list {
+  max-height: 9.5rem;
+  overflow-y: auto;
+  padding: 0 0.3rem 0.3rem;
+}
+.typography-issue {
+  display: flex;
+  width: 100%;
+  align-items: baseline;
+  gap: 0.6rem;
+  border-radius: 0.4rem;
+  padding: 0.15rem 0.45rem;
+  text-align: left;
+  font-size: 0.6875rem;
+  color: rgb(var(--color-fg-muted));
+}
+.typography-issue:enabled:hover { background: rgb(var(--color-fg) / 0.06); color: rgb(var(--color-fg)); }
+.typography-issue-line { flex-shrink: 0; width: 4.5rem; font-variant-numeric: tabular-nums; color: rgb(var(--color-fg-faint)); }
+.typography-issue-rule { flex-shrink: 0; width: 6rem; }
+.typography-issue-change { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.typography-issue-change code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: rgb(var(--color-fg)); }
 
 /* ---------------------------------------------------------------
  * 侧栏迷你音乐播放器：HUD 面板（顶部能量线、角标、频谱核心、发光播放键）
@@ -3249,3 +3474,42 @@ input[type='range'].seek-input:disabled { cursor: not-allowed; }
   .terminal-top-bounce,
   .terminal-bottom-bounce { animation: none; }
 }
+
+/* ---------------------------------------------------------------
+ * 项目类型（编程 / 视频创作 / 写作）：侧栏与「继续上次」的中性灰标记、新建项目的类型三选一、启动页三张入口卡片
+ * ------------------------------------------------------------- */
+.workflow-badge {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 0.2rem;
+  height: 1.05rem;
+  padding: 0 0.3rem;
+  border-radius: 9999px;
+  background: rgb(var(--color-fg) / 0.07);
+  font-size: 0.625rem;
+  color: rgb(var(--color-fg-subtle));
+}
+.project-type {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.5rem;
+}
+.project-type .project-option {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.4rem;
+  text-align: left;
+}
+.home-workflows {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.5rem;
+}
+.home-workflow {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.45rem;
+  padding: 0.7rem 0.75rem;
+}
+.home-workflow .home-icon-tile { color: rgb(var(--color-accent)); }

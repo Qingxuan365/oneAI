@@ -46,6 +46,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   selectWorkspaceDirectory: (currentPath?: string, title?: string) => ipcRenderer.invoke('workspace:select-directory', currentPath, title),
   createProject: (options: CreateProjectOptions) => ipcRenderer.invoke('workspace:create-project', options),
   validateWorkspaceDirectory: (dir: string) => ipcRenderer.invoke('workspace:validate-directory', dir),
+  detectProjectWorkflow: (dir: string) => ipcRenderer.invoke('workspace:detect-workflow', dir),
   selectWorkspaceBackgroundImage: (currentPath?: string) => ipcRenderer.invoke('workspace:select-background-image', currentPath),
   readWorkspaceBackgroundImage: (filePath: string) => ipcRenderer.invoke('workspace:read-background-image', filePath),
   listMusic: (dir?: string) => ipcRenderer.invoke('music:list', dir),
@@ -72,7 +73,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
   getCliEnvInfo: () => ipcRenderer.invoke('cli:env-info'),
   installClis: (cliIds: string[]) => ipcRenderer.invoke('cli:install', cliIds),
   checkCliUpdates: (force?: boolean) => ipcRenderer.invoke('cli:check-updates', force),
-  updateClis: (cliIds: string[]) => ipcRenderer.invoke('cli:update', cliIds),
   cancelCliInstall: () => ipcRenderer.invoke('cli:install-cancel'),
   onCliInstallEvent: (callback: (event: CliInstallEvent) => void) => {
     const subscription = (_event: Electron.IpcRendererEvent, value: CliInstallEvent) => callback(value);
@@ -132,8 +132,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.invoke('preview:allow-dropped', paths),
 
   savePreviewFile: (cwd: string, filePath: string, content: string, original: string) => ipcRenderer.invoke('preview:save', cwd, filePath, content, original),
-  readPreviewFile: (cwd: string, filePath: string) =>
-    ipcRenderer.invoke('preview:read', cwd, filePath),
+  readPreviewFile: (cwd: string, filePath: string, options?: { gitChanges?: boolean }) =>
+    ipcRenderer.invoke('preview:read', cwd, filePath, options),
   readPreviewSheet: (cwd: string, filePath: string, index: number) =>
     ipcRenderer.invoke('preview:sheet', cwd, filePath, index),
   readPreviewDeckImage: (cwd: string, filePath: string, entry: string) =>
@@ -205,9 +205,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
   listGitConflicts: (dir: string) => ipcRenderer.invoke('git:list-conflicts', dir),
   readGitConflictDiff: (dir: string, file: string) => ipcRenderer.invoke('git:conflict-diff', dir, file),
   readGitStatus: (dir: string) => ipcRenderer.invoke('git:status', dir),
+  prepareHandoffFile: (cwd: string, relPath: string) => ipcRenderer.invoke('handoff:prepare', cwd, relPath),
+  statHandoffFile: (cwd: string, relPath: string) => ipcRenderer.invoke('handoff:stat', cwd, relPath),
   readGitChangeDiff: (dir: string, file: string) => ipcRenderer.invoke('git:change-diff', dir, file),
   commitGitChanges: (dir: string, files: string[], message: string) => ipcRenderer.invoke('git:commit', dir, files, message),
   getTaskSummaries: (tasks: Array<{ id: string; cliId: string; cwd: string; createdAt: number; historyId?: string; configDir?: string; includeUsage?: boolean; finalCost?: boolean }>) => ipcRenderer.invoke('task:summaries', tasks),
+  getTaskPrompts: (request: { taskId: string; tasks: Array<{ id: string; cliId: string; cwd: string; createdAt: number; historyId?: string; configDir?: string }> }) => ipcRenderer.invoke('task:prompts', request),
 
   onQuotaUpdate: (callback: (quotas: Record<string, QuotaData>) => void) => {
     const subscription = (_event: Electron.IpcRendererEvent, value: Record<string, QuotaData>) => callback(value);

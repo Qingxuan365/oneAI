@@ -16,18 +16,16 @@ import { Modal } from './Modal';
 import { Account, UsageCli, UsageDay, UsageRow, UsageStats } from '../types';
 import { t } from '../i18n';
 
-const CLI_LABELS: Record<UsageCli, string> = { claude: 'Claude Code', codex: 'Codex', agy: 'Antigravity', pi: 'Pi' };
+const CLI_LABELS: Record<UsageCli, string> = { claude: 'Claude Code', codex: 'Codex', agy: 'Antigravity' };
 const CLI_BAR_CLASSES: Record<UsageCli, string> = {
   agy: 'bg-accent',
   claude: 'bg-warning',
   codex: 'bg-success',
-  pi: 'bg-violet',
 };
 const CLI_DOT_CLASSES: Record<UsageCli, string> = {
   agy: 'bg-accent',
   claude: 'bg-warning',
   codex: 'bg-success',
-  pi: 'bg-violet',
 };
 const weekdays = () => [t('一'), t('二'), t('三'), t('四'), t('五'), t('六'), t('日')];
 
@@ -573,7 +571,7 @@ export const UsageModal: React.FC<UsageModalProps> = ({ isOpen, onClose, account
           <div className="flex items-start gap-2 rounded-lg border border-line/75 bg-surface/40 px-3 py-2.5 text-2xs leading-relaxed text-fg-faint">
             <Info size={13} className="mt-0.5 shrink-0 text-fg-subtle" aria-hidden="true" />
             <p>
-              {t('统计本机 Claude Code、Codex、Antigravity、Pi 的会话记录，请求数为模型回复次数；Antigravity 记录不含模型字段，模型名按会话内的切换记录推断，且无法区分账号，统一归默认账号。暂不含 Kimi Code、OpenCode。')}
+              {t('统计本机 Claude Code、Codex、Antigravity 的会话记录，请求数为模型回复次数；Antigravity 记录不含模型字段，模型名按会话内的切换记录推断，且无法区分账号，统一归默认账号。暂不含 Kimi Code、OpenCode。')}
             </p>
           </div>
         </div>

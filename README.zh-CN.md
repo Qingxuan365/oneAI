@@ -16,16 +16,16 @@ OneAI 把 Codex、Claude Code、Kimi Code、OpenCode 等 AI 编程 CLI 放进同
 
 ## 亮点
 
-- **文件夹树与多任务**：任务按项目文件夹分组，每个任务有状态灯、Git 分支徽标和会话里最近一条消息。在 Windows 上，Claude Code、Codex、Antigravity、Kimi Code 和 Pi 检测到 Shell 命令仍在执行时，即使终端没有输出也会继续显示「运行中」。
+- **文件夹树与多任务**：任务按项目文件夹分组，每个任务有状态灯、Git 分支徽标和会话里最近一条消息。侧栏「运行中」入口用一行两张卡片总览所有运行中的终端（含实时屏幕快照），点卡片直接进入。在 Windows 上，Claude Code、Codex、Antigravity 和 Kimi Code 检测到 Shell 命令仍在执行时，即使终端没有输出也会继续显示「运行中」。
 - **工作树并行**：任务可在独立的 Git 工作树和分支里运行，多个 Agent 同时改一个仓库互不覆盖，完成后在任务右键菜单合并回原分支或丢弃。任务行显示相对原分支的改动量、可点击打开的本地服务端口、运行耗时与估算花费，「待我处理」集中列出有新结果或等待输入的任务。
 - **保活终端**：基于 xterm.js 与 Windows ConPTY（`node-pty`），切换任务或文件夹时终端继续运行。开启关闭时隐藏到托盘后，隐藏窗口也可保留后台终端。
 - **底部两行状态栏**：上行显示任务状态、当前模型、5 小时及每周剩余额度和时钟。下行显示会话 Tokens、缓存命中率、费用、上下文占用，以及 CPU、GPU、内存和网速。
 - **多账号**：Codex、Claude Code、Kimi Code、Grok Build 可并行使用多个账号，点「添加账号」即自动建目录并打开浏览器授权登录。账号只是「配置目录 + 环境变量」，OneAI 不读取、不复制你的登录凭据。
 - **用量分析数据面板**：侧栏「数据面板」入口（`Ctrl + Shift + D`，英文界面为 Dashboard）提供多时间区间 KPI 卡片、近 12 个月活跃热力图、Token / 费用 / 会话趋势图、Top 5 下钻、Token 构成、多分组实时账号配额与可排序模型明细表（仍保留 `Ctrl + Shift + U` 旧版本周用量面板），全部来自本机会话记录。
-- **历史会话**：浏览并恢复 Claude Code、Codex、Kimi Code、Antigravity、Pi、OpenCode 的历史会话。
-- **项目目录树与文件预览**：顶栏右侧可展开项目目录树抽屉（`Ctrl + Shift + E`）浏览、筛选并向终端插入相对路径；单击文件或在终端按住 Ctrl 单击路径，即可预览文件，支持语法高亮并带代码缩略图；除代码与图片外，还能播放视频和音频，渲染 Markdown、HTML 页面与 CSV 表格，打开 PDF、Excel、PowerPoint 与 Word（.docx），不解压即可查看压缩包内容，超出预览上限的文件会提示并提供「用默认程序打开」；目录树可最大化至右侧工作区，左侧浏览文件、右侧查看内容，UTF-8 Markdown 和 TXT 文件支持源码编辑、保存与外部修改冲突检查。
+- **历史会话**：浏览并恢复 Claude Code、Codex、Kimi Code、Antigravity、OpenCode 的历史会话。
+- **项目目录树与文件预览**：顶栏右侧可展开项目目录树抽屉（`Ctrl + Shift + E`）浏览、筛选并向终端插入相对路径；单击文件或在终端按住 Ctrl 单击路径，即可预览文件，支持语法高亮并带代码缩略图；除代码与图片外，还能播放视频和音频，渲染 Markdown、HTML 页面与 CSV 表格，打开 PDF、Excel、PowerPoint 与 Word（.docx），不解压即可查看压缩包内容，超出预览上限的文件会提示并提供「用默认程序打开」；目录树可最大化至右侧工作区，左侧浏览文件、右侧查看内容，UTF-8 Markdown 和 TXT 文件支持源码编辑、保存与外部修改冲突检查，并提供中文排版检查与一键修复；预览里选中的文字可连同路径和行号发送到当前任务；视频会自动加载同名字幕，字幕叠加在画面上、列表可点击跳转，当前时间点也能发送给任务。
 - **区域截图与长截图**：侧栏底栏「截图」可在 OneAI 窗口内框选区域，复制、另存为 PNG，或直接发送到当前任务及其他运行中的任务；长截图时滚动鼠标滚轮，自动拼接成一张长图。
-- **任意 CLI**：按 `PATH` 自动检测已安装的 CLI，其他命令可添加为自定义 CLI；启动时可检查已安装 CLI 的新版本，在主页一键更新。
+- **任意 CLI**：按 `PATH` 自动检测已安装的 CLI，其他命令可添加为自定义 CLI。
 - **外观与氛围**：macOS Liquid Glass 液态玻璃界面，提供三档玻璃材质、25 个主题（浅色、深色、护眼与编辑器配色）、6 套内置 macOS 风格壁纸 / 自定义本地背景，以及可独立开关的工作区雨雪氛围效果。
 - **简体中文、繁体中文与英文**，以及支持一键安装常用 CLI 的简短首次引导。
 
@@ -33,9 +33,9 @@ OneAI 把 Codex、Claude Code、Kimi Code、OpenCode 等 AI 编程 CLI 放进同
 
 ## 支持的 CLI
 
-启动时，OneAI 按你的 `PATH` 查找下列命令，只提供找到的 CLI。清单在 [`src/main/known-clis.json`](src/main/known-clis.json)，「设置 → CLI」列出本机已安装的那些。
+OneAI 支持 6 款 CLI。启动时按你的 `PATH` 查找它们的命令，只提供找到的 CLI。清单在 [`src/main/known-clis.json`](src/main/known-clis.json)，「设置 → CLI」列出本机已安装的那些。
 
-Aider、Amp、Antigravity、Auggie、Claude Code、Cline、CodeBuddy、Codex、Continue、Crush、Droid、Goose、Grok Build、iFlow CLI、Junie CLI、Kilo Code、Kimi Code、Kiro CLI、Mistral Vibe、OpenCode、OpenHands、Pi、Qwen Code。
+Antigravity、Claude Code、Codex、Grok Build、Kimi Code、OpenCode。
 
 不在清单里的 CLI，可在「设置 → CLI」填写名称和启动命令添加。所有 CLI 都在普通终端里运行，额外功能取决于各 CLI 的本机会话格式：
 
@@ -46,9 +46,8 @@ Aider、Amp、Antigravity、Auggie、Claude Code、Cline、CodeBuddy、Codex、C
 | Kimi Code | 支持 | 支持 | 支持 | 暂不支持 | 支持 |
 | Antigravity | 支持 | | 支持 | 支持 | 仅切换 |
 | Grok Build | | | | | 支持 |
-| Pi | | | 支持 | 支持 | |
 | OpenCode | | | 支持 | | |
-| 其他 CLI 与自定义 CLI | | | | | |
+| 自定义 CLI | | | | | |
 
 包装 Claude Code、Codex 或 Kimi Code 的自定义 CLI，可设置「会话格式」来显示任务摘要和状态栏里默认账号的额度。
 

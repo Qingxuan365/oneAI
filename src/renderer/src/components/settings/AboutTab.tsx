@@ -69,13 +69,6 @@ export function AboutTab({ settings, update, updateState, onCheckForUpdates, onO
           </span>
           <Switch label={t('启动时自动检查更新')} checked={settings.autoCheckUpdates !== false} onChange={(checked) => update({ autoCheckUpdates: checked })} />
         </div>
-        <div className={row}>
-          <span>
-            <span className="block">{t('启动时检查 CLI 新版本')}</span>
-            <span className="block text-xs text-fg-faint">{t('只检查本机已安装的 CLI，向 npm 官方源查询最新版本（12 小时内不重复查询）；有更新时在主页列出，可一键更新')}</span>
-          </span>
-          <Switch label={t('启动时检查 CLI 新版本')} checked={settings.checkCliUpdates !== false} onChange={(checked) => update({ checkCliUpdates: checked })} />
-        </div>
         {onOpenUpdateRelease && (
           <div className={row}>
             <span>

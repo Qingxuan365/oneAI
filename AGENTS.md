@@ -2,7 +2,7 @@
 
 ## 1. 项目定位与架构约定
 
-OneAI 是专为本地多 AI 编程 CLI（如 Codex、Kimi Code、OpenCode）打造的桌面集成工作台。
+OneAI 是面向本地多 AI CLI（如 Codex、Claude Code、Kimi Code、OpenCode、Antigravity）的桌面集成工作台，围绕编程、视频创作（Remotion 代码驱动动画）与写作三条核心工作流组织任务、呈现产物并将人的反馈准确送回终端。
 核心技术选型：
 - 运行时：Electron + Node.js
 - 底层进程：`node-pty`（调用 Windows ConPTY API）
@@ -53,9 +53,11 @@ d:/GitHub/OneAI/
 │   │   ├── task-ports.ts      # 任务监听的本机端口：解析 netstat 监听行（不依赖状态列文字），沿进程快照归到任务终端根进程
 │   │   ├── task-cost.ts       # 任务花费：复用 Dashboard 的会话解析与价格表，按会话文件估算美元成本（每文件最多每分钟重算一次）
 │   │   ├── task-summary.ts    # 读取任务对应会话（Claude / Codex / Kimi 的本机会话文件）里最近一条用户消息，供侧栏任务行第二行
+│   │   ├── task-prompts.ts    # 任务右键「提示词历史」：按与侧栏摘要相同的规则找到任务会话，流式读出全部用户提示词（Claude / Codex，Kimi 只有最后一条），有条数与读取字节上限
+│   │   ├── handoff-files.ts   # 一键交接的交接文件：只允许任务目录内 `.tmp/handoffs/*.md`，建目录时放只忽略自身的 .gitignore，重名加序号，读取大小与修改时间供新任务判断是否写完
 │   │   ├── model-format.ts    # Claude 模型 id 转显示名（无副作用，额度与用量共用）
 │   │   ├── model-pricing.ts   # 公开模型 API 等值费率表，供 Dashboard 估算已收录模型的成本与价格覆盖率
-│   │   ├── usage-stats.ts     # 本周用量与 Dashboard 统计：流式解析 Claude Code / Codex（含 archived_sessions 与 .jsonl.zst，用 fzstd 解压）/ Antigravity（优先紧凑版 transcript.jsonl）/ Pi 本机会话记录（按文件 mtime + 大小缓存解析结果并持久化到 userData）
+│   │   ├── usage-stats.ts     # 本周用量与 Dashboard 统计：流式解析 Claude Code / Codex（含 archived_sessions 与 .jsonl.zst，用 fzstd 解压）/ Antigravity（优先紧凑版 transcript.jsonl）本机会话记录（按文件 mtime + 大小缓存解析结果并持久化到 userData）
 │   │   ├── git-branch.ts      # 分支徽标读取 .git/HEAD，目录树通过本机 Git 列出并切换本地分支
 │   │   ├── git-commit.ts      # 目录树 Git 提交：读取仓库变更状态、单文件差异并精确提交所选文件到本地仓库
 │   │   ├── git-worktree.ts    # 任务级 Git 工作树：在仓库旁 `<仓库名>.worktrees/` 创建 `oneai/` 分支的工作树、读取相对原分支的改动量、合并回原分支（冲突自动撤销）与删除，只操作 OneAI 自己创建的工作树
@@ -65,7 +67,6 @@ d:/GitHub/OneAI/
 │   │   ├── account-login.ts   # 多账号：调用 CLI 自带状态命令判断登录状态（Kimi Code 只检查凭据文件是否存在）
 │   │   ├── cli-detect.ts      # 按 PATH 检测已知 CLI（清单取自 known-clis.json）与用户自定义 CLI 是否已安装，支持刷新 Windows 注册表 PATH 与检测 Git
 │   │   ├── cli-installer.ts   # 按队列串行执行已知推荐 CLI 的官方 Windows PowerShell 安装脚本（缺少的 Git / Node.js 先用 winget 排在队首安装）、推送实时日志、支持中止并在装完刷新 PATH
-│   │   ├── cli-updates.ts     # 已安装 CLI 的新版本检查：`--version` 读本机版本、npm 官方源查最新版本（12 小时缓存），只检查 known-clis.json 里登记了 update 的 CLI；更新由 cli-installer 的队列执行 CLI 自带更新命令
 │   │   ├── known-clis.json    # 已知 AI 编程 CLI 清单（id / 名称 / 命令 / 可选 installer 元数据），新增支持的 CLI 只改这里
 │   │   ├── i18n.ts            # 主进程文案翻译（t()），语言由渲染进程通过 IPC 同步
 │   │   ├── file-preview.ts    # 文件预览入口：按类型分派（文本、图片、音视频、PDF、Excel、PPT、Word、压缩包），各类型大小上限、Markdown / TXT 带原文冲突检查的保存、「用默认程序打开」（只放行数据文件），限制在任务 cwd 内（及粘贴/拖入图片白名单）
@@ -80,20 +81,22 @@ d:/GitHub/OneAI/
 │   │   ├── ooxml.ts           # Office XML 共用：文本解码、属性读取与轻量 XML 树解析
 │   │   ├── pptx-layout.ts     # PPT 页面排版：读取幻灯片 / 版式 / 母版的形状、图片、表格与背景，换算成按页宽比例的坐标；主题色与渐变在 pptx-theme.ts，文字段落在 pptx-text.ts，自定义形状路径（a:custGeom → SVG）在 pptx-geometry.ts
 │   │   ├── docx-preview.ts    # Word（.docx）结构化解析：按样式名识别标题、编号与项目符号列表、表格、图片引用，有段落数与大小上限
-│   │   ├── project-create.ts  # 新建项目目录、路径校验与可选 git init 初始化
+│   │   ├── project-create.ts  # 新建项目目录、路径校验、视频 / 写作起始模板写入、可选 git init 初始化，以及只读 package.json 自动识别 Remotion 视频项目
 │   │   ├── music-library.ts   # 音乐：扫描本地音乐目录、经 oneai-music:// 流式协议（及兼容读取）提供本地音频，并把在线音乐的 .m3u / .pls 歌单展开成曲目（只接受 http(s)）
 │   │   ├── workspace-store.ts # 工作区状态落盘：启动同步读取，运行期异步串行原子写入，退出前兜底刷盘
 │   │   ├── workspace-background.ts # 工作区背景图片：通过原生文件对话框选择并校验本地图片（最大 15 MB），经 oneai-bg:// 只读流式协议（或单测回退 data URL）提供给渲染进程
 │   │   ├── window-state.ts    # 窗口状态落盘：尺寸、位置（含多屏越界保护）、最大化状态与上次主题底色 / 标题栏覆盖层色值
 │   │   ├── updater.ts         # 软件更新：基于 electron-updater 检测 GitHub Releases、应用内下载与重启覆盖安装（开发模式、便携版或缺少 latest.yml 时降级为 Releases API 检测并跳转浏览器下载）
 │   │   ├── sqlite-reader.ts   # 零依赖只读 SQLite + WAL 表扫描器（供 Antigravity 与 OpenCode 历史会话无锁读取）
-│   │   └── session-history.ts # 读取 Claude / Codex（含 archived_sessions 与 .jsonl.zst）/ Kimi（含多账号目录）以及 Antigravity / Pi / OpenCode 本机历史会话与恢复命令（按文件签名缓存）
+│   │   └── session-history.ts # 读取 Claude / Codex（含 archived_sessions 与 .jsonl.zst）/ Kimi（含多账号目录）以及 Antigravity / OpenCode 本机历史会话与恢复命令（按文件签名缓存）
 │   ├── preload/               # 预加载脚本（构建时由 vite.config.ts 自动校验两份接口键集合一致）
 │   │   ├── index.cjs          # 运行时实际加载的 preload，由 vite.config.ts 复制到 dist-electron/preload/
 │   │   └── index.ts           # 同一组接口的 TS 版本，不参与构建；修改接口时须与 index.cjs 同步
 │   ├── shared/                # 主进程与渲染进程共用
 │   │   ├── definition.ts      # 文件预览跳转定义：在单个文件内按规则查找函数、类、变量、参数与 import（按缩进估算作用域），以及目标文件里的导出定义
 │   │   ├── definitionRequest.ts # 跨文件跳转：根据点击处的 import / 包限定名生成交给主进程的查找请求
+│   │   ├── cjkTypography.ts   # 中文排版检查与修复：中英文间距、全角标点、破折号、全角标点旁空格；跳过代码、网址、链接地址、HTML 与 frontmatter，查找与修复共用同一组编辑
+│   │   ├── workflows.ts       # 项目类型（code / video / writing）清单、校验、视频与写作起始模板，以及 Remotion 依赖 / 项目名校验（主进程与渲染进程共用）
 │   │   ├── types.ts           # 跨进程共享数据结构与内置主题 ID 清单（THEME_IDS）单一事实源
 │   │   ├── paths.ts           # folderKey、终端路径安全加引号与终端输出路径候选提取
 │   │   ├── i18n.ts            # 语言类型、系统语言判断与 translate()
@@ -108,7 +111,7 @@ d:/GitHub/OneAI/
 │           ├── App.tsx                   # 组合各 hook、跨模块的交互处理（新建 / 关闭 / 重启任务等）与页面布局
 │           ├── appSettings.ts            # 设置默认值、读取校验与界面缩放档位
 │           ├── shortcuts.ts              # 全局快捷键的按键判定（纯函数）
-│           ├── hooks/                    # 状态与副作用：useAppSettings / useAppearance / useAppUpdate / useConfirmDialog / useWorkReminder / usePersistentState / useWorkspace / useSessions / useQuotas / useSessionHistory / useGitBranches / useTaskSummaries / useTitleBarOverlay / useShortcuts / useDashboardStats / useProjectTreeCache / useProjectGit / useProjectSearch / useTreeFeedback / useAppearanceControls / useSidebarResize / useGreetingSlot / useTaskRename / useSidebarDrag / useRecentSection / useFolderGitChanges / useSidebarMenu / useReviewGitHint / useTerminalSearch / useQueuedPrompts / useCliUpdates / useScreenshot / useTreePaneResize / usePreviewDefinitionJump / useTaskBusyTime / useTaskRuntimeInfo / useMotionPause / useMarkdownOutlineSpy
+│           ├── hooks/                    # 状态与副作用：useAppSettings / useAppearance / useAppUpdate / useConfirmDialog / useWorkReminder / usePersistentState / useWorkspace / useSessions / useQuotas / useSessionHistory / useGitBranches / useTaskSummaries / usePromptHistory / useTitleBarOverlay / useShortcuts / useDashboardStats / useProjectTreeCache / useProjectGit / useProjectSearch / useTreeFeedback / useAppearanceControls / useSidebarResize / useGreetingSlot / useTaskRename / useSidebarDrag / useRecentSection / useFolderGitChanges / useSidebarMenu / useReviewGitHint / useTerminalSearch / useQueuedPrompts / useScreenshot / useTreePaneResize / usePreviewDefinitionJump / useTaskBusyTime / useTaskRuntimeInfo / useMotionPause / useMarkdownOutlineSpy / usePreviewSelectionSend / useSubtitleTrack / useRunningOverview / useProjectWorkflows
 │           ├── index.css                 # 语义颜色 token、各主题配色变量、通用控件类（icon-btn / btn-* / input / option）与底部状态栏容器查询断点
 │           ├── themes.ts                 # 主题明暗基调与设置页主题选项（浅 / 深、护眼、编辑器三组）；新增主题须同步 shared/types.ts、index.css、index.html 与 terminalThemes.ts
 │           ├── motionPause.ts            # 无人观看（窗口失焦、隐藏或 60 秒无键鼠操作）的判定：装饰性循环动画据此切到静态样式（useMotionPause 维护 <html data-motion-paused>）
@@ -124,7 +127,7 @@ d:/GitHub/OneAI/
 │           ├── terminalBuffer.ts         # 终端缓冲区文字与链接范围、ConPTY 数据净化、xterm 安全销毁
 │           ├── screenshotTargets.ts      # 截图可发送到的其他任务：存活状态、排除当前任务、按侧栏文件夹分组
 │           ├── terminalScrollTop.ts      # 终端「回到顶部」的缓出滚动与回弹动画（减少动态效果时直接跳转）
-│           ├── terminalImeAnchor.ts      # 隐藏真实光标的 CLI（Kimi / Pi 等）的输入法候选框定位
+│           ├── terminalImeAnchor.ts      # 隐藏真实光标的 CLI（Kimi 等）的输入法候选框定位
 │           ├── terminalThemes.ts         # 各界面主题对应的 xterm 配色
 │           ├── projectTreeModel.ts       # 目录树纯逻辑：缓存结构、扁平行计算（buildFlatRows）、文件类型集合与 Git 变更标记
 │           ├── dashboardMetrics.ts       # Dashboard 纯计算与格式化模块：按时间范围与 Agent / 项目 / 账号过滤会话记录、计算 KPI / 热力图 / 月度与日趋势 / Top 5 / 构成 / 模型明细
@@ -142,23 +145,31 @@ d:/GitHub/OneAI/
 │           ├── delimitedText.ts          # CSV / TSV 解析（RFC 4180、行列上限）与 Excel 列名
 │           ├── longScreenshot.ts         # 长截图滚轮闸门：两次截帧之间放行的滚动量不超过选区高度一半，保证相邻两帧重叠
 │           ├── markdownOutline.ts        # Markdown 预览大纲跟随滚动：当前章节判定与大纲列表的滚动位置
+│           ├── previewSelection.ts       # 文件预览「发送到任务」：选区 / 视频时间点转成带 `路径:行号` 的提示词（括号粘贴用多行引用，否则单行），渲染页选区定位回源码行
+│           ├── subtitles.ts              # 字幕解析（SRT / WebVTT / ASS·SSA 的时间轴与文字）、当前字幕查找与同名字幕候选
+│           ├── guideContent.ts           # 设置 → 说明的功能介绍（按章节，文案经 T() 登记、只显示当前语言）与关键词过滤；新增功能时在这里补一条
+│           ├── runningOverview.ts        # 「运行中」总览纯逻辑：存活任务按侧栏顺序列出、终端快照裁剪（末尾 14 行、合并空行）与比较
 │           ├── components/
-│           │   ├── Sidebar.tsx           # 左侧导航（参照 macOS 侧栏）：品牌区（居中的图标与名称、等宽版本号与更新徽标、按工作时段切换的提示语（HomeGreeting.tsx））、一行两张入口卡片（数据面板、主页）、「待我处理」分区（sidebar/AttentionTasks.tsx，待查看与等待输入的任务）、「项目」分区（标题右侧有历史与新建项目，标题下一行显示运行中任务数）、文件夹树（Git 分支、任务）与「最近任务」分区，底栏放设置与截图两个按钮；头部、文件夹段、任务行、折叠窄条、最近任务与右键菜单在 sidebar/
+│           │   ├── Sidebar.tsx           # 左侧导航（参照 macOS 侧栏）：品牌区（居中的图标与名称、等宽版本号与更新徽标、按工作时段切换的提示语（HomeGreeting.tsx））、一行三张入口卡片（数据面板、会话面板（打开「运行中」总览）、主页）、「待我处理」分区（sidebar/AttentionTasks.tsx，待查看与等待输入的任务）、「项目」分区（标题右侧有历史与新建项目）、文件夹树（Git 分支、项目类型标记、任务）与「最近任务」分区，底栏放设置与截图两个按钮；头部、文件夹段、任务行、折叠窄条、最近任务、项目类型菜单（FolderWorkflowItems.tsx）与右键菜单在 sidebar/
+│           │   ├── RunningOverview.tsx   # 「运行中」总览：盖在终端区上、一行两张卡片（状态、项目与分支、终端屏幕快照、最近消息与模型），点击进入终端、Esc 返回；快照由 useRunningOverview 在打开且窗口可见时每秒读取
 │           │   ├── ScreenshotOverlay.tsx # 区域截图遮罩：框选（遮罩与边框只画在选区外）、工具条（长截图 / 复制 / 保存 / 发送到当前任务或其他任务），长截图时滚轮穿透到下方内容并边滚边拼接
 │           │   ├── ScreenshotTaskMenu.tsx # 截图工具条「发送到其他任务」菜单：按文件夹分组列出其他运行中的任务
 │           │   ├── Topbar.tsx            # 顶部导航栏（侧栏开关、任务面包屑、终端工具、历史与目录树入口）
 │           │   ├── StatusBar.tsx         # 终端下方两行状态栏：上行当前任务状态、额度进度条（5h / 7d / Ctx）、模型与时钟，下行 Tokens / Cache / Cost 与系统资源
 │           │   ├── InlineQuotaText.tsx   # 状态栏额度与会话用量（分 limits / usage 两行输出，所有 CLI 共用），5h / 7d / Ctx 用进度条加百分数
 │           │   ├── SystemStatsText.tsx   # 状态栏下行右侧纯文字 CPU / GPU / 内存 / 网速，订阅 `system:stats`
-│           │   ├── HomeStart.tsx         # 没有活动任务时的启动页：项目与分支、继续上次、按 CLI 新建任务与快捷键，漩涡星云背景（HomeNebula.tsx，星系数据在 homeNebula.ts）与徽标轨道环
-│           │   ├── HomeCliUpdates.tsx    # 启动页「CLI 有新版本」列表：当前 → 最新版本、单个 / 全部更新、排队与失败重试
+│           │   ├── HomeStart.tsx         # 没有活动任务时的启动页：项目与分支、三张工作流新建卡片（HomeWorkflowCards.tsx）、带类型标记的继续上次、按 CLI 新建任务与快捷键，徽标轨道环
+│           │   ├── WorkflowBadge.tsx     # 项目类型徽标（视频创作 / 写作；编程默认不显示）与工作流元信息，侧栏、主页与新建弹窗共用
 │           │   ├── TerminalViewport.tsx  # xterm.js 多实例保活容器；任务第一次被选中时才创建实例，WebGL 只保留最近显示的 8 个；搜索与排队提示词在 useTerminalSearch / useQueuedPrompts，配色、缓冲区与输入法定位在 terminal*.ts
 │           │   ├── TerminalSearchBar.tsx # 终端关键字搜索栏
+│           │   ├── QueuedPromptGateBar.tsx # 一键交接：新任务等原会话写交接文件时，终端左上角的等待提示与「立即发送」
 │           │   ├── NewTaskModal.tsx      # 新建 Task 弹窗（该 CLI 配置了账号时可选账号）
-│           │   ├── NewProjectModal.tsx   # 新建项目 / 打开已有文件夹弹窗：实时校验名称与目标路径、最近上级目录、可选 Git 仓库与起始文件、创建后直接启动 CLI
+│           │   ├── NewProjectModal.tsx   # 新建项目 / 打开已有文件夹弹窗：项目类型三选一（ProjectTypePicker.tsx）、视频 / 写作起始模板与可选 Remotion 脚手架、实时校验名称与目标路径、最近上级目录、可选 Git 仓库与起始文件、创建后直接启动 CLI
 │           │   ├── CliRadialPalette.tsx  # 文件夹「+」按钮的 CLI 径向轮盘选单（支持置顶、多账号与自定义新建）
 │           │   ├── PreviewMinimap.tsx    # 文件预览右侧的代码缩略图（canvas 绘制，滑块可点击 / 拖动；由设置 previewMinimap 控制）
-│           │   ├── MediaPreview.tsx      # 文件预览里的视频 / 音频播放与时长、分辨率信息
+│           │   ├── MediaPreview.tsx      # 文件预览里的视频 / 音频播放与时长、分辨率信息，同名字幕叠加（useSubtitleTrack）与「发送时间点」
+│           │   ├── SubtitleCueList.tsx   # 媒体预览下方的字幕列表：当前句高亮、点击跳转
+│           │   ├── TypographyPanel.tsx   # 文件预览的中文排版检查面板：问题列表（原文 → 修改后片段）、定位与全部修复
 │           │   ├── MarkdownPreview.tsx   # Markdown 渲染（marked + highlight.js），放在不允许脚本的沙箱 iframe 里（同源仅供外层读取滚动位置、高亮大纲当前章节）
 │           │   ├── DataTable.tsx         # 虚拟滚动的只读表格（CSV 与 Excel 共用），只挂载可见行
 │           │   ├── OfficePreview.tsx     # Excel 工作表标签与表格、PPT 逐页卡片（图片按需读取，包内图片组件与 Word 共用）
@@ -167,13 +178,14 @@ d:/GitHub/OneAI/
 │           │   ├── ExternalOpenNotice.tsx # 预览受限时的原因说明、推荐软件与「用默认程序打开」
 │           │   ├── PreviewErrorBoundary.tsx # 预览内容的错误边界，单个文件渲染出错不影响主界面
 │           │   ├── FilePreviewPanel.tsx  # 终端右侧文件预览与 Markdown / TXT 编辑面板（Ctrl+单击终端路径打开，宽度可拖拽、持久化并支持双击重置）
+│           │   ├── PromptHistoryModal.tsx # 任务右键「提示词历史」弹窗：与历史会话同款，搜索、键盘选择、填入终端（不发送）或复制；状态与读取在 usePromptHistory，时间分段与高亮与 HistoryModal 共用 historyText.tsx
 │           │   ├── HistoryModal.tsx      # 历史会话弹窗（侧栏「项目」标题右侧入口 / Ctrl+Shift+H）：按日期分段，CLI 胶囊筛选与「仅当前项目」、多关键词高亮搜索、键盘选择与复制恢复命令
 │           │   ├── ProjectTreeDrawer.tsx # 项目目录树抽屉（顶栏右上角入口 / Ctrl+Shift+E）：懒加载目录树、筛选与全项目文件名搜索、Git 变更标记、预览与插入路径，最大化时经 portal 嵌入主区域的终端位置（顶栏、状态栏保留，终端在下层保活，projectTree/FileWorkspace.tsx）并内嵌编辑面板；行、搜索结果、右键菜单与图标在 projectTree/
 │           │   ├── GitCommitModal.tsx    # 目录树入口的本地 Git 提交弹窗（勾选变更文件、查看单文件差异、输入说明并提交）
 │           │   ├── GitConflictDiffModal.tsx # 目录树入口的只读 Git 冲突文件与合并差异
 │           │   ├── UsageModal.tsx        # 本周用量弹窗（快捷键 Ctrl+Shift+U）：按 CLI → 账号 → 模型分组的用量表与近 26 周每日请求数方块图
 │           │   ├── DashboardView.tsx     # Dashboard 主分析页面（侧栏顶部入口 / Ctrl+Shift+D）：跨周期 KPI、12 个月活跃热力图、趋势图、Top 5 分布、Token 构成、多组实时账号配额与模型明细，终端后台保活；各卡片（筛选栏、KPI、热力图、趋势、分布、构成、配额、模型、任务）在 dashboard/
-│           │   ├── SettingsModal.tsx     # 分页设置：外观、时间、终端、账号、CLI、提醒、快捷键列表、关于与更新；各分页与通用控件（Section / Switch / IntField）在 settings/
+│           │   ├── SettingsModal.tsx     # 分页设置：外观、时间、终端、账号、CLI、提醒、快捷键列表、说明（全部功能介绍，内容在 guideContent.ts）、关于与更新；各分页与通用控件（Section / Switch / IntField）在 settings/
 │           │   ├── UpdateModal.tsx       # 软件更新弹窗：版本对比、更新说明、下载进度、立即重启安装、忽略此版本与 GitHub 发布页兜底
 │           │   ├── AccountsSettings.tsx  # 设置 → 账号：添加 / 编辑 / 删除账号、登录入口与登录状态
 │           │   ├── CliSettings.tsx       # 设置 → CLI：本机已安装的已知 CLI（清单取自主进程，与欢迎页一致）、重新检测、添加 / 编辑 / 删除自定义 CLI
@@ -206,6 +218,7 @@ interface FolderEntry {
   path: string;           // 首次出现时的原始路径
   isExpanded: boolean;    // 展开/折叠
   pinned?: boolean;       // 置顶：置顶的文件夹始终排在最前，拖动排序只在同组内生效
+  workflow?: 'code' | 'video' | 'writing'; // 手动设置的项目类型；缺省按自动识别（Remotion → video）或 code 处理
 }
 
 // 具体任务终端会话模型
@@ -252,7 +265,7 @@ interface Account {
 4. **界面一致性**：
    - 新弹窗统一使用 `Modal.tsx` 外壳，确认与通知使用 `ConfirmDialog.tsx`，不调用原生 `window.confirm` / `window.alert`。
    - 全局快捷键在捕获阶段统一处理：按键判定写在 `shortcuts.ts`（`resolveShortcut`），对应操作由 `App.tsx` 经 `useShortcuts` 执行；只使用 `Ctrl+Tab`、`Ctrl+数字`、`Ctrl+Shift+字母`、`Ctrl+,` 这类终端程序不用的组合，不占用 `Ctrl+字母`；新增后同步更新设置页的快捷键列表。
-   - 视觉语言对齐最新 macOS（Liquid Glass）：玻璃材质只用于侧栏、顶栏、菜单与弹窗这类控件层；选中态用整块圆角填色（`bg-selected`），不加角标、描边或跟随光标的光效；工具栏按钮不带底框；侧栏分区用 `.sidebar-section-head`（11px 半粗灰字），不画分隔线；侧栏底部只放底栏的设置与截图两个按钮，其他关键操作不放在侧栏底部；强调色只留给图标、关键状态与主按钮；Git 分支标签统一用紫色文字加淡紫底（`bg-violet/10 text-violet`，不加边框）以便区分，其余标签用中性灰；字号用 `ui`(13) / `2xs`(12) / `subhead`(11) / `footnote`(10)，圆角按同心嵌套用 `rounded-lg`(8) / `rounded-popover`(12) / `rounded-sheet`(16)。
+   - 视觉语言对齐最新 macOS（Liquid Glass）：玻璃材质只用于侧栏、顶栏、菜单与弹窗这类控件层；选中态用整块圆角填色（`bg-selected`），不加角标、描边或跟随光标的光效；工具栏按钮不带底框；侧栏分区用 `.sidebar-section-head`（13px 半粗灰字），不画分隔线；侧栏底部只放底栏的设置与截图两个按钮，其他关键操作不放在侧栏底部；强调色只留给图标、关键状态与主按钮；Git 分支标签统一用紫色文字加淡紫底（`bg-violet/10 text-violet`，不加边框）以便区分，其余标签用中性灰；字号用 `ui`(13) / `2xs`(12) / `subhead`(11) / `footnote`(10)，圆角按同心嵌套用 `rounded-lg`(8) / `rounded-popover`(12) / `rounded-sheet`(16)。
    - 顶栏只放导航与操作，不再放额度、资源与时钟。状态栏新增内容前先确认各宽度下两行都不溢出，次要信息通过 `index.css` 的 `statusbar` 容器查询收起；顶栏改动须在 `npm run check:ui` 的宽度检查中确认无重叠且任务名不被挤没。
 5. **多语言**：
    - 所有显示给用户的文案经过 `t()`，代码使用简体中文原文，在 `src/shared/en.ts` 和 `src/shared/zh-TW.ts` 登记译文。模块级常量用 `T()` 登记，渲染时调用 `t()`，随语言变化的对象属性用 getter。各语言保留相同的 `{name}` 占位符。

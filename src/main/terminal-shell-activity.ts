@@ -10,8 +10,7 @@ while ($null -ne [Console]::In.ReadLine()) {
       if ($null -eq $row.CreationDate) { continue }
       $line = [string]$row.CommandLine
       $role = 'other'
-      if ($row.Name -match '^(claude|codex|agy|kimi|kimi-code|pi)\.exe$' -or
-          ($row.Name -match '^(node|bun)\.exe$' -and $line -match '(?i)^\s*(?:"[^"]+"|\S+)\s+"?[^"\r\n]*[\\/]pi-coding-agent[\\/][^"\r\n]*\.js(?:"|\s|$)')) {
+      if ($row.Name -match '^(claude|codex|agy|kimi|kimi-code)\.exe$') {
         $role = 'cli'
       } elseif ($row.Name -match '^(cmd|powershell|pwsh|bash|sh|dash|zsh|fish)\.exe$' -and
                 $line -match '(?i)(?:^|\s)(?:/c|-(?:[a-z]*c|command|encodedcommand|file))(?=\s|$)') {

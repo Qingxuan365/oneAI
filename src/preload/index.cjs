@@ -21,6 +21,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   selectWorkspaceDirectory: (currentPath, title) => ipcRenderer.invoke('workspace:select-directory', currentPath, title),
   createProject: (options) => ipcRenderer.invoke('workspace:create-project', options),
   validateWorkspaceDirectory: (dir) => ipcRenderer.invoke('workspace:validate-directory', dir),
+  detectProjectWorkflow: (dir) => ipcRenderer.invoke('workspace:detect-workflow', dir),
   selectWorkspaceBackgroundImage: (currentPath) => ipcRenderer.invoke('workspace:select-background-image', currentPath),
   readWorkspaceBackgroundImage: (filePath) => ipcRenderer.invoke('workspace:read-background-image', filePath),
   loadWorkspaceState: () => ipcRenderer.sendSync('state:load'),
@@ -47,7 +48,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
   getCliEnvInfo: () => ipcRenderer.invoke('cli:env-info'),
   installClis: (cliIds) => ipcRenderer.invoke('cli:install', cliIds),
   checkCliUpdates: (force) => ipcRenderer.invoke('cli:check-updates', force),
-  updateClis: (cliIds) => ipcRenderer.invoke('cli:update', cliIds),
   cancelCliInstall: () => ipcRenderer.invoke('cli:install-cancel'),
   onCliInstallEvent: (callback) => {
     const subscription = (_event, value) => callback(value);
@@ -80,7 +80,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   resolvePreviewPaths: (cwd, candidates) => ipcRenderer.invoke('preview:resolve', cwd, candidates),
   allowDroppedPreview: (paths) => ipcRenderer.invoke('preview:allow-dropped', paths),
   savePreviewFile: (cwd, filePath, content, original) => ipcRenderer.invoke('preview:save', cwd, filePath, content, original),
-  readPreviewFile: (cwd, filePath) => ipcRenderer.invoke('preview:read', cwd, filePath),
+  readPreviewFile: (cwd, filePath, options) => ipcRenderer.invoke('preview:read', cwd, filePath, options),
   readPreviewSheet: (cwd, filePath, index) => ipcRenderer.invoke('preview:sheet', cwd, filePath, index),
   readPreviewDeckImage: (cwd, filePath, entry) => ipcRenderer.invoke('preview:deck-image', cwd, filePath, entry),
   openPreviewExternally: (cwd, filePath) => ipcRenderer.invoke('preview:open-default', cwd, filePath),
@@ -127,9 +127,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
   listGitConflicts: (dir) => ipcRenderer.invoke('git:list-conflicts', dir),
   readGitConflictDiff: (dir, file) => ipcRenderer.invoke('git:conflict-diff', dir, file),
   readGitStatus: (dir) => ipcRenderer.invoke('git:status', dir),
+  prepareHandoffFile: (cwd, relPath) => ipcRenderer.invoke('handoff:prepare', cwd, relPath),
+  statHandoffFile: (cwd, relPath) => ipcRenderer.invoke('handoff:stat', cwd, relPath),
   readGitChangeDiff: (dir, file) => ipcRenderer.invoke('git:change-diff', dir, file),
   commitGitChanges: (dir, files, message) => ipcRenderer.invoke('git:commit', dir, files, message),
   getTaskSummaries: (tasks) => ipcRenderer.invoke('task:summaries', tasks),
+  getTaskPrompts: (request) => ipcRenderer.invoke('task:prompts', request),
   onQuotaUpdate: (callback) => {
     const subscription = (_event, value) => callback(value);
     ipcRenderer.on('quota:update', subscription);

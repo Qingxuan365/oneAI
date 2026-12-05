@@ -10,10 +10,10 @@ import { HomeStart } from './components/HomeStart';
 import { WorkspaceRain } from './components/WorkspaceRain';
 import { WorkspaceSnow } from './components/WorkspaceSnow';
 import { WorkspaceBackground } from './components/WorkspaceBackground';
-import { CustomCli, GitStatusResult, TaskSession, TaskWorktree, QuotaData, HistoryEntry, Account, KnownCliInfo } from './types';
-import { BUILTIN_CLIS, MODEL_PICKER_COMMANDS, mergeDetectedExtras, sortClisAlphabetically } from './clis';
-import { formatAgo } from './taskSummary';
-import { ensureFolder, folderKey, folderName, groupRecent, historySessionKey, nextTaskTitle, orderedTasks, suggestProjectParentDir, taskFolder, tasksInFolder } from './workspaceState';
+import { CustomCli, GitStatusResult, TaskSession, TaskWorktree, QuotaData, HistoryEntry, Account, KnownCliInfo, CliUpdateInfo } from './types';
+import { BUILTIN_CLIS, MODEL_PICKER_COMMANDS, isFeaturedCli, mergeDetectedExtras, sortClisAlphabetically } from './clis';
+import { buildPromptHistoryRequest, formatAgo } from './taskSummary';
+import { ensureFolder, setFolderWorkflow, folderKey, folderName, groupRecent, historySessionKey, nextTaskTitle, orderedTasks, suggestProjectParentDir, taskFolder, tasksInFolder } from './workspaceState';
 import { accountCli, homeDir, quotaKey, toSessionAccount } from './accounts';
 import { quotaCliOf, toCliDef } from './customClis';
 import { DEFAULT_SETTINGS } from './appSettings';
@@ -22,12 +22,12 @@ import { quoteTerminalPath } from '../../shared/paths';
 import { isTaskAlive, startOutcome } from './taskStatus';
 import { isQuotaExhausted, isRelayCli, pickRelayAccount } from './quotaRelay';
 import { playTaskDoneSound } from './taskDoneSound';
-import { buildHandoffFilePath, buildHandoffNotePrompt, buildHandoffPrompt, buildHandoffTaskTitle, buildReviewPrompt, buildReviewTaskTitle } from './reviewPrompt';
+import { buildHandoffFilePath, buildHandoffNotePrompt, buildHandoffPrompt, buildHandoffTaskTitle, buildReviewPrompt, buildReviewTaskTitle, firstSessionPrompt, formatReviewSince, handoffNoteBlocker, reviewGitContext, ReviewOptions } from './reviewPrompt';
 import { useAppSettings } from './hooks/useAppSettings';
 import { useConfirmDialog } from './hooks/useConfirmDialog';
-import { useCliUpdates } from './hooks/useCliUpdates';
 import { buildTaskModels } from './taskModel';
 import { buildScreenshotTargets } from './screenshotTargets';
+import type { TerminalPrompt } from './previewSelection';
 import { useScreenshot } from './hooks/useScreenshot';
 import { ScreenshotOverlay } from './components/ScreenshotOverlay';
 import { useAppUpdate } from './hooks/useAppUpdate';
@@ -36,6 +36,8 @@ import { useAppearance } from './hooks/useAppearance';
 import { useMotionPause } from './hooks/useMotionPause';
 import { usePersistentState } from './hooks/usePersistentState';
 import { useWorkspace } from './hooks/useWorkspace';
+import { useProjectWorkflows } from './hooks/useProjectWorkflows';
+import { isProjectWorkflow, REMOTION_SCAFFOLD_COMMAND, type ProjectWorkflow } from '../../shared/workflows';
 import { useQuotas } from './hooks/useQuotas';
 import { useSessionHistory } from './hooks/useSessionHistory';
 import { useGitBranches } from './hooks/useGitBranches';
@@ -44,6 +46,9 @@ import { useTaskSummaries } from './hooks/useTaskSummaries';
 import { useTaskBusyTime } from './hooks/useTaskBusyTime';
 import { useShortcuts } from './hooks/useShortcuts';
 import { useSessions } from './hooks/useSessions';
+import { useRunningOverview } from './hooks/useRunningOverview';
+import { runningOverviewTasks } from './runningOverview';
+import { RunningOverview } from './components/RunningOverview';
 
 // 低频弹窗与代码预览面板（含 highlight.js 词法表）按需异步分包加载，大幅减小首屏主包解析开销
 const NewTaskModal = lazy(() => import('./components/NewTaskModal').then((m) => ({ default: m.NewTaskModal })));
@@ -73,15 +78,30 @@ const DEFAULT_PREVIEW_WIDTH = 420;
 // 一键交接：等原会话写好交接文件的最长时间，超时后新会话照常开始（提示词里注明文件不存在则跳过）
 const HANDOFF_FILE_WAIT_MS = 5 * 60_000;
 
-/** 轮询等待工作目录内的文件出现；复用文件预览的路径解析，越界或不存在都视为未出现 */
-function waitForProjectFile(cwd: string, relPath: string, timeoutMs: number): Promise<boolean> {
+const HANDOFF_FILE_POLL_MS = 2000;
+
+/** 审核 / 交接时读取工作目录的 Git 状态；调用本身失败时返回 undefined（无法判断是否为仓库），不当成非仓库 */
+function readTaskGitStatus(cwd: string): Promise<GitStatusResult | undefined> {
+  return window.electronAPI?.readGitStatus?.(cwd).catch(() => undefined) ?? Promise.resolve(undefined);
+}
+
+/**
+ * 轮询等待交接文件写好：文件非空且相邻两次读取的大小与修改时间不变才算写完，避免读到写了一半的文件；
+ * shouldStop 为 true（新任务已关闭或用户提前放行）时不再轮询
+ */
+function waitForHandoffFile(cwd: string, relPath: string, timeoutMs: number, shouldStop: () => boolean): Promise<boolean> {
   const deadline = Date.now() + timeoutMs;
+  let last = '';
   return new Promise((resolve) => {
     const check = async () => {
-      const found = await window.electronAPI?.resolvePreviewPaths?.(cwd, [relPath]).then((list) => Boolean(list?.[0]), () => false) ?? false;
-      if (found) resolve(true);
-      else if (Date.now() >= deadline) resolve(false);
-      else window.setTimeout(() => { void check(); }, 2000);
+      const stat = await window.electronAPI?.statHandoffFile?.(cwd, relPath).catch(() => null) ?? null;
+      // 放在 await 之后：首次检查时调用方还没登记 gate
+      if (shouldStop()) return resolve(false);
+      const signature = stat && stat.size > 0 ? `${stat.size}:${stat.mtimeMs}` : '';
+      if (signature && signature === last) return resolve(true);
+      last = signature;
+      if (Date.now() >= deadline) return resolve(false);
+      window.setTimeout(() => { void check(); }, HANDOFF_FILE_POLL_MS);
     };
     void check();
   });
@@ -94,8 +114,10 @@ export const App: React.FC = () => {
     lastFolder, setLastFolder,
     extraClis, setExtraClis, extraClisRef,
     activeTaskId, setActiveTaskId, activeTaskIdRef,
-    reorderFolder, reorderTask, toggleFolderPin,
+    reorderFolder, reorderTask, toggleFolderPin, changeFolderWorkflow,
   } = useWorkspace();
+  // 项目类型：手动设置优先，其余自动识别（Remotion 依赖 → 视频创作）
+  const { workflowOf } = useProjectWorkflows(folders);
   // 待查看：后台任务输出停下或进程退出后，在侧栏标记，切换过去查看或重新开始运行后清除（不持久化）
   const [unreadTaskIds, setUnreadTaskIds] = useState<ReadonlySet<string>>(() => new Set());
   // 「待我处理」等待开始时间（任务 id → 时间戳）：用于按等待时长排序
@@ -155,6 +177,8 @@ export const App: React.FC = () => {
   }, [tasks, unreadTaskIds]);
   const { quotas, setQuotas, quotasRef } = useQuotas();
   const [isNewProjectOpen, setIsNewProjectOpen] = useState(false);
+  // 新建项目弹窗预选的项目类型（主页三张入口卡片）；侧栏入口不预选
+  const [newProjectWorkflow, setNewProjectWorkflow] = useState<ProjectWorkflow | undefined>();
   const [lastProjectParent, setLastProjectParent] = usePersistentState('oneai_last_project_parent', (raw) => raw || '', (value) => value || null);
   const terminalViewportRef = useRef<TerminalViewportRef>(null);
   const { confirmOptions, askConfirm, resolveConfirm, notify } = useConfirmDialog();
@@ -192,6 +216,8 @@ export const App: React.FC = () => {
   const { earlyExitedIdsRef, lastOutputRef, startedAtRef, resolveTaskLaunch, startSession, quotaExhaustedTaskIds } = useSessions({
     tasks, tasksRef, setTasks, accounts: settings.accounts, settingsRef, markUnread, notifyDoneSound,
   });
+  const quotaExhaustedTaskIdsRef = useRef(quotaExhaustedTaskIds);
+  quotaExhaustedTaskIdsRef.current = quotaExhaustedTaskIds;
   const { workReminderVisible, workedHours, dismissWorkReminder } = useWorkReminder(settings.workReminderHours, settings.voiceReminderEnabled);
   const { resolvedTheme, resolvedGlass, customBgDataUrl, hasWorkspaceBackground } = useAppearance(settings);
   useMotionPause();
@@ -341,6 +367,11 @@ export const App: React.FC = () => {
   useTitleBarOverlay([resolvedTheme, resolvedGlass, settings.uiScale]);
 
   const { summaries, summariesRef } = useTaskSummaries(tasks, settings.accounts, allClis, activeTaskId);
+  // 任务右键「历史会话」只给有本机会话记录的 CLI 显示，打开的是与侧栏历史按钮相同的弹窗
+  const canOpenTaskHistory = useCallback(
+    (task: TaskSession) => buildPromptHistoryRequest(task.id, [task], settings.accounts, allClis) !== null,
+    [settings.accounts, allClis],
+  );
   useTaskBusyTime(tasks, setTasks);
 
   // 侧栏任务行第二行右侧的模型名
@@ -348,6 +379,17 @@ export const App: React.FC = () => {
     const cliMap = new Map(allClis.map((cli) => [cli.id, cli]));
     return buildTaskModels(visibleTasks, (task) => cliMap.get(task.groupId), quotas, summaries);
   }, [visibleTasks, allClis, quotas, summaries]);
+
+  // 「运行中」总览：右侧一行两张卡片列出存活的终端；只在打开时每秒读取终端屏幕快照
+  const runningTasks = useMemo(() => runningOverviewTasks(folders, visibleTasks), [folders, visibleTasks]);
+  const runningTaskIds = useMemo(() => runningTasks.map((task) => task.id), [runningTasks]);
+  const readScreenSnapshot = useCallback((taskId: string) => terminalViewportRef.current?.readScreenSnapshot(taskId) ?? null, []);
+  const runningOverview = useRunningOverview(runningTaskIds, readScreenSnapshot);
+  const { close: closeRunningOverview } = runningOverview;
+  const runningCliOf = useMemo(() => {
+    const cliMap = new Map(allClis.map((cli) => [cli.id, cli]));
+    return (task: TaskSession) => cliMap.get(task.groupId);
+  }, [allClis]);
 
   const currentQuota = useMemo((): QuotaData | null => {
     if (!currentGroup || !activeTask) return null;
@@ -410,38 +452,6 @@ export const App: React.FC = () => {
     // 目录树铺满主区域时也要回到启动页；目录树里有未保存的编辑时保留，与新建任务、打开历史一致
     if (isFileTreeOpenRef.current && !fileTreeDirtyRef.current) setIsFileTreeOpen(false);
   }, []);
-
-  // CLI 新版本：启动后检查一次。有更新且用户还没开始操作时打开主页列出；已经在操作就不抢焦点，只在侧栏「主页」卡片上提示
-  const cliUpdates = useCliUpdates(settings.checkCliUpdates !== false);
-  const { runUpdates: runCliUpdates } = cliUpdates;
-  const userActedRef = useRef(false);
-  useEffect(() => {
-    if (cliUpdates.checked) return;
-    const mark = () => { userActedRef.current = true; };
-    window.addEventListener('keydown', mark, true);
-    window.addEventListener('pointerdown', mark, true);
-    return () => {
-      window.removeEventListener('keydown', mark, true);
-      window.removeEventListener('pointerdown', mark, true);
-    };
-  }, [cliUpdates.checked]);
-  const cliUpdateJumpDoneRef = useRef(false);
-  useEffect(() => {
-    if (!cliUpdates.checked || cliUpdateJumpDoneRef.current) return;
-    cliUpdateJumpDoneRef.current = true;
-    if (cliUpdates.updates.length > 0 && !userActedRef.current) handleOpenHome();
-  }, [cliUpdates.checked, cliUpdates.updates.length, handleOpenHome]);
-
-  // 更新前确认：正在运行的同名 CLI 会占用程序文件，Windows 上更新可能失败或打断它们
-  const handleUpdateClis = useCallback(async (cliIds: string[]) => {
-    const inUse = tasksRef.current.filter((task) => cliIds.includes(task.groupId) && (task.status === 'starting' || task.status === 'running' || task.status === 'idle' || task.status === 'waiting'));
-    if (inUse.length > 0 && !(await askConfirm({
-      title: t('更新 CLI'),
-      message: t('有 {n} 个任务正在使用要更新的 CLI。更新时程序文件可能被占用而失败，建议先关闭这些任务。仍要更新吗？', { n: inUse.length }),
-      confirmLabel: t('仍要更新'),
-    }))) return;
-    await runCliUpdates(cliIds);
-  }, [askConfirm, tasksRef, runCliUpdates]);
 
   // 折叠 / 展开文件夹
   const handleToggleFolder = useCallback((folderPath: string) => {
@@ -513,6 +523,18 @@ export const App: React.FC = () => {
       }).catch(() => setTasks((prev) => prev.map((t) => t.id === taskId ? { ...t, status: 'error' } : t)));
     }
   }, [startSession]);
+  // 从侧栏或「运行中」总览选择任务、回到主页时，先收起总览（再次点击当前任务也要能回到终端）
+  const handleSelectTaskFromSidebar = useCallback((taskId: string) => {
+    closeRunningOverview();
+    handleSelectTask(taskId);
+  }, [closeRunningOverview, handleSelectTask]);
+  const handleOpenHomeFromSidebar = useCallback(() => {
+    closeRunningOverview();
+    handleOpenHome();
+  }, [closeRunningOverview, handleOpenHome]);
+  // 其他途径切换任务（快捷键、通知等）或打开数据面板时同样收起总览
+  useEffect(() => { closeRunningOverview(); }, [activeTaskId, closeRunningOverview]);
+  useEffect(() => { if (isDashboardOpen) closeRunningOverview(); }, [isDashboardOpen, closeRunningOverview]);
 
   // 读取主进程已知 CLI 清单（含可自动安装元数据），用于欢迎页与主页补装入口
   useEffect(() => {
@@ -585,13 +607,18 @@ export const App: React.FC = () => {
   }, []);
 
   // 打开新建项目弹窗（支持创建新目录或打开已有文件夹）
-  const handleOpenNewProject = useCallback(() => {
+  const handleOpenNewProject = useCallback((workflow?: unknown) => {
+    // 侧栏按钮直接把点击事件传进来，只接受合法的项目类型
+    setNewProjectWorkflow(isProjectWorkflow(workflow) ? workflow : undefined);
     setIsNewProjectOpen(true);
   }, []);
 
   // 新建项目或打开已有文件夹成功：加入侧栏、更新默认目录并刷新 Git 分支
-  const handleProjectAdded = useCallback((folder: string, options?: { gitWarning?: string; rememberParentDir?: string }) => {
-    setFolders((prev) => ensureFolder(prev, folder, true));
+  const handleProjectAdded = useCallback((folder: string, options?: { gitWarning?: string; rememberParentDir?: string; workflow?: ProjectWorkflow }) => {
+    setFolders((prev) => {
+      const next = ensureFolder(prev, folder, true);
+      return options?.workflow ? setFolderWorkflow(next, folder, options.workflow) : next;
+    });
     setLastFolder(folder);
     refreshGitBranches();
     if (options?.rememberParentDir) {
@@ -629,13 +656,14 @@ export const App: React.FC = () => {
   }, [askConfirm]);
 
   // 创建子任务
-  const handleCreateTask = useCallback(async (groupId: string, title: string, command: string, cwd: string, historyId?: string, accountId?: string, useWorktree = false, folderOverride?: string): Promise<{ success: boolean; taskId?: string; error?: string }> => {
+  const handleCreateTask = useCallback(async (groupId: string, title: string, command: string, cwd: string, historyId?: string, accountId?: string, useWorktree = false, folderOverride?: string, inheritWorktree?: TaskWorktree): Promise<{ success: boolean; taskId?: string; error?: string }> => {
     const newTaskId = `${groupId}-task-${Date.now().toString(36)}`;
     let resolvedCwd = cwd || workspacePathRef.current;
     const account = accountId ? accountsRef.current.find((item) => item.id === accountId) : undefined;
     if (accountId && !account) return { success: false, error: t('所选账号配置不存在，请在「设置 → 账号」中检查。') };
-    // 独立工作树：先在仓库旁建好工作树与新分支，任务从工作树里启动
-    let worktree: TaskWorktree | undefined;
+    // 独立工作树：先在仓库旁建好工作树与新分支，任务从工作树里启动；
+    // 审核 / 交接工作树任务时沿用原任务的工作树（cwd 就是工作树路径），新任务同样能合并、丢弃并显示改动量
+    let worktree: TaskWorktree | undefined = useWorktree ? undefined : inheritWorktree;
     if (useWorktree) {
       const created = await window.electronAPI?.createGitWorktree?.(resolvedCwd, title);
       if (!created) return { success: false, error: t('当前环境无法创建工作树') };
@@ -649,8 +677,8 @@ export const App: React.FC = () => {
       const result = await window.electronAPI.createSession({ id: newTaskId, command: command || 'powershell.exe', cwd: resolvedCwd, shell: isCustomCli, account: account && toSessionAccount(account) });
       if (!result.success) {
         earlyExitedIdsRef.current.delete(newTaskId);
-        // 刚建的工作树还没有任何改动，启动失败时一并清掉
-        if (worktree) void window.electronAPI.removeGitWorktree?.(worktree);
+        // 刚建的工作树还没有任何改动，启动失败时一并清掉；沿用的工作树属于原任务，不能删
+        if (worktree && useWorktree) void window.electronAPI.removeGitWorktree?.(worktree);
         return { success: false, error: result.error || t('终端启动失败') };
       }
     }
@@ -686,6 +714,20 @@ export const App: React.FC = () => {
     return { success: true, taskId: newTaskId };
   }, []);
 
+  // CLI 安装页「可更新」：关闭安装页，在默认文件夹新开系统终端执行更新命令（-NoExit 保留终端以便查看结果）
+  const handleRunCliUpdate = useCallback(async (update: CliUpdateInfo) => {
+    if (!settings.onboardingDone) setSettings((prev) => ({ ...prev, onboardingDone: true }));
+    setIsCliInstallerOpen(false);
+    const result = await handleCreateTask('terminal', t('更新 {name}', { name: update.name }), `powershell.exe -NoExit -Command "${update.command}"`, workspacePathRef.current);
+    if (!result.success) await notify(t('任务启动失败'), result.error || t('终端启动失败'));
+  }, [settings.onboardingDone, setSettings, handleCreateTask, notify]);
+
+  // 新建视频项目勾选了 Remotion 脚手架：在项目目录新开系统终端运行 create-video（-NoExit 保留终端以便查看结果）
+  const handleRunScaffold = useCallback(async (folder: string) => {
+    const result = await handleCreateTask('terminal', t('Remotion 脚手架'), `powershell.exe -NoExit -Command "${REMOTION_SCAFFOLD_COMMAND}"`, folder);
+    if (!result.success) await notify(t('任务启动失败'), result.error || t('终端启动失败'));
+  }, [handleCreateTask, notify]);
+
   // 一键新建：用默认名称、该 CLI 的默认命令在指定文件夹直接启动；失败时转到自定义弹窗修改
   const quickCreatingRef = useRef(new Set<string>());
   const handleQuickNewTask = useCallback(async (folderPath: string, cliId: string, accountId?: string) => {
@@ -708,8 +750,15 @@ export const App: React.FC = () => {
     void handleQuickNewTask(folderPath, cliId, accountId);
   }, [handleQuickNewTask]);
 
+  // 审核 / 交接用：读出任务会话里的用户指令（不支持的 CLI 或读取失败时为 null）
+  const readTaskPromptHistory = useCallback(async (taskId: string) => {
+    const request = buildPromptHistoryRequest(taskId, tasksRef.current, accountsRef.current, allClisRef.current);
+    if (!request) return null;
+    return await window.electronAPI?.getTaskPrompts?.(request).catch(() => null) ?? null;
+  }, []);
+
   // 一键审核：在同一工作目录启动所选 Agent，并在其就绪后自动投递携带当前任务上下文与 Git 变更的代码审核指令
-  const handleReviewTask = useCallback(async (sourceTaskId: string, targetCliId: string, targetAccountId?: string, prefetchedGitStatus?: GitStatusResult | null) => {
+  const handleReviewTask = useCallback(async (sourceTaskId: string, targetCliId: string, targetAccountId?: string, prefetchedGitStatus?: GitStatusResult | null, options?: ReviewOptions) => {
     const sourceTask = tasksRef.current.find((item) => item.id === sourceTaskId);
     const targetCli = allClisRef.current.find((item) => item.id === targetCliId);
     if (!sourceTask || !targetCli) return;
@@ -719,22 +768,39 @@ export const App: React.FC = () => {
     try {
       const sourceCliName = allClisRef.current.find((item) => item.id === sourceTask.groupId)?.name;
       const summary = summariesRef.current[sourceTask.id]?.text ?? null;
-      const gitStatus = prefetchedGitStatus !== undefined
-        ? prefetchedGitStatus
-        : await window.electronAPI?.readGitStatus?.(sourceTask.cwd).catch(() => null);
-      const isGitRepo = Boolean(gitStatus && gitStatus.ok);
-      const branch = gitStatus && gitStatus.ok ? gitStatus.branch : null;
-      const changedFiles = gitStatus && gitStatus.ok ? gitStatus.entries.map((entry) => entry.path) : [];
+      const [gitStatus, history] = await Promise.all([
+        prefetchedGitStatus !== undefined ? prefetchedGitStatus : readTaskGitStatus(sourceTask.cwd),
+        readTaskPromptHistory(sourceTask.id),
+      ]);
+      const git = reviewGitContext(gitStatus);
+      // 自定义审核「整个会话」：读出任务会话里的全部用户指令，会话起点取最早一条指令（恢复的历史会话早于任务创建）
+      let sessionPrompts: string[] | undefined;
+      let sessionSince: number | undefined;
+      if (options?.scope === 'session') {
+        const prompts = history?.ok ? history.prompts : [];
+        sessionSince = Math.min(sourceTask.createdAt, ...prompts.flatMap((item) => (item.at ? [item.at] : [])));
+        // 读不到指令时说清楚会退化成什么，由用户决定是否继续，而不是悄悄按普通审核处理
+        if (prompts.length === 0 && !await askConfirm({
+          title: t('读不到会话指令'),
+          message: t('没能读取「{title}」会话里的用户指令，本次审核只能检查 {since} 以来的改动，无法逐条核对指令。如果这是恢复的历史会话，更早的改动不在范围内。', { title: sourceTask.title, since: formatReviewSince(sessionSince) }),
+          confirmLabel: t('继续审核'),
+        })) return;
+        sessionPrompts = prompts.map((item) => item.text);
+      }
       const prompt = buildReviewPrompt({
         taskTitle: sourceTask.title,
         sourceCliName,
         summary,
-        branch,
-        changedFiles,
-        isGitRepo,
+        firstPrompt: firstSessionPrompt(history),
+        ...git,
+        worktreeBase: sourceTask.worktree?.base,
+        scope: options?.scope,
+        sessionPrompts,
+        sessionSince,
+        focus: options?.focus,
       });
       const reviewTitle = buildReviewTaskTitle(sourceTask.title);
-      const result = await handleCreateTask(targetCli.id, reviewTitle, targetCli.defaultCommand, sourceTask.cwd, undefined, targetAccountId, false, taskFolder(sourceTask));
+      const result = await handleCreateTask(targetCli.id, reviewTitle, targetCli.defaultCommand, sourceTask.cwd, undefined, targetAccountId, false, taskFolder(sourceTask), sourceTask.worktree);
       if (!result.success) {
         await notify(t('任务启动失败'), t('{reason}。可以在接下来的窗口中修改启动命令或工作目录。', { reason: result.error || t('终端启动失败') }));
         handleOpenNewTask(sourceTask.cwd, targetCli.id, targetAccountId);
@@ -746,10 +812,10 @@ export const App: React.FC = () => {
     } finally {
       quickCreatingRef.current.delete(lockKey);
     }
-  }, [handleCreateTask, handleOpenNewTask, notify]);
+  }, [handleCreateTask, handleOpenNewTask, notify, askConfirm, readTaskPromptHistory]);
 
-  const handleReviewTaskVoid = useCallback((sourceTaskId: string, targetCliId: string, targetAccountId?: string, prefetchedGitStatus?: GitStatusResult | null) => {
-    void handleReviewTask(sourceTaskId, targetCliId, targetAccountId, prefetchedGitStatus);
+  const handleReviewTaskVoid = useCallback((sourceTaskId: string, targetCliId: string, targetAccountId?: string, prefetchedGitStatus?: GitStatusResult | null, options?: ReviewOptions) => {
+    void handleReviewTask(sourceTaskId, targetCliId, targetAccountId, prefetchedGitStatus, options);
   }, [handleReviewTask]);
 
   // 一键交接：上下文较长时，在同一工作目录新建一个任务窗口，并在就绪后投递交接提示词继续推进未完成功能
@@ -763,47 +829,64 @@ export const App: React.FC = () => {
     try {
       const sourceCliName = allClisRef.current.find((item) => item.id === sourceTask.groupId)?.name;
       const summary = summariesRef.current[sourceTask.id]?.text ?? null;
-      const gitStatus = prefetchedGitStatus !== undefined
-        ? prefetchedGitStatus
-        : await window.electronAPI?.readGitStatus?.(sourceTask.cwd).catch(() => null);
-      const isGitRepo = Boolean(gitStatus && gitStatus.ok);
-      // 原会话里的进度与计划只在它自己的上下文中：先让它写进交接文件，新会话等文件出现后再读取
+      // 原账号额度已用完时原会话无法回复：不让它写交接文件；换了账号或 CLI 时按「额度用完换账号接力」说明原因
+      const sourceExhausted = quotaExhaustedTaskIdsRef.current.has(sourceTask.id)
+        || isQuotaExhausted(quotasRef.current[quotaKey(sourceTask.groupId, sourceTask.accountId)]);
+      const switchesAccount = targetCliId !== sourceTask.groupId || (targetAccountId ?? '') !== (sourceTask.accountId ?? '');
+      const handoffReason = reason === 'context' && sourceExhausted && switchesAccount ? 'quota' : reason;
+      // 原会话里的进度与计划只在它自己的上下文中：先让它写进交接文件，新会话等文件写好后再读取
       let handoffFile: string | null = null;
-      let gate: Promise<boolean> | undefined;
-      // 额度用尽接力时原会话已无法回复，不再让它写交接文件
-      if (reason === 'context' && isTaskAlive(sourceTask.status) && sourceTask.status !== 'starting' && terminalViewportRef.current) {
-        const file = buildHandoffFilePath(sourceTask.title);
-        if (await terminalViewportRef.current.sendPromptToTask(sourceTask.id, buildHandoffNotePrompt(file))) {
-          handoffFile = file;
-          gate = waitForProjectFile(sourceTask.cwd, file, HANDOFF_FILE_WAIT_MS);
+      const view = terminalViewportRef.current;
+      if (handoffReason === 'context' && !sourceExhausted && isTaskAlive(sourceTask.status) && view) {
+        // 原会话在运行、停在确认框或输入框里有草稿时，自动输入再回车会打断它、替用户回答确认框或混进草稿
+        const blocker = handoffNoteBlocker(sourceTask.status, view.readScreenSnapshot(sourceTask.id), view.hasUnsentInput(sourceTask.id));
+        if (blocker) {
+          const message = blocker === 'busy'
+            ? t('「{title}」正在运行，此时自动输入会打断它当前的工作。可以等它这一轮结束后再交接；也可以跳过交接文件直接交接，新会话会根据项目里的改动了解进度。', { title: sourceTask.title })
+            : blocker === 'draft'
+              ? t('「{title}」的输入框里可能有还没发送的内容，自动输入会和它混在一起发出。可以先清空输入框再交接；也可以跳过交接文件直接交接，新会话会根据项目里的改动了解进度。', { title: sourceTask.title })
+              : t('「{title}」的终端可能停在权限或操作确认框上（或暂时看不到它的画面），此时自动输入再回车会被当成对确认框的回答。可以先处理原会话再交接；也可以跳过交接文件直接交接，新会话会根据项目里的改动了解进度。', { title: sourceTask.title });
+          if (!await askConfirm({ title: t('暂不让原会话写交接文件'), message, confirmLabel: t('跳过交接文件并交接') })) return;
+        } else {
+          const prepared = await window.electronAPI?.prepareHandoffFile?.(sourceTask.cwd, buildHandoffFilePath(sourceTask.title)).catch(() => null);
+          if (prepared?.ok && await view.sendPromptToTask(sourceTask.id, buildHandoffNotePrompt(prepared.path))) {
+            handoffFile = prepared.path;
+          }
         }
       }
-      const branch = gitStatus && gitStatus.ok ? gitStatus.branch : null;
-      const changedFiles = gitStatus && gitStatus.ok ? gitStatus.entries.map((entry) => entry.path) : [];
+      const [gitStatus, history] = await Promise.all([
+        prefetchedGitStatus !== undefined ? prefetchedGitStatus : readTaskGitStatus(sourceTask.cwd),
+        readTaskPromptHistory(sourceTask.id),
+      ]);
       const prompt = buildHandoffPrompt({
         taskTitle: sourceTask.title,
         sourceCliName,
         summary,
-        branch,
-        changedFiles,
-        isGitRepo,
+        firstPrompt: firstSessionPrompt(history),
+        ...reviewGitContext(gitStatus),
         handoffFile,
-        handoffReason: reason,
+        handoffReason,
       });
       const handoffTitle = buildHandoffTaskTitle(sourceTask.title);
-      const result = await handleCreateTask(targetCli.id, handoffTitle, targetCli.defaultCommand, sourceTask.cwd, undefined, targetAccountId, false, taskFolder(sourceTask));
+      const result = await handleCreateTask(targetCli.id, handoffTitle, targetCli.defaultCommand, sourceTask.cwd, undefined, targetAccountId, false, taskFolder(sourceTask), sourceTask.worktree);
       if (!result.success) {
         await notify(t('任务启动失败'), t('{reason}。可以在接下来的窗口中修改启动命令或工作目录。', { reason: result.error || t('终端启动失败') }));
         handleOpenNewTask(sourceTask.cwd, targetCli.id, targetAccountId);
         return;
       }
-      if (result.taskId) {
-        terminalViewportRef.current?.queuePromptOnReady(result.taskId, prompt, gate ? { gate } : undefined);
+      const newTaskId = result.taskId;
+      const viewport = terminalViewportRef.current;
+      if (newTaskId && viewport) {
+        // 新任务关闭或用户在等待提示里点了「立即发送」后不再轮询交接文件
+        const gate = handoffFile
+          ? waitForHandoffFile(sourceTask.cwd, handoffFile, HANDOFF_FILE_WAIT_MS, () => !terminalViewportRef.current?.isPromptGated(newTaskId))
+          : undefined;
+        viewport.queuePromptOnReady(newTaskId, prompt, gate ? { gate } : undefined);
       }
     } finally {
       quickCreatingRef.current.delete(lockKey);
     }
-  }, [handleCreateTask, handleOpenNewTask, notify]);
+  }, [handleCreateTask, handleOpenNewTask, notify, askConfirm, readTaskPromptHistory]);
 
   // 排队的提示词没能自动发送：复制到剪贴板并说明原因，用户处理完终端里的提示后粘贴即可
   const handleQueuedPromptBlocked = useCallback(async (taskId: string, prompt: string, reason: QueuedPromptBlockReason) => {
@@ -813,7 +896,11 @@ export const App: React.FC = () => {
     const message = isAgySwitch && reason === 'auth'
       ? t('如果终端显示登录方式选择，说明当前已退出登录，直接选择「Google OAuth」登录要使用的账号即可；如果是信任目录提示，确认后粘贴已复制的 /logout 发送。')
       : !copied
-      ? t('「{title}」的终端未就绪，提示词未自动发送，请处理终端中的提示后重新执行该操作。', { title })
+      ? reason === 'input'
+        ? t('你在「{title}」的终端里输入过内容，为避免和它混在一起，提示词未自动发送，请重新执行该操作。', { title })
+        : t('「{title}」的终端未就绪，提示词未自动发送，请处理终端中的提示后重新执行该操作。', { title })
+      : reason === 'input'
+        ? t('你在「{title}」的终端里输入过内容，为避免和它混在一起，提示词未自动发送。提示词已复制到剪贴板，需要时粘贴发送即可。', { title })
       : reason === 'auth'
         ? t('「{title}」的终端在等待确认信任目录或登录，为避免误操作已暂停自动发送。提示词已复制到剪贴板，处理完后粘贴发送即可。', { title })
         : t('「{title}」的终端 15 秒内没有输出，提示词未自动发送，已复制到剪贴板，终端就绪后粘贴发送即可。', { title });
@@ -868,25 +955,27 @@ export const App: React.FC = () => {
     void handleHandoffTask(sourceTaskId, targetCliId, targetAccountId, prefetchedGitStatus);
   }, [handleHandoffTask]);
 
-  /** 从侧栏移除任务，并在它是当前任务时切到相邻任务（不结束终端，由调用方负责） */
-  const dropTask = useCallback((taskId: string) => {
-    const task = tasksRef.current.find((item) => item.id === taskId);
-    setTasks((prev) => prev.filter((t) => t.id !== taskId));
+  /** 从侧栏移除任务（可一次移除多个），并在当前任务被移除时切到相邻任务（不结束终端，由调用方负责） */
+  const dropTask = useCallback((taskIds: string | readonly string[]) => {
+    const gone = new Set(typeof taskIds === 'string' ? [taskIds] : taskIds);
+    setTasks((prev) => prev.filter((t) => !gone.has(t.id)));
     setDismissedHandoffTaskIds((prev) => {
-      if (!prev.has(taskId)) return prev;
+      if (![...gone].some((id) => prev.has(id))) return prev;
       const next = new Set(prev);
-      next.delete(taskId);
+      gone.forEach((id) => next.delete(id));
       return next;
     });
 
-    if (activeTaskIdRef.current === taskId) {
+    const taskId = activeTaskIdRef.current;
+    if (taskId && gone.has(taskId)) {
+      const task = tasksRef.current.find((item) => item.id === taskId);
       // 优先切到同一文件夹内的相邻任务，再回退到侧栏里的其他任务。
       const ordered = orderedTasks(foldersRef.current, visibleTasksRef.current);
       const mates = task ? ordered.filter((item) => folderKey(taskFolder(item)) === folderKey(taskFolder(task))) : [];
       const index = mates.findIndex((item) => item.id === taskId);
-      const remainingMates = mates.filter((item) => item.id !== taskId);
-      const sameFolderTask = index >= 0 ? remainingMates[index] || remainingMates[index - 1] : undefined;
-      const nextTask = sameFolderTask || ordered.filter((t) => t.id !== taskId)[0];
+      const remainingMates = mates.filter((item) => !gone.has(item.id));
+      const sameFolderTask = index >= 0 ? remainingMates[Math.min(index, remainingMates.length - 1)] : undefined;
+      const nextTask = sameFolderTask || ordered.filter((t) => !gone.has(t.id))[0];
       setActiveTaskId(nextTask?.id || null);
       if (nextTask) setFolders((prev) => ensureFolder(prev, taskFolder(nextTask), true));
     }
@@ -930,17 +1019,22 @@ export const App: React.FC = () => {
     if (!task || !worktree || !api?.removeGitWorktree) return;
     worktreeBusyRef.current.add(taskId);
     try {
-      const alive = isTaskAlive(task.status);
+      // 审核 / 交接出来的任务沿用同一个工作树：合并或丢弃时一并结束并移除，不留在已删除的目录里运行
+      const wtKey = folderKey(worktree.path);
+      const mates = tasksRef.current.filter((item) => item.id !== taskId && item.worktree && folderKey(item.worktree.path) === wtKey);
+      const group = [task, ...mates];
+      const alive = group.some((item) => isTaskAlive(item.status));
       const runningNote = alive ? t('终端里正在运行的命令会被终止。') : '';
+      const matesNote = mates.length > 0 ? t('共用这个工作树的另外 {n} 个任务（{titles}）也会一并关闭。', { n: mates.length, titles: mates.map((item) => `“${item.title}”`).join(t('、')) }) : '';
       const confirmed = await askConfirm(action === 'merge'
         ? {
           title: t('合并工作树'),
-          message: `${t('把分支 {branch} 合并到 {base}，然后删除工作树并关闭任务“{title}”。', { branch: worktree.branch, base: worktree.base, title: task.title })}${runningNote}`,
+          message: `${t('把分支 {branch} 合并到 {base}，然后删除工作树并关闭任务“{title}”。', { branch: worktree.branch, base: worktree.base, title: task.title })}${matesNote}${runningNote}`,
           confirmLabel: t('合并并关闭'),
         }
         : {
           title: t('丢弃工作树'),
-          message: `${t('删除工作树 {path} 和分支 {branch}，其中未合并的改动会全部丢失且无法恢复，然后关闭任务“{title}”。', { path: worktree.path, branch: worktree.branch, title: task.title })}${runningNote}`,
+          message: `${t('删除工作树 {path} 和分支 {branch}，其中未合并的改动会全部丢失且无法恢复，然后关闭任务“{title}”。', { path: worktree.path, branch: worktree.branch, title: task.title })}${matesNote}${runningNote}`,
           confirmLabel: t('丢弃并关闭'),
           danger: true,
         });
@@ -956,7 +1050,7 @@ export const App: React.FC = () => {
         setGitChangesTick((n) => n + 1);
       }
       if (alive) {
-        api.killSession(taskId);
+        for (const item of group) if (isTaskAlive(item.status)) api.killSession(item.id);
         // 等终端进程退出、释放工作树里的文件句柄后再删除目录
         await new Promise((resolve) => setTimeout(resolve, 800));
       }
@@ -969,8 +1063,7 @@ export const App: React.FC = () => {
         await notify(t('工作树未能删除'), msg);
         return;
       }
-      dropTask(taskId);
-      const wtKey = folderKey(worktree.path);
+      dropTask(group.map((item) => item.id));
       setFilePreview((prev) => (prev && (folderKey(prev.cwd) === wtKey || folderKey(prev.cwd).startsWith(`${wtKey}\\`)) ? null : prev));
     } finally {
       worktreeBusyRef.current.delete(taskId);
@@ -1177,6 +1270,12 @@ export const App: React.FC = () => {
     setIsDashboardOpen(false);
     terminalViewportRef.current?.insertTextToActiveTerminal(`${quoteTerminalPath(relPath)} `);
   }, []);
+  // 文件预览「发送到任务」：发给当前任务，终端已退出时不发送
+  const handleSendPreviewPrompt = useCallback((prompt: TerminalPrompt): boolean => {
+    const task = tasksRef.current.find((item) => item.id === activeTaskIdRef.current);
+    if (!task || !isTaskAlive(task.status)) return false;
+    return terminalViewportRef.current?.insertPromptToTerminal(task.id, prompt) ?? false;
+  }, []);
   const handleSendScreenshot = useCallback((filePath: string, taskId?: string) => {
     if (!taskId) { handleInsertPathToTerminal(filePath); return; }
     terminalViewportRef.current?.insertTextToTerminal(taskId, `${quoteTerminalPath(filePath)} `);
@@ -1261,7 +1360,7 @@ export const App: React.FC = () => {
   // 没有活动任务时的引导：仅在当前没有活动任务时构建 JSX，避免常规运行期间每次状态更新无谓重算
   const hasActiveTask = Boolean(activeTask);
   const hasMissingRecommendedCli = useMemo(
-    () => Boolean(installed) && knownClis.some((cli) => Boolean(cli.installer?.powershellCommand) && !installed?.[cli.id]),
+    () => Boolean(installed) && knownClis.some((cli) => isFeaturedCli(cli.id) && Boolean(cli.installer?.powershellCommand) && !installed?.[cli.id]),
     [installed, knownClis],
   );
   const workspaceBranch = gitBranches[folderKey(workspacePath)];
@@ -1280,9 +1379,10 @@ export const App: React.FC = () => {
 ${entry.cwd}`,
           accountName: entry.accountName,
           meta: `${folderName(entry.cwd)} · ${formatAgo(entry.updatedAt)}`,
+          workflow: workflowOf(entry.cwd),
           onOpen: () => void handleResumeHistory(entry),
         }))}
-        clis={visibleClis.map((group) => ({
+        clis={visibleClis.filter((group) => isFeaturedCli(group.id)).map((group) => ({
           id: group.id,
           name: group.name,
           icon: group.icon,
@@ -1292,10 +1392,9 @@ ${entry.cwd}`,
         }))}
         onNewProject={handleOpenNewProject}
         onInstallCli={hasMissingRecommendedCli ? handleOpenCliInstaller : undefined}
-        cliUpdates={{ updates: cliUpdates.updates, statuses: cliUpdates.statuses, busy: cliUpdates.busy, onUpdate: (cliIds) => void handleUpdateClis(cliIds) }}
       />
     );
-  }, [hasActiveTask, history, visibleClis, workspacePath, workspaceBranch, hasMissingRecommendedCli, settings.language, handleOpenNewProject, handleOpenCliInstaller, handleResumeHistory, handleQuickNewTask, handleOpenNewTask, cliUpdates.updates, cliUpdates.statuses, cliUpdates.busy, handleUpdateClis]);
+  }, [hasActiveTask, history, visibleClis, workspacePath, workspaceBranch, hasMissingRecommendedCli, settings.language, handleOpenNewProject, handleOpenCliInstaller, handleResumeHistory, handleQuickNewTask, handleOpenNewTask, workflowOf]);
 
   // 低频弹窗与 Dashboard 首次打开前不加载分包、不挂载；首次打开后保持挂载交由显隐控制，保留内部状态
   const everOpenedModalsRef = useRef({ newTask: false, newProject: false, history: false, usage: false, settings: false, fileTree: false, dashboard: false, update: false });
@@ -1361,13 +1460,16 @@ ${entry.cwd}`,
         isDashboardActive={isDashboardOpen}
         onAddFolder={handleOpenNewProject}
         onOpenDashboard={handleOpenDashboard}
-        onOpenHome={handleOpenHome}
-        homeBadge={cliUpdates.updates.length}
-        onSelectTask={handleSelectTask}
+        onOpenHome={handleOpenHomeFromSidebar}
+        onOpenRunning={runningOverview.open}
+        isRunningActive={runningOverview.isOpen && !isDashboardOpen}
+        onSelectTask={handleSelectTaskFromSidebar}
         onToggleFolder={handleToggleFolder}
         onOpenFolderTree={handleOpenFolderTree}
         onReorderFolder={reorderFolder}
         onToggleFolderPin={toggleFolderPin}
+        workflowOf={workflowOf}
+        onSetFolderWorkflow={changeFolderWorkflow}
         onNewTask={handleSidebarNewTask}
         onCustomNewTask={handleOpenNewTask}
         onCloseTask={handleCloseTask}
@@ -1375,6 +1477,8 @@ ${entry.cwd}`,
         onRenameTask={handleRenameTask}
         onReviewTask={handleReviewTaskVoid}
         onHandoffTask={handleHandoffTaskVoid}
+        onOpenPromptHistory={handleOpenHistory}
+        canOpenPromptHistory={canOpenTaskHistory}
         onReorderTask={reorderTask}
         onRestartTask={handleRestartTask}
         onOpenFolder={handleOpenDirectory}
@@ -1438,6 +1542,7 @@ ${entry.cwd}`,
                 filePath={filePreview.path}
                 line={filePreview.line}
                 onNavigate={handlePreviewNavigate}
+                onSendPrompt={handleSendPreviewPrompt}
                 openedAt={filePreview.openedAt}
                 minimap={settings.previewMinimap}
                 width={previewWidth}
@@ -1447,6 +1552,20 @@ ${entry.cwd}`,
                 language={settings.language}
               />
             </Suspense>
+          )}
+          {runningOverview.isOpen && (
+            <RunningOverview
+              tasks={runningTasks}
+              cliOf={runningCliOf}
+              snapshots={runningOverview.snapshots}
+              activeTaskId={activeTaskId}
+              unreadTaskIds={unreadTaskIds}
+              gitBranches={gitBranches}
+              taskModels={taskModels}
+              summaries={summaries}
+              onSelectTask={handleSelectTaskFromSidebar}
+              onClose={closeRunningOverview}
+            />
           )}
           {/* 目录树最大化时以 portal 嵌入此处，盖住终端区域但不卸载终端 */}
           <div id="workspace-file-slot" className="contents" />
@@ -1531,11 +1650,14 @@ ${entry.cwd}`,
             defaultParentDir={suggestProjectParentDir(workspacePath, folders, lastProjectParent)}
             defaultExistingDir={workspacePath}
             recentParents={projectParentChoices}
-            clis={visibleClis.map((group) => ({ id: group.id, name: group.name, icon: group.icon }))}
+            clis={visibleClis.filter((group) => isFeaturedCli(group.id)).map((group) => ({ id: group.id, name: group.name, icon: group.icon }))}
+            initialWorkflow={newProjectWorkflow}
             onProjectAdded={(folder, options) => {
               handleProjectAdded(folder, options);
+              // Remotion 脚手架：在新项目的系统终端里运行 create-video，命令可见、由用户在终端里选择模板
+              if (options?.scaffold) void handleRunScaffold(folder);
               // 选择了「完成后启动」：在新项目里直接用默认命令启动该 CLI
-              if (options?.startCliId) void handleQuickNewTask(folder, options.startCliId);
+              else if (options?.startCliId) void handleQuickNewTask(folder, options.startCliId);
             }}
           />
         </Suspense>
@@ -1580,6 +1702,7 @@ ${entry.cwd}`,
             hasActiveTerminal={Boolean(activeTask)}
             onPreviewFile={handlePreviewFile}
             onInsertPath={handleInsertPathToTerminal}
+            onSendPrompt={handleSendPreviewPrompt}
             onRevealInExplorer={handleRevealInExplorer}
             language={settings.language}
           />
@@ -1625,6 +1748,7 @@ ${entry.cwd}`,
             defaultFolder={workspacePath}
             onAddFolder={handleAddFolderVoid}
             onRedetectClis={redetectClis}
+            onRunCliUpdate={handleRunCliUpdate}
             onFinish={() => {
               if (!settings.onboardingDone) setSettings((prev) => ({ ...prev, onboardingDone: true }));
               setIsCliInstallerOpen(false);

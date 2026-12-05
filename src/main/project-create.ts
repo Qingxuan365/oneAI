@@ -4,6 +4,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { ipcMain } from 'electron';
 import type { CreateProjectOptions, CreateProjectResult, ProjectStarterFile, ValidateWorkspaceDirectoryResult } from '../shared/types';
+import { hasRemotionDependency, isProjectWorkflow, isRemotionProjectName, workflowTemplate, type ProjectWorkflow, type WorkflowTemplateFile } from '../shared/workflows';
 import { resolveConfigDir } from './account-env';
 import { t } from './i18n';
 
@@ -44,12 +45,28 @@ function normalizeStarterFiles(value: unknown): ProjectStarterFile[] {
   return [...new Set(value)].filter((item): item is ProjectStarterFile => typeof item === 'string' && item in STARTER_FILES);
 }
 
-/** 写入起始文件；只新建不覆盖，单个失败不影响项目创建 */
-async function writeStarterFiles(dir: string, name: string, files: ProjectStarterFile[]): Promise<{ created: string[]; failed: string[] }> {
+/**
+ * 写入起始文件：先写项目类型的专属文件与目录，再写勾选的通用起始文件。
+ * 专属模板带 AGENTS.md 时跳过通用 AGENTS.md；只新建不覆盖，单个失败不影响项目创建。
+ */
+async function writeStarterFiles(dir: string, name: string, starters: ProjectStarterFile[], workflow?: ProjectWorkflow): Promise<{ created: string[]; failed: string[] }> {
+  const template = workflowTemplate(workflow);
+  const files: WorkflowTemplateFile[] = [...(template?.files ?? [])];
+  for (const key of starters) {
+    const starter = STARTER_FILES[key];
+    if (!files.some((item) => item.file === starter.file)) files.push(starter);
+  }
   const created: string[] = [];
   const failed: string[] = [];
-  for (const key of files) {
-    const { file, content } = STARTER_FILES[key];
+  for (const folder of template?.dirs ?? []) {
+    try {
+      await fs.promises.mkdir(path.join(dir, folder));
+      created.push(`${folder}/`);
+    } catch {
+      failed.push(`${folder}/`);
+    }
+  }
+  for (const { file, content } of files) {
     try {
       await fs.promises.writeFile(path.join(dir, file), content(name), { encoding: 'utf8', flag: 'wx' });
       created.push(file);
@@ -125,7 +142,13 @@ export async function createProjectDirectory(
   if (!options || typeof options !== 'object') {
     return { ok: false, error: t('创建项目参数无效。') };
   }
-  const { parentDir, name: rawName, initGit, starterFiles } = options as Partial<CreateProjectOptions>;
+  const { parentDir, name: rawName, initGit, starterFiles, workflow: rawWorkflow, scaffold: rawScaffold } = options as Partial<CreateProjectOptions>;
+  const workflow = isProjectWorkflow(rawWorkflow) ? rawWorkflow : undefined;
+  // 脚手架只用于视频项目，且 create-video 会把文件夹名当作项目名，提前拦下它不接受的名称
+  const scaffold = rawScaffold === true && workflow === 'video';
+  if (scaffold && typeof rawName === 'string' && rawName.trim() && !isRemotionProjectName(rawName)) {
+    return { ok: false, error: t('使用 Remotion 脚手架时，项目名称只能包含字母、数字和 @ . - _。') };
+  }
   const nameCheck = validateProjectName(rawName);
   if (!nameCheck.ok) return { ok: false, error: nameCheck.error };
 
@@ -159,7 +182,10 @@ export async function createProjectDirectory(
     return { ok: false, error: t('创建项目文件夹失败：{reason}', { reason: formatErrorMessage(err) }) };
   }
 
-  const starter = await writeStarterFiles(targetDir, nameCheck.name, normalizeStarterFiles(starterFiles));
+  // create-video 要求目标目录为空，并自己负责模板文件与 Git 初始化
+  if (scaffold) return { ok: true, path: targetDir, gitInitialized: false, scaffold: true };
+
+  const starter = await writeStarterFiles(targetDir, nameCheck.name, normalizeStarterFiles(starterFiles), workflow);
   const createdFiles = starter.created.length ? { createdFiles: starter.created } : {};
   const fileWarning = starter.failed.length
     ? t('以下起始文件未能写入：{files}', { files: starter.failed.join(', ') })
@@ -186,7 +212,25 @@ export async function createProjectDirectory(
   return { ok: true, path: targetDir, gitInitialized: false, ...createdFiles, ...(fileWarning ? { gitWarning: fileWarning } : {}) };
 }
 
+const PACKAGE_JSON_LIMIT = 512 * 1024;
+
+/** 自动识别项目类型：只读项目根目录的 package.json（有大小上限），依赖里有 Remotion 时为视频项目，其余返回 null */
+export async function detectProjectWorkflow(dir: unknown): Promise<ProjectWorkflow | null> {
+  if (typeof dir !== 'string' || !dir.trim()) return null;
+  const root = resolveConfigDir(stripWrappingQuotes(dir));
+  if (!root) return null;
+  try {
+    const file = path.join(root, 'package.json');
+    const stat = await fs.promises.stat(file);
+    if (!stat.isFile() || stat.size > PACKAGE_JSON_LIMIT) return null;
+    return hasRemotionDependency(await fs.promises.readFile(file, 'utf8')) ? 'video' : null;
+  } catch {
+    return null;
+  }
+}
+
 export function setupProjectCreate(): void {
   ipcMain.handle('workspace:create-project', (_event, options: unknown) => createProjectDirectory(options));
   ipcMain.handle('workspace:validate-directory', (_event, dir: unknown) => validateWorkspaceDirectory(dir));
+  ipcMain.handle('workspace:detect-workflow', (_event, dir: unknown) => detectProjectWorkflow(dir));
 }

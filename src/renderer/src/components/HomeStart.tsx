@@ -1,12 +1,11 @@
 import React from 'react';
-import { ArrowRight, FolderOpen, GitBranch, Plus } from 'lucide-react';
+import { ArrowRight, FolderOpen, GitBranch } from 'lucide-react';
 import { AppLogo } from './AppLogo';
 import { BrandIcon } from './BrandIcon';
-import { HomeCliUpdates } from './HomeCliUpdates';
-import { HomeNebula } from './HomeNebula';
-import type { CliUpdateInfo } from '../types';
-import type { CliUpdateStatus } from '../hooks/useCliUpdates';
 import { t, T } from '../i18n';
+import type { ProjectWorkflow } from '../../../shared/workflows';
+import { HomeWorkflowCards } from './HomeWorkflowCards';
+import { WorkflowBadge } from './WorkflowBadge';
 
 export interface HomeRecentItem {
   key: string;
@@ -16,6 +15,8 @@ export interface HomeRecentItem {
   tooltip: string;
   accountName?: string;
   meta: string;
+  /** 会话所在项目的类型，视频与写作项目显示标记 */
+  workflow?: ProjectWorkflow;
   onOpen: () => void;
 }
 
@@ -33,10 +34,9 @@ interface HomeStartProps {
   branch?: string | null;
   recent: HomeRecentItem[];
   clis: HomeCliItem[];
-  onNewProject: () => void;
+  /** 新建项目：打开预选好类型的新建项目弹窗 */
+  onNewProject: (workflow: ProjectWorkflow) => void;
   onInstallCli?: () => void;
-  /** 本机已安装且有新版本的 CLI；为空时不显示「CLI 更新」分区 */
-  cliUpdates?: { updates: CliUpdateInfo[]; statuses: Record<string, CliUpdateStatus>; busy: boolean; onUpdate: (cliIds: string[]) => void };
 }
 
 /** 启动命令只取第一个片段展示，自定义 CLI 的完整参数留在悬停提示里 */
@@ -57,16 +57,14 @@ const SectionHead: React.FC<{ label: string; children?: React.ReactNode }> = ({ 
 );
 
 /**
- * 没有活动任务时的启动页：漩涡星云背景与徽标轨道环，卡片只用浅底色悬停，
+ * 没有活动任务时的启动页：徽标轨道环，卡片只用浅底色悬停，
  * 只用语义色变量，随 25 套主题自动适配；动效只改 opacity / transform，并尊重「减少动态效果」。
  */
-export const HomeStart: React.FC<HomeStartProps> = ({ folderName, branch, recent, clis, onNewProject, onInstallCli, cliUpdates }) => {
+export const HomeStart: React.FC<HomeStartProps> = ({ folderName, branch, recent, clis, onNewProject, onInstallCli }) => {
   const wide = clis.length > 4;
   return (
-    <div className={`home-start w-full text-center ${wide ? 'max-w-[36rem]' : 'max-w-[30rem]'}`}>
-      <HomeNebula />
-
-      <header className="home-reveal" style={{ '--home-delay': 0 } as React.CSSProperties}>
+    <div className="home-start text-center">
+      <header className="home-reveal home-fill" style={{ '--home-delay': 0 } as React.CSSProperties}>
         <div className="home-emblem mx-auto">
           <span className="home-emblem-glow" aria-hidden="true" />
           <span className="home-emblem-orbit" aria-hidden="true" />
@@ -85,34 +83,23 @@ export const HomeStart: React.FC<HomeStartProps> = ({ folderName, branch, recent
               <span className="max-w-[10rem] truncate">{branch}</span>
             </span>
           )}
-          <button type="button" onClick={onNewProject} className="home-chip home-chip-action" data-empty-new-project>
-            <Plus size={12} aria-hidden="true" />
-            <span>{t('新建项目')}</span>
-          </button>
         </div>
       </header>
 
-      {cliUpdates && cliUpdates.updates.length > 0 && (
-        <section className="home-reveal mt-7 text-left" style={{ '--home-delay': 1 } as React.CSSProperties} data-home-cli-updates>
-          <SectionHead label={t('CLI 有新版本（{n}）', { n: cliUpdates.updates.length })}>
-            {cliUpdates.updates.length > 1 && !cliUpdates.busy && (
-              <button type="button" onClick={() => cliUpdates.onUpdate(cliUpdates.updates.map((item) => item.cliId))} className="home-link" data-home-cli-update-all>
-                {t('全部更新')}
-              </button>
-            )}
-          </SectionHead>
-          <HomeCliUpdates updates={cliUpdates.updates} statuses={cliUpdates.statuses} busy={cliUpdates.busy} onUpdate={cliUpdates.onUpdate} />
-        </section>
-      )}
+      <section className="home-reveal home-fill mt-7 text-left" style={{ '--home-delay': 1 } as React.CSSProperties} data-empty-new-project>
+        <SectionHead label={t('新建项目')} />
+        <HomeWorkflowCards onCreate={onNewProject} />
+      </section>
 
       {recent.length > 0 && (
-        <section className={`home-reveal ${cliUpdates?.updates.length ? 'mt-6' : 'mt-7'} text-left`} style={{ '--home-delay': 1 } as React.CSSProperties} data-empty-recent>
+        <section className="home-reveal home-fill mt-6 text-left" style={{ '--home-delay': 2 } as React.CSSProperties} data-empty-recent>
           <SectionHead label={t('继续上次')} />
           <div className="mt-2 space-y-1.5">
             {recent.map((entry) => (
               <button key={entry.key} type="button" onClick={entry.onOpen} title={entry.tooltip} className="hud-item home-row group">
                 <span className="home-icon-tile"><BrandIcon icon={entry.cliId} size={15} /></span>
                 <span className="min-w-0 flex-1 truncate">{entry.title}</span>
+                {entry.workflow && <WorkflowBadge workflow={entry.workflow} />}
                 {entry.accountName && <span className="home-tag">{entry.accountName}</span>}
                 <span className="shrink-0 font-mono text-2xs text-fg-faint">{entry.meta}</span>
                 <ArrowRight size={13} className="home-row-arrow" aria-hidden="true" />
@@ -122,7 +109,7 @@ export const HomeStart: React.FC<HomeStartProps> = ({ folderName, branch, recent
         </section>
       )}
 
-      <section className="home-reveal mt-6 text-left" style={{ '--home-delay': 2 } as React.CSSProperties}>
+      <section className="home-reveal home-fill mt-6 text-left" style={{ '--home-delay': 3 } as React.CSSProperties}>
         <SectionHead label={t('新建任务')}>
           {onInstallCli && (
             <button type="button" onClick={onInstallCli} className="home-link" data-empty-install-cli>
@@ -153,7 +140,7 @@ export const HomeStart: React.FC<HomeStartProps> = ({ folderName, branch, recent
         </div>
       </section>
 
-      <p className="home-reveal home-shortcuts" style={{ '--home-delay': 3 } as React.CSSProperties}>
+      <p className="home-reveal home-shortcuts" style={{ '--home-delay': 4 } as React.CSSProperties}>
         {SHORTCUTS.map(({ keys, label }, index) => (
           <React.Fragment key={keys}>
             {index > 0 && <span className="home-shortcut-dot" aria-hidden="true" />}

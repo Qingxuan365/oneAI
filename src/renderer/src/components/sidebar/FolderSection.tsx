@@ -6,6 +6,7 @@ import { t } from '../../i18n';
 import { TaskRow } from './TaskRow';
 import { FolderTaskPulses } from './FolderTaskPulses';
 import { BranchBadge } from './BranchBadge';
+import { WorkflowBadge } from '../WorkflowBadge';
 import type { SidebarTreeContext } from './treeContext';
 
 interface FolderSectionProps {
@@ -16,15 +17,15 @@ interface FolderSectionProps {
 
 /** 侧栏一级文件夹：排序手柄、展开与新建按钮，展开后是 Git 修改统计、任务行与运行中任务的进线 */
 export function FolderSection({ folder, folderTasks, ctx }: FolderSectionProps) {
-  const { folders, isDashboardActive, activeTaskId, unreadTaskIds, gitBranches, gitChanges, ports, onOpenUrl, menu, setMenu, menuTriggerRef, openNewMenu, onReorderFolder, onToggleFolderPin, onToggleFolder, onOpenFolderTree, compactBranches } = ctx;
+  const { folders, isDashboardActive, activeTaskId, unreadTaskIds, gitBranches, gitChanges, ports, onOpenUrl, menu, setMenu, menuTriggerRef, openNewMenu, onReorderFolder, onToggleFolderPin, onToggleFolder, onOpenFolderTree, compactBranches, workflowOf } = ctx;
   const { editing } = ctx.rename;
   const { draggedFolder, setDraggedFolder, folderDropTarget, setFolderDropTarget, folderDropPosition, setFolderDropPosition, draggedTask } = ctx.drag;
   const key = folderKey(folder.path);
   const name = folderName(folder.path);
   const hasActiveChild = !isDashboardActive && folderTasks.some((task) => task.id === activeTaskId);
   const unreadCount = folderTasks.filter((task) => task.id !== activeTaskId && unreadTaskIds?.has(task.id)).length;
-  const hasError = folderTasks.some((task) => task.status === 'error');
-  const hasRunning = folderTasks.some((task) => task.status === 'running' || task.status === 'starting');
+  const errorCount = folderTasks.filter((task) => task.status === 'error').length;
+  const runningCount = folderTasks.filter((task) => task.status === 'running' || task.status === 'starting').length;
   const runningIds = folder.isExpanded ? folderTasks.filter((task) => task.status === 'running').map((task) => task.id).join('\0') : '';
   const dropEdge = folderDropTarget === key ? folderDropPosition : null;
   // 聚合该项目下所有任务正在监听的本机端口（折叠文件夹时也可直接点击打开）
@@ -41,8 +42,8 @@ export function FolderSection({ folder, folderTasks, ctx }: FolderSectionProps) 
   })();
 
   return (
-    <div key={key} data-folder-row data-folder-key={key}
-      className={`relative rounded-[10px] border border-line p-0.5 transition-opacity ${draggedFolder === key ? 'opacity-50' : ''} ${draggedTask && draggedTask.folder !== key ? 'opacity-55' : ''}`}
+    <div key={key} data-folder-row data-folder-key={key} data-current={hasActiveChild ? 'true' : undefined}
+      className={`folder-card relative rounded-popover p-1 transition-opacity ${draggedFolder === key ? 'opacity-50' : ''} ${draggedTask && draggedTask.folder !== key ? 'opacity-55' : ''}`}
       onDragOver={(e) => {
         if (draggedTask && draggedTask.folder !== key) {
           e.preventDefault();
@@ -80,11 +81,7 @@ export function FolderSection({ folder, folderTasks, ctx }: FolderSectionProps) 
             : null;
           setMenu({ x: e.clientX, y: e.clientY, kind: 'folder', folderPath: folder.path });
         }}
-        data-folder-head className={`hud-item group flex items-center rounded-lg pl-1 pr-1.5 text-ui transition-colors ${
-          hasActiveChild && !folder.isExpanded
-            ? 'bg-selected/70 text-fg'
-            : `bg-accent/10 hover:bg-accent/15 hover:text-fg ${hasActiveChild ? 'text-fg' : 'text-fg-muted'}`
-        }`}
+        data-folder-head className={`hud-item group flex items-center gap-0.5 rounded-lg pl-0.5 pr-1 text-ui transition-colors hover:bg-hover/50 ${hasActiveChild ? 'text-fg' : 'text-fg-muted'}`}
       >
         <button type="button" draggable data-keep-focus
           onDragStart={(e) => {
@@ -102,7 +99,7 @@ export function FolderSection({ folder, folderTasks, ctx }: FolderSectionProps) 
             const neighbor = folders[index + (e.key === 'ArrowUp' ? -1 : 1)];
             if (neighbor) onReorderFolder(folder.path, neighbor.path);
           }}
-          className="flex h-9 w-5 shrink-0 cursor-grab items-center justify-center rounded-sm text-fg-faint opacity-50 transition-opacity hover:text-accent focus-visible:opacity-100 group-hover:opacity-100 active:cursor-grabbing"
+          className="flex h-12 w-5 shrink-0 cursor-grab items-center justify-center rounded-sm text-fg-faint opacity-0 transition-opacity hover:text-accent focus-visible:opacity-100 group-hover:opacity-60 active:cursor-grabbing"
           title={t('拖动排序 {name}；或按 Alt + 上下方向键', { name })}
           aria-label={t('排序 {name}，按 Alt 加上下方向键移动', { name })}
         ><GripVertical size={14} /></button>
@@ -114,11 +111,13 @@ export function FolderSection({ folder, folderTasks, ctx }: FolderSectionProps) 
           aria-expanded={folder.isExpanded}
           title={folder.isExpanded ? t('折叠 {name}', { name }) : t('展开 {name}', { name })}
           aria-label={folder.isExpanded ? t('折叠 {name}', { name }) : t('展开 {name}', { name })}
-          // 箭头与文件夹图标合成一个约 40px 宽的展开按钮，悬停整块高亮；点名称同样展开 / 折叠
-          className="mr-1 flex h-7 w-10 shrink-0 items-center justify-center gap-1 rounded-md text-fg-faint transition-colors hover:bg-hover hover:text-fg"
+          // 箭头与文件夹图标块合成一个展开按钮；点名称同样展开 / 折叠
+          className="mr-1 flex h-10 shrink-0 items-center gap-1 rounded-lg pr-0.5 text-fg-faint transition-colors hover:text-fg"
         >
-          <ChevronRight size={13} className={`shrink-0 transition-transform ${folder.isExpanded ? 'rotate-90' : ''}`} aria-hidden="true" />
-          {folder.isExpanded ? <FolderOpen size={15} className="shrink-0 text-accent" aria-hidden="true" /> : <Folder size={15} className="shrink-0 text-accent" aria-hidden="true" />}
+          <ChevronRight size={12} className={`shrink-0 transition-transform duration-200 ${folder.isExpanded ? 'rotate-90' : ''}`} aria-hidden="true" />
+          <span className="folder-card-icon" aria-hidden="true">
+            {folder.isExpanded ? <FolderOpen size={15} /> : <Folder size={15} />}
+          </span>
         </button>
         <button
           type="button"
@@ -126,25 +125,31 @@ export function FolderSection({ folder, folderTasks, ctx }: FolderSectionProps) 
           onClick={() => onToggleFolder(folder.path)}
           title={`${folder.path}
 ${folder.isExpanded ? t('折叠 {name}', { name }) : t('展开 {name}', { name })}`}
-          className="flex h-9 min-w-0 flex-1 items-center gap-2 rounded-sm text-left"
+          className="flex h-12 min-w-0 flex-1 flex-col justify-center gap-0.5 rounded-sm text-left"
         >
-          <span className="min-w-[3.5rem] truncate font-medium">{name}</span>
-          <BranchBadge branch={gitBranches[key]} compact={compactBranches} />
-          {folderTasks.length > 0 && (
-            <span className="ml-auto flex shrink-0 items-center gap-1.5">
-              {!folder.isExpanded && (hasError || hasRunning) && (
-                <span
-                  className={`h-1.5 w-1.5 shrink-0 rounded-full ${hasError ? 'bg-danger' : 'bg-success'}`}
-                  title={hasError ? t('含启动失败任务') : t('含运行中任务')}
-                  aria-hidden="true"
-                />
-              )}
-              <span
-                className={`rounded-full px-1.5 text-2xs tabular-nums ${unreadCount > 0 && !folder.isExpanded ? 'bg-accent/15 font-medium text-accent' : 'text-fg-faint'}`}
-                title={unreadCount > 0 ? t('{n} 个任务，{u} 个待查看', { n: folderTasks.length, u: unreadCount }) : t('{n} 个任务', { n: folderTasks.length })}
-              >{folderTasks.length}</span>
-            </span>
-          )}
+          <span className="flex min-w-0 items-center gap-2">
+            <span data-folder-title className="min-w-[3.5rem] truncate font-semibold text-fg">{name}</span>
+            {workflowOf && <WorkflowBadge workflow={workflowOf(folder.path)} />}
+            <BranchBadge branch={gitBranches[key]} compact={compactBranches} />
+          </span>
+          {/* 第二行：任务数与运行中 / 启动失败 / 待查看（折叠时）的计数，一眼看出项目状态 */}
+          <span data-folder-meta className="flex min-w-0 items-center gap-1.5 overflow-hidden whitespace-nowrap text-subhead font-normal text-fg-faint"
+            title={unreadCount > 0 ? t('{n} 个任务，{u} 个待查看', { n: folderTasks.length, u: unreadCount }) : t('{n} 个任务', { n: folderTasks.length })}>
+            <span className="tabular-nums">{folderTasks.length > 0 ? t('{n} 个任务', { n: folderTasks.length }) : t('暂无任务')}</span>
+            {runningCount > 0 && (
+              <span className="flex items-center gap-1 tabular-nums" title={t('含运行中任务')}>
+                <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-success" aria-hidden="true" />{t('{n} 个运行中', { n: runningCount })}
+              </span>
+            )}
+            {errorCount > 0 && (
+              <span className="flex items-center gap-1 tabular-nums text-danger" title={t('含启动失败任务')}>
+                <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-danger" aria-hidden="true" />{t('{n} 个启动失败', { n: errorCount })}
+              </span>
+            )}
+            {unreadCount > 0 && !folder.isExpanded && (
+              <span className="font-medium tabular-nums text-accent">{t('{n} 个待查看', { n: unreadCount })}</span>
+            )}
+          </span>
         </button>
 
         {/* 置顶：未置顶时悬停或键盘聚焦才显示；已置顶时常显实心图钉，再点取消置顶 */}
@@ -154,7 +159,7 @@ ${folder.isExpanded ? t('折叠 {name}', { name }) : t('展开 {name}', { name }
           data-pinned={folder.pinned ? 'true' : undefined}
           aria-pressed={Boolean(folder.pinned)}
           onClick={() => onToggleFolderPin(folder.path)}
-          className={`icon-btn h-6 w-6 transition-opacity enabled:hover:text-accent ${folder.pinned ? 'text-accent' : 'text-fg-faint opacity-0 focus-visible:opacity-100 group-hover:opacity-100'}`}
+          className={`icon-btn h-7 w-6 rounded-lg transition-opacity enabled:hover:text-accent ${folder.pinned ? 'text-accent' : 'text-fg-faint opacity-0 focus-visible:opacity-100 group-hover:opacity-100'}`}
           title={folder.pinned ? t('取消置顶 {name}', { name }) : t('置顶 {name}', { name })}
           aria-label={folder.pinned ? t('取消置顶 {name}', { name }) : t('置顶 {name}', { name })}
         >
@@ -167,7 +172,7 @@ ${folder.isExpanded ? t('折叠 {name}', { name }) : t('展开 {name}', { name }
             type="button"
             data-folder-open-tree
             onClick={() => onOpenFolderTree(folder.path)}
-            className="icon-btn h-6 w-6 text-fg-faint opacity-0 transition-opacity focus-visible:opacity-100 group-hover:opacity-100 enabled:hover:text-accent"
+            className="icon-btn h-7 w-6 rounded-lg text-fg-faint opacity-0 transition-opacity focus-visible:opacity-100 group-hover:opacity-100 enabled:hover:text-accent"
             title={t('查看 {name} 的目录树', { name })}
             aria-label={t('查看 {name} 的目录树', { name })}
           >
@@ -179,7 +184,7 @@ ${folder.isExpanded ? t('折叠 {name}', { name }) : t('展开 {name}', { name }
         <button
           type="button"
           onClick={(e) => openNewMenu(e, folder.path)}
-          className="icon-btn ml-0.5 h-6 w-6 text-fg-faint enabled:hover:text-accent"
+          className="icon-btn h-7 w-6 rounded-lg text-fg-faint enabled:hover:text-accent"
           title={t('在 {name} 中新建任务', { name })}
           aria-label={t('在 {name} 中新建任务', { name })}
           aria-haspopup="menu"
@@ -191,7 +196,7 @@ ${folder.isExpanded ? t('折叠 {name}', { name }) : t('展开 {name}', { name }
 
       {/* 项目正在监听的 localhost 端口：紧贴文件夹行下方展示，折叠文件夹时也能直接点开 */}
       {folderPorts.length > 0 && (
-        <div data-folder-ports className="flex flex-wrap items-center gap-1 px-2 py-1 text-2xs text-fg-faint">
+        <div data-folder-ports className="flex flex-wrap items-center gap-1 px-2.5 pb-1 pt-0.5 text-2xs text-fg-faint">
           <Globe size={11} className="shrink-0 text-accent/80" aria-hidden="true" />
           <span className="shrink-0">{t('本地服务')}</span>
           {folderPorts.map(([port, owners]) => (
@@ -210,7 +215,7 @@ ${folder.isExpanded ? t('折叠 {name}', { name }) : t('展开 {name}', { name }
 
       {/* 二级：该文件夹里的任务 */}
       {folder.isExpanded && (
-        <div className="relative mb-0.5 ml-[1.65rem] mt-0.5 space-y-1.5 border-l border-line pl-1.5">
+        <div className="folder-card-tasks relative mb-0.5 mt-1 space-y-1.5 border-l border-line/70 pl-1.5">
           {gitBranches[key] != null && gitChanges[key] !== undefined && (() => {
             const change = gitChanges[key];
             const showLineStats = change.insertions !== undefined && change.deletions !== undefined

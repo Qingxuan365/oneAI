@@ -11,7 +11,7 @@ import type {
   GitStatusEntry,
   GitStatusResult,
 } from '../shared/types';
-import { readGitBranch } from './git-branch';
+import { hasGitMarker, readGitBranch } from './git-branch';
 import { t } from './i18n';
 
 const runGitFile = promisify(execFile);
@@ -291,7 +291,8 @@ export async function readGitStatus(dir: unknown): Promise<GitStatusResult> {
       ...(truncated ? { truncated: true, totalCount: entries.length } : {}),
     };
   } catch (error) {
-    return { ok: false, error: gitErrorMessage(error) };
+    // 区分「不是仓库」与 git 未安装、超时、所有权检查失败等：后者不能让审核提示词当成非 Git 目录
+    return { ok: false, error: gitErrorMessage(error), ...(await hasGitMarker(dir) ? {} : { notRepo: true }) };
   }
 }
 

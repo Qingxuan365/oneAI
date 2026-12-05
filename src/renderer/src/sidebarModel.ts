@@ -13,7 +13,9 @@ export const REVIEW_STATUS_CACHE_MAX = 24;
 export type ReviewGitHint =
   | { kind: 'changes'; count: number; status: GitStatusResult }
   | { kind: 'clean'; status: GitStatusResult }
-  | { kind: 'non-git' };
+  | { kind: 'non-git' }
+  /** 读取失败但不能确定不是仓库（git 未安装、超时等）：不显示徽标，审核时按 Git 仓库处理 */
+  | { kind: 'unknown'; status: GitStatusResult };
 
 export type MenuAnchorRect = { left: number; right: number; top: number; bottom: number; width: number; height: number };
 export type MenuState = { x: number; y: number; kind: 'new' | 'folder' | 'task' | 'recent-folder'; folderPath?: string; taskId?: string; focusFirst?: boolean; anchorRect?: MenuAnchorRect };
@@ -146,7 +148,7 @@ export function orderHandoffClis(aiClis: CliDef[], currentCliId?: string): CliDe
   return [...aiClis.filter((cli) => cli.id === currentCliId), ...aiClis.filter((cli) => cli.id !== currentCliId)];
 }
 
-/** 右键任务菜单读到的 Git 状态转成审核时可复用的预取结果：非仓库为 null，尚未读到为 undefined */
+/** 右键任务菜单读到的 Git 状态转成审核时可复用的预取结果：确认不是仓库为 null，尚未读到为 undefined，读取失败原样传递 */
 export function prefetchedReviewStatus(hint: ReviewGitHint | null): GitStatusResult | null | undefined {
   return hint ? (hint.kind === 'non-git' ? null : hint.status) : undefined;
 }

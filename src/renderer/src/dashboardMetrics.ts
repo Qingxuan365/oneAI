@@ -122,7 +122,7 @@ export interface DashboardViewModel {
   maxModelTokens: number;
 }
 
-export const CLI_ORDER: UsageCli[] = ['codex', 'agy', 'claude', 'pi'];
+export const CLI_ORDER: UsageCli[] = ['codex', 'agy', 'claude'];
 
 const pad = (n: number) => String(n).padStart(2, '0');
 

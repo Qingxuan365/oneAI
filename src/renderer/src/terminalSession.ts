@@ -10,8 +10,22 @@ import { noteUserActivity } from './taskStatus';
 export const writePty = (id: string, data: string) => { noteUserActivity(id); return window.electronAPI?.writeSession(id, data); };
 export const resizePty = (id: string, cols: number, rows: number) => { noteUserActivity(id); return window.electronAPI?.resizeSession(id, cols, rows); };
 
-/** 排队的提示词没有自动发送的原因：CLI 在等待确认信任目录或登录，或启动后长时间没有输出 */
-export type QueuedPromptBlockReason = 'auth' | 'timeout';
+/** 排队的提示词没有自动发送的原因：CLI 在等待确认信任目录或登录、启动后长时间没有输出，或用户已在终端里自己输入过 */
+export type QueuedPromptBlockReason = 'auth' | 'timeout' | 'input';
+
+/**
+ * 根据用户发给终端的一段输入推断 CLI 输入框里是否留有未发送的内容（只用于自动投递前的保护，宁可误判为有）：
+ * 回车提交、Ctrl+C、Ctrl+U 视为清空；方向键等转义序列与退格无法判断，保持原状；其余文字与粘贴视为有草稿
+ */
+export function nextDraftState(prev: boolean, data: string): boolean {
+  if (!data) return prev;
+  if (data.startsWith('\x1b[200~')) return true;
+  if (data === '\x03' || data === '\x15') return false;
+  if (data === '\x1b\r') return true;
+  if (data.endsWith('\r')) return false;
+  if (data.startsWith('\x1b') || data === '\x7f' || data === '\b') return prev;
+  return /[^\x00-\x1f\x7f]/.test(data) ? true : prev;
+}
 
 export interface TerminalInstance {
   term: Terminal;
@@ -34,4 +48,6 @@ export interface TerminalInstance {
   pendingExitCode?: number;
   resetStoppedHint: () => void;
   inputVersion: number;
+  /** 用户输入后输入框里可能还有未发送的内容（见 nextDraftState） */
+  hasDraft: boolean;
 }

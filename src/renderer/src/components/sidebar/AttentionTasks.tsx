@@ -41,7 +41,7 @@ export function AttentionTasks({ tasks, unreadTaskIds, waitingSince, cliOf, onSe
   return (
     <div data-attention-section className="pb-2">
       <div className="sidebar-section-head">
-        <BellDot size={11} className="shrink-0 text-warning" aria-hidden="true" />
+        <BellDot size={13} className="shrink-0 text-warning" aria-hidden="true" />
         <span className="min-w-0 truncate">{t('待我处理')}<span className="ml-1.5 font-normal tabular-nums">{tasks.length}</span></span>
       </div>
       <div className="space-y-0.5">

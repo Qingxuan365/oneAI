@@ -1,5 +1,6 @@
 import { BUILTIN_CLIS, defaultWorkspacePath } from './clis';
 import { CliDef, FolderEntry, HistoryEntry, TaskSession } from './types';
+import { isProjectWorkflow, type ProjectWorkflow } from '../../shared/workflows';
 import { folderKey } from '../../shared/paths';
 
 export { folderKey };
@@ -58,6 +59,13 @@ export function reorderFolders(folders: FolderEntry[], sourcePath: string, targe
 }
 
 /** 文件夹不在列表里时插到置顶文件夹之后（新添加的项目显示在未置顶区的顶部）；expand 为 true 时同时展开 */
+/** 设置文件夹的项目类型；文件夹不在侧栏时原样返回 */
+export function setFolderWorkflow(folders: FolderEntry[], folder: string, workflow: ProjectWorkflow): FolderEntry[] {
+  const key = folderKey(folder);
+  if (!folders.some((item) => folderKey(item.path) === key)) return folders;
+  return folders.map((item) => (folderKey(item.path) === key ? { ...item, workflow } : item));
+}
+
 export function ensureFolder(folders: FolderEntry[], folder: string, expand = false): FolderEntry[] {
   const key = folderKey(folder);
   const index = folders.findIndex((item) => folderKey(item.path) === key);
@@ -156,7 +164,7 @@ export function normalizeState(raw: unknown, defaultFolder: string = defaultWork
   const folders = withTaskFolders(
     pinnedFirst(raw.folders
       .filter((item: any) => isRecord(item) && typeof item.path === 'string' && item.path)
-      .map((item: any): FolderEntry => ({ path: item.path, isExpanded: Boolean(item.isExpanded), ...(item.pinned === true ? { pinned: true } : {}) }))
+      .map((item: any): FolderEntry => ({ path: item.path, isExpanded: Boolean(item.isExpanded), ...(item.pinned === true ? { pinned: true } : {}), ...(isProjectWorkflow(item.workflow) ? { workflow: item.workflow } : {}) }))
       .filter((item: FolderEntry, index: number, all: FolderEntry[]) => all.findIndex((other) => folderKey(other.path) === folderKey(item.path)) === index)),
     tasks,
   );

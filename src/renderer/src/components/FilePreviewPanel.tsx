@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { CaseSensitive, ChevronDown, ChevronUp, Pencil, RefreshCw, Save, Search, X } from 'lucide-react';
+import { CaseSensitive, ChevronDown, ChevronUp, Pencil, RefreshCw, Save, Search, SendHorizontal, SpellCheck, X } from 'lucide-react';
 import { FilePreviewChangeHunk, FilePreviewResult } from '../types';
 import { ConfirmDialog } from './ConfirmDialog';
 import { PreviewMinimap } from './PreviewMinimap';
@@ -18,6 +18,10 @@ import { highlightPreview } from '../previewHighlight';
 import { supportsDefinitionJump } from '../../../shared/definition';
 import { computeMarkdownStats } from '../../../shared/markdownStats';
 import { usePreviewDefinitionJump } from '../hooks/usePreviewDefinitionJump';
+import { usePreviewSelectionSend } from '../hooks/usePreviewSelectionSend';
+import type { TerminalPrompt } from '../previewSelection';
+import { fixTypography, type TypographyIssue } from '../../../shared/cjkTypography';
+import { TypographyPanel } from './TypographyPanel';
 
 interface PreviewToken {
   text: string;
@@ -42,6 +46,8 @@ interface FilePreviewPanelProps {
   onResize: (width: number) => void;
   onResetWidth?: () => void;
   onClose: () => void;
+  /** 把选中内容或视频时间点发给任务终端，返回是否已发送；不提供时不显示发送按钮 */
+  onSendPrompt?: (prompt: TerminalPrompt) => boolean;
   /** 传入当前语言，使 React.memo 在切换语言时同步重绘 */
   language?: string;
 }
@@ -168,7 +174,7 @@ function formatSize(size?: number): string {
 }
 
 /** 文件预览与 Markdown / TXT 源码编辑；保存校验由主进程执行。 */
-export const FilePreviewPanel: React.FC<FilePreviewPanelProps> = React.memo(({ cwd, filePath, line, onNavigate, openedAt, minimap = true, width, onResize, onResetWidth, onClose, embedded = false, onDirtyChange, onFileSaved }) => {
+export const FilePreviewPanel: React.FC<FilePreviewPanelProps> = React.memo(({ cwd, filePath, line, onNavigate, openedAt, minimap = true, width, onResize, onResetWidth, onClose, embedded = false, onDirtyChange, onFileSaved, onSendPrompt }) => {
   const [editing, setEditing] = useState(false);
   const [drafts, setDrafts] = useState<Record<string, { content: string; original: string }>>({});
   const [saving, setSaving] = useState(false);
@@ -183,6 +189,8 @@ export const FilePreviewPanel: React.FC<FilePreviewPanelProps> = React.memo(({ c
   const [activeChangeIndex, setActiveChangeIndex] = useState(0);
   const [changeJumpSeq, setChangeJumpSeq] = useState(0);
   const [searchJumpSeq, setSearchJumpSeq] = useState(0);
+  const [typographyOpen, setTypographyOpen] = useState(false);
+  const [pendingIssue, setPendingIssue] = useState<TypographyIssue | null>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
@@ -226,6 +234,11 @@ export const FilePreviewPanel: React.FC<FilePreviewPanelProps> = React.memo(({ c
     result?.kind === 'text' && !showRendered && !editing && Boolean(highlightedLines) && supportsDefinitionJump(result.path || filePath),
     { cwd, onNavigate },
   );
+  const selectionSend = usePreviewSelectionSend({
+    scrollRef, textareaRef, cwd, filePath: result?.path || filePath, onSendPrompt,
+    editingContent: editing && draft ? draft.content.replace(/\r\n/g, '\n') : undefined,
+    source: renderKind === 'markdown' && result?.kind === 'text' ? draft?.content ?? result.content : undefined,
+  });
   const table = useMemo(
     () => (showRendered && renderKind === 'table' ? parseDelimited(textContent, delimiterOf(filePath, textContent)) : null),
     [showRendered, renderKind, textContent, filePath],
@@ -302,6 +315,33 @@ export const FilePreviewPanel: React.FC<FilePreviewPanelProps> = React.memo(({ c
     activeMatchLineRef.current?.scrollIntoView({ block: 'center' });
   }, [searchOpen, activeMatch, searchJumpSeq, editable, editing, result?.kind, searchableLines]);
 
+  // 排版检查：始终针对当前草稿（没有草稿时是文件原文），修复与定位都在编辑框里完成，由用户确认后保存
+  const typographyContent = result?.kind === 'text' ? draft?.content ?? result.content : '';
+  const startDraft = () => {
+    if (result?.kind !== 'text') return;
+    if (!draft) setDrafts((old) => ({ ...old, [draftKey]: { content: result.content, original: result.content } }));
+    setEditing(true);
+  };
+  const applyTypographyFix = () => {
+    if (result?.kind !== 'text' || saving) return;
+    const fixed = fixTypography(typographyContent);
+    if (fixed === typographyContent) return;
+    setDrafts((old) => ({ ...old, [draftKey]: { content: fixed, original: draft?.original ?? result.content } }));
+    setEditing(true);
+  };
+  const jumpToIssue = (issue: TypographyIssue) => { startDraft(); setPendingIssue(issue); };
+  useEffect(() => {
+    const ta = textareaRef.current;
+    if (!pendingIssue || !editing || !ta) return;
+    const textLines = ta.value.split('\n');
+    let offset = pendingIssue.column;
+    for (let i = 0; i < pendingIssue.line - 1 && i < textLines.length; i++) offset += textLines[i].length + 1;
+    ta.setSelectionRange(offset, offset + Math.max(1, pendingIssue.length));
+    // 先失焦再聚焦，浏览器会把编辑框滚动到选区位置
+    ta.blur(); ta.focus();
+    setPendingIssue(null);
+  }, [pendingIssue, editing]);
+
   const openSearch = useCallback(() => {
     if (result?.kind !== 'text') return;
     setSearchOpen(true);
@@ -330,7 +370,7 @@ export const FilePreviewPanel: React.FC<FilePreviewPanelProps> = React.memo(({ c
 
   // 换文件时先清空；同一文件再次点击或手动刷新时保留旧内容直到新内容到达，避免闪烁
   useEffect(() => {
-    setResult(null); setEditing(false); setSaveError('');
+    setResult(null); setEditing(false); setSaveError(''); setTypographyOpen(false);
     setActiveChangeIndex(0); setActiveMatchIndex(0);
     setDrafts((old) => Object.fromEntries(Object.entries(old).filter(([, item]) => item.content !== item.original)));
   }, [cwd, filePath]);
@@ -510,7 +550,7 @@ export const FilePreviewPanel: React.FC<FilePreviewPanelProps> = React.memo(({ c
   } else if (result?.kind === 'image') {
     body = <div className="flex justify-center p-3"><img src={result.dataUrl} alt={name} className="max-w-full" /></div>;
   } else if (result?.kind === 'video' || result?.kind === 'audio') {
-    body = <MediaPreview key={result.url} kind={result.kind} url={result.url} name={name} size={formatSize(result.size)} failedNotice={externalNotice} />;
+    body = <MediaPreview key={result.url} kind={result.kind} url={result.url} name={name} size={formatSize(result.size)} cwd={cwd} filePath={result.path || filePath} onSendPrompt={onSendPrompt} failedNotice={externalNotice} />;
   } else if (result?.kind === 'pdf') {
     // Chromium 内置 PDF 查看器：自带翻页、缩放、搜索与打印，按需读取文件
     body = <iframe key={result.url + "|" + reloadCount} src={result.url} title={t('PDF 预览：{name}', { name })} className="pdf-preview-frame" data-pdf-preview />;
@@ -597,6 +637,20 @@ export const FilePreviewPanel: React.FC<FilePreviewPanelProps> = React.memo(({ c
             ))}
           </span>
         )}
+        {onSendPrompt && result?.kind === 'text' && (!showRendered || renderKind === 'markdown') && (
+          <button
+            type="button"
+            className="icon-btn"
+            data-preview-send-selection
+            aria-label={t('发送选中内容到任务')}
+            title={t('把选中的内容连同文件路径和行号发送到任务终端')}
+            // 不抢焦点，保留源码与编辑框里的选区
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={selectionSend.send}
+          >
+            <SendHorizontal size={13} />
+          </button>
+        )}
         {result?.kind === 'text' && !showRendered && (
           <button
             type="button"
@@ -607,6 +661,12 @@ export const FilePreviewPanel: React.FC<FilePreviewPanelProps> = React.memo(({ c
             onClick={() => (searchOpen ? closeSearch() : openSearch())}
           >
             <Search size={13} />
+          </button>
+        )}
+        {editable && (
+          <button type="button" className={`icon-btn ${typographyOpen ? 'bg-hover text-fg' : ''}`} aria-label={t('中文排版检查')} aria-expanded={typographyOpen}
+            title={t('检查中英文间距、全角标点与破折号')} data-typography-toggle onClick={() => setTypographyOpen((open) => !open)}>
+            <SpellCheck size={13} />
           </button>
         )}
         {editable && <button type="button" className="icon-btn" aria-label={t('编辑文件')} title={t('编辑文件')} onClick={() => {
@@ -675,10 +735,14 @@ export const FilePreviewPanel: React.FC<FilePreviewPanelProps> = React.memo(({ c
           </button>
         </div>
       )}
+      {typographyOpen && editable && (
+        <TypographyPanel content={typographyContent} disabled={saving} onFixAll={applyTypographyFix} onJump={jumpToIssue} onClose={() => setTypographyOpen(false)} />
+      )}
       {dirty && <div className="px-3 py-1 text-xs text-warning">{t('有未保存的修改')} <button type="button" disabled={saving} className="underline" onClick={() => guarded(discard)}>{t('放弃修改')}</button></div>}
       {saveError && <p role="alert" className="px-3 py-1 text-xs text-danger">{saveError}</p>}
       <ConfirmDialog options={pending ? { title: t('有未保存的修改'), message: t('放弃未保存的修改并继续？'), confirmLabel: t('放弃修改'), danger: true } : null} onResolve={(confirmed) => { const action = pending; setPending(null); if (confirmed) { discard(); action?.(); } }} />
       <div className="relative flex min-h-0 flex-1">
+        {selectionSend.feedback && <div role="status" data-preview-send-feedback className="pointer-events-none absolute left-1/2 top-2 z-10 -translate-x-1/2 rounded-lg bg-panel/95 px-2.5 py-1 text-2xs text-fg-subtle shadow-sm ring-1 ring-line/70">{selectionSend.feedback === 'sent' ? t('已发送到任务终端') : selectionSend.feedback === 'empty' ? t('请先选中要发送的内容') : t('没有可发送的任务')}</div>}
         {definitionJump.notice && <div role="status" data-definition-notice className="pointer-events-none absolute left-1/2 top-2 z-10 -translate-x-1/2 rounded-lg bg-panel/95 px-2.5 py-1 text-2xs text-fg-subtle shadow-sm ring-1 ring-line/70">{definitionJump.notice}</div>}
         <div ref={scrollRef} className="min-h-0 min-w-0 flex-1 overflow-auto" onMouseMove={definitionJump.onMouseMove} onMouseDown={definitionJump.onMouseDown} onMouseLeave={definitionJump.onMouseLeave}><PreviewErrorBoundary resetKey={`${result?.path ?? ''}|${reloadCount}|${result?.kind ?? ''}`}>{body}</PreviewErrorBoundary></div>
         {minimap && !editing && result?.kind === 'text' && !showRendered && (

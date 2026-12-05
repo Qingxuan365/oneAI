@@ -1,17 +1,19 @@
 import type { DefinitionRequest, DefinitionTarget } from '../../../shared/definitionRequest';
 import type {
   TaskWorktree,
+  HandoffFileStat,
+  PrepareHandoffFileResult,
   GitWorktreeActionResult,
   GitWorktreeCreateResult,
   GitWorktreeStats,
   AccountCliId,
   CliEnvironmentInfo,
   CliInstallBatchResult,
-  CliUpdateCheckResult,
-  CliUpdateInfo,
   CliInstallEvent,
   CliInstallOutcome,
   CliInstallPhase,
+  CliUpdateCheckResult,
+  CliUpdateInfo,
   CliInstallerMeta,
   CreateProjectOptions,
   CreateProjectResult,
@@ -41,6 +43,8 @@ import type {
   SessionCreateResult,
   SessionSnapshot,
   SystemStats,
+  TaskPrompt,
+  TaskPromptsResult,
   TaskSummary,
   ThemeId,
   UpdatePhase,
@@ -65,11 +69,11 @@ export type {
   AccountCliId,
   CliEnvironmentInfo,
   CliInstallBatchResult,
-  CliUpdateCheckResult,
-  CliUpdateInfo,
   CliInstallEvent,
   CliInstallOutcome,
   CliInstallPhase,
+  CliUpdateCheckResult,
+  CliUpdateInfo,
   CliInstallerMeta,
   CreateProjectOptions,
   CreateProjectResult,
@@ -91,6 +95,8 @@ export type {
   SessionAccount,
   SessionSnapshot,
   SystemStats,
+  TaskPrompt,
+  TaskPromptsResult,
   TaskSummary,
   ThemeId,
   UpdatePhase,
@@ -168,6 +174,7 @@ export interface FolderEntry {
   path: string;            // 首次出现时的原始路径（保留大小写），比较时用 folderKey 归一化
   isExpanded: boolean;
   pinned?: boolean;        // 置顶：置顶的文件夹始终排在列表最前，拖动排序只在同组内生效
+  workflow?: import('../../../shared/workflows').ProjectWorkflow; // 手动设置的项目类型；缺省时按自动识别，识别不出为编程项目
 }
 
 export type GreetingSlot = 'morning' | 'noon' | 'afternoon' | 'evening';
@@ -219,7 +226,6 @@ export interface AppSettings {
   topbarDateVisible: boolean; // 状态栏时钟是否显示年月日（含农历）与星期，默认 true（字段名沿用旧版以保留已有设置）
   statusBarVisible: boolean; // 是否显示终端下方的两行状态栏，默认 true
   autoCheckUpdates: boolean; // 启动时是否自动在后台检查 GitHub 新版本，默认 true
-  checkCliUpdates: boolean; // 启动时是否检查本机已安装 CLI 的新版本（查询 npm 官方源，12 小时缓存），有更新时打开欢迎页，默认 true
   ignoredUpdateVersion: string; // 用户选择「忽略此版本」后记录的版本号，空串表示未忽略
   accounts: Account[]; // 多账号配置（Codex / Claude Code / Kimi Code），默认空；「恢复默认设置」不会清空
   customClis: CustomCli[]; // 用户自定义的 CLI，默认空；「恢复默认设置」不会清空
@@ -244,6 +250,8 @@ export interface ElectronTerminalAPI {
   selectWorkspaceDirectory?: (currentPath?: string, title?: string) => Promise<string | null>;
   createProject?: (options: CreateProjectOptions) => Promise<CreateProjectResult>;
   validateWorkspaceDirectory?: (dir: string) => Promise<ValidateWorkspaceDirectoryResult>;
+  /** 自动识别项目类型（目前只识别 Remotion 视频项目），识别不出时为 null */
+  detectProjectWorkflow?: (dir: string) => Promise<import('../../../shared/workflows').ProjectWorkflow | null>;
   selectWorkspaceBackgroundImage?: (currentPath?: string) => Promise<WorkspaceBackgroundImageResult>;
   readWorkspaceBackgroundImage?: (filePath: string) => Promise<WorkspaceBackgroundImageResult>;
   listMusic?: (dir?: string) => Promise<{ directory: string; tracks: Array<{ name: string; path: string }> }>;
@@ -278,7 +286,6 @@ export interface ElectronTerminalAPI {
   /** 按队列串行执行选中 CLI 的官方安装脚本 */
   installClis?: (cliIds: string[]) => Promise<CliInstallBatchResult>;
   checkCliUpdates?: (force?: boolean) => Promise<CliUpdateCheckResult>;
-  updateClis?: (cliIds: string[]) => Promise<CliInstallBatchResult>;
   /** 停止当前正在执行的 CLI 安装队列 */
   cancelCliInstall?: () => Promise<boolean>;
   /** 订阅 CLI 安装进度与实时输出日志 */
@@ -308,7 +315,8 @@ export interface ElectronTerminalAPI {
   resolvePreviewPaths?: (cwd: string, candidates: string[]) => Promise<Array<string | null>>;
   allowDroppedPreview?: (paths: string[]) => Promise<boolean>;
   savePreviewFile?: (cwd: string, filePath: string, content: string, original: string) => Promise<{ ok: boolean; message?: string }>;
-  readPreviewFile?: (cwd: string, filePath: string) => Promise<FilePreviewResult>;
+  /** options.gitChanges 为 false 时不计算 Git 修改标记 */
+  readPreviewFile?: (cwd: string, filePath: string, options?: { gitChanges?: boolean }) => Promise<FilePreviewResult>;
   readPreviewSheet?: (cwd: string, filePath: string, index: number) => Promise<WorkbookPreview | null>;
   readPreviewDeckImage?: (cwd: string, filePath: string, entry: string) => Promise<string | null>;
   openPreviewExternally?: (cwd: string, filePath: string) => Promise<boolean>;
@@ -336,6 +344,8 @@ export interface ElectronTerminalAPI {
   setTitleBarOverlay?: (opts: { color: string; symbolColor: string; height: number; backgroundColor?: string }) => void;
   /** 读取任务对应会话里最近一条用户消息（仅 Claude / Codex / Kimi）；text 为 null 表示还没有消息 */
   getTaskSummaries?: (tasks: Array<{ id: string; cliId: string; cwd: string; createdAt: number; historyId?: string; configDir?: string; includeUsage?: boolean; finalCost?: boolean }>) => Promise<Record<string, TaskSummary>>;
+  /** 读取任务会话里发过的全部提示词（Claude / Codex；Kimi 只有最后一条）；tasks 需包含同文件夹同 CLI 的其他任务以区分会话归属 */
+  getTaskPrompts?: (request: { taskId: string; tasks: Array<{ id: string; cliId: string; cwd: string; createdAt: number; historyId?: string; configDir?: string }> }) => Promise<TaskPromptsResult>;
   /** 读取各文件夹所在 Git 仓库的当前分支（只读 .git/HEAD）；不在仓库内为 null */
   getGitBranches?: (paths: string[]) => Promise<Record<string, string | null>>;
   listLocalGitBranches?: (dir: string) => Promise<GitLocalBranchesResult>;
@@ -348,6 +358,10 @@ export interface ElectronTerminalAPI {
   listGitConflicts?: (dir: string) => Promise<GitConflictFilesResult>;
   readGitConflictDiff?: (dir: string, file: string) => Promise<GitConflictDiffResult>;
   readGitStatus?: (dir: string) => Promise<GitStatusResult>;
+  /** 一键交接：建好 .tmp/handoffs/（含只忽略自身的 .gitignore）并返回一个尚不存在的交接文件路径 */
+  prepareHandoffFile?: (cwd: string, relPath: string) => Promise<PrepareHandoffFileResult>;
+  /** 一键交接：交接文件的大小与修改时间，不存在时为 null */
+  statHandoffFile?: (cwd: string, relPath: string) => Promise<HandoffFileStat | null>;
   readGitChangeDiff?: (dir: string, file: string) => Promise<GitChangeDiffResult>;
   commitGitChanges?: (dir: string, files: string[], message: string) => Promise<GitCommitResult>;
   /** 在该账号的环境下运行 CLI 的状态命令，判断是否已登录 */

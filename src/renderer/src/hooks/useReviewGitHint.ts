@@ -37,7 +37,9 @@ export function useReviewGitHint(reviewTargetCwd: string | null, reviewTargetKno
               ? { kind: 'changes', count, status: res }
               : { kind: 'clean', status: res };
           })()
-        : { kind: 'non-git' };
+        : res && !res.ok && res.notRepo
+          ? { kind: 'non-git' }
+          : { kind: 'unknown', status: res ?? { ok: false, error: '' } };
       const cache = reviewStatusCacheRef.current;
       if (cache.size >= REVIEW_STATUS_CACHE_MAX) {
         const oldestKey = cache.keys().next().value;
@@ -46,7 +48,7 @@ export function useReviewGitHint(reviewTargetCwd: string | null, reviewTargetKno
       cache.set(key, { at: Date.now(), hint });
       setReviewGitHint(hint);
     }).catch(() => {
-      if (!cancelled) setReviewGitHint({ kind: 'non-git' });
+      if (!cancelled) setReviewGitHint({ kind: 'unknown', status: { ok: false, error: '' } });
     });
     return () => { cancelled = true; };
   }, [reviewTargetCwd, reviewTargetKnownNonGit]);

@@ -37,7 +37,6 @@ interface Entry {
   output: number;
   cacheRead: number;
   cacheWrite: number;
-  costUsd?: number;   // 仅 Pi 等原生带单次费用的日志填充
 }
 
 interface ParsedFile {
@@ -57,7 +56,6 @@ interface FileSource {
 
 const home = os.homedir();
 const AGY_ROOT = path.join(home, '.gemini', 'antigravity-cli');
-const PI_SESSIONS = path.join(home, '.pi', 'agent', 'sessions');
 
 // 单个会话文件的解析结果，按 mtime + 大小判断是否过期；持久化到 userData 下避免重启后重复解压全部历史归档会话
 type CachedFile = ParsedFile & { mtimeMs: number; size: number };
@@ -336,42 +334,6 @@ function accountDirs(defaultDir: string, cliId: 'claude' | 'codex', accounts: Us
   return [...result.values()];
 }
 
-// Pi：每条 assistant 消息自带 provider / model / usage（输入为未命中缓存部分，与缓存读写、输出相加等于 totalTokens）；
-// 出错的请求 usage 全为 0，没有消耗，不计入
-async function parsePi(file: string): Promise<ParsedFile> {
-  const entries: Entry[] = [];
-  let cwd: string | undefined;
-  await readLines(file, (line) => {
-    const isSession = !cwd && line.includes('"type":"session"');
-    const isUsage = line.includes('"role":"assistant"') && line.includes('"usage"');
-    if (!isSession && !isUsage) return;
-    try {
-      const e = JSON.parse(line);
-      if (e.type === 'session') {
-        if (!cwd && typeof e.cwd === 'string' && e.cwd.trim()) cwd = e.cwd.trim();
-        return;
-      }
-      const message = e.message;
-      const usage = message?.usage;
-      const ts = Date.parse(e.timestamp);
-      if (e.type !== 'message' || message?.role !== 'assistant' || !usage || typeof message.model !== 'string' || !message.model || !Number.isFinite(ts)) return;
-      const costTotal = typeof usage.cost?.total === 'number' && Number.isFinite(usage.cost.total) && usage.cost.total >= 0 ? usage.cost.total : undefined;
-      const entry: Entry = {
-        ts,
-        model: message.model,
-        input: num(usage.input),
-        output: num(usage.output),
-        cacheRead: num(usage.cacheRead),
-        cacheWrite: num(usage.cacheWrite),
-        ...(costTotal !== undefined ? { costUsd: costTotal } : {}),
-      };
-      if (entry.input + entry.output + entry.cacheRead + entry.cacheWrite === 0) return;
-      entries.push(entry);
-    } catch { /* 忽略坏行 */ }
-  });
-  return { cwd, entries };
-}
-
 /** 额度服务读取模型名是异步的：统计开始前并行扫描各 CLI 会话目录与默认模型，保持固定顺序以保证跨文件去重确定性 */
 async function collectSources(accounts: UsageAccountRef[]): Promise<FileSource[]> {
   const valid = accounts.filter((account) => isAccountCli(account?.cliId));
@@ -429,22 +391,12 @@ async function collectSources(accounts: UsageAccountRef[]): Promise<FileSource[]
     }));
   })();
 
-  // Pi 没有多账号，统一归默认账号
-  const piPromise = listJsonl(PI_SESSIONS).then((files) => files.map((file): FileSource => ({
-    cliId: 'pi',
-    accountId: DEFAULT_ACCOUNT.id,
-    accountName: DEFAULT_ACCOUNT.name,
-    file,
-    fallbackModel: () => '',
-  })));
-
-  const [claudeSources, codexSources, agySources, piSources] = await Promise.all([
+  const [claudeSources, codexSources, agySources] = await Promise.all([
     claudePromise,
     codexPromise,
     agyPromise,
-    piPromise,
   ]);
-  return [...claudeSources, ...codexSources, ...agySources, ...piSources];
+  return [...claudeSources, ...codexSources, ...agySources];
 }
 
 async function loadEntries(source: FileSource, rangeStart: number): Promise<ParsedFile & { dirty: boolean }> {
@@ -462,8 +414,7 @@ async function loadEntries(source: FileSource, rangeStart: number): Promise<Pars
   try {
     parsed = source.cliId === 'claude' ? await parseClaude(source.file)
       : source.cliId === 'codex' ? await parseCodex(source.file)
-        : source.cliId === 'pi' ? await parsePi(source.file)
-          : await parseAgy(source.file);
+        : await parseAgy(source.file);
   } catch { return { entries: [], dirty: false }; }
   const updated = { mtimeMs: stat.mtimeMs, size: stat.size, ...parsed };
   fileCache.set(source.file, updated);
@@ -654,9 +605,7 @@ export function buildDashboardStats(items: DashboardBuildItem[], now = Date.now(
       bucket.output += entry.output;
       bucket.cacheRead += entry.cacheRead;
       bucket.cacheWrite += entry.cacheWrite;
-      const cost = typeof entry.costUsd === 'number' && Number.isFinite(entry.costUsd) && entry.costUsd >= 0
-        ? entry.costUsd
-        : estimateModelCostUsd(resolvedModel, entry);
+      const cost = estimateModelCostUsd(resolvedModel, entry);
       if (cost !== null) {
         bucket.costUsd += cost;
         bucket.costPriced = true;

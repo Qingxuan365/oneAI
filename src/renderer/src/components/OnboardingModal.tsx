@@ -5,24 +5,27 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronRight,
+  CircleArrowUp,
   Copy,
   Download,
   ExternalLink,
   FolderPlus,
   Globe,
   Loader2,
+  RefreshCw,
   RotateCcw,
   Sparkles,
   Square,
   Terminal,
 } from 'lucide-react';
 import { LANGUAGES, Language, t } from '../i18n';
-import { sortClisAlphabetically } from '../clis';
+import { FEATURED_CLI_IDS, isFeaturedCli, sortClisAlphabetically } from '../clis';
 import { planCliPrerequisites } from '../../../shared/cliPrerequisites';
-import type { CliEnvironmentInfo, CliInstallPhase, KnownCliInfo } from '../types';
+import type { CliEnvironmentInfo, CliInstallPhase, CliUpdateInfo, KnownCliInfo } from '../types';
 import { AppLogo } from './AppLogo';
 import { BrandIcon } from './BrandIcon';
 import { Modal } from './Modal';
+import { useCliUpdateCheck } from '../hooks/useCliUpdateCheck';
 
 interface OnboardingModalProps {
   isOpen: boolean;
@@ -39,10 +42,11 @@ interface OnboardingModalProps {
   onAddFolder: () => void;
   /** 安装完成后刷新主界面已安装的 CLI 列表 */
   onRedetectClis?: () => void | Promise<void>;
+  /** 点击「可更新」：关闭本弹窗并新开终端执行该 CLI 的更新命令 */
+  onRunCliUpdate?: (update: CliUpdateInfo) => void;
   onFinish: () => void;
 }
 
-const SHOWCASE_ICON_IDS = ['claude', 'codex', 'agy', 'pi', 'kimi', 'opencode', 'grok', 'qwen', 'kiro-cli'];
 const MAX_VISIBLE_INSTALL_CARDS = 5;
 const MAX_LOG_CHARS = 64_000;
 const GIT_DOWNLOAD_URL = 'https://git-scm.com/downloads/win';
@@ -69,12 +73,9 @@ function cliDescription(id: string): string {
     case 'claude': return t('Anthropic 官方终端编程助手');
     case 'codex': return t('OpenAI 官方终端代码代理');
     case 'agy': return t('Google Antigravity 终端智能体');
-    case 'pi': return t('轻量可扩展的多模型终端编程代理');
     case 'kimi': return t('月之暗面 Kimi Code 终端助手');
     case 'grok': return t('xAI 官方 Grok Build 终端代理');
-    case 'kiro-cli': return t('AWS Kiro 官方终端开发代理');
     case 'opencode': return t('开源多模型终端 AI 编程代理');
-    case 'qwen': return t('阿里通义千问开源终端编程代理');
     default: return '';
   }
 }
@@ -90,6 +91,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
   defaultFolder,
   onAddFolder,
   onRedetectClis,
+  onRunCliUpdate,
   onFinish,
 }) => {
   const [step, setStep] = useState<1 | 2>(mode === 'install' ? 2 : 1);
@@ -105,6 +107,17 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
   const [logExpanded, setLogExpanded] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const logRef = useRef<HTMLPreElement>(null);
+
+  // 打开弹窗且检测完成后检查已安装 CLI 的新版本（主进程缓存 12 小时）；「检查更新」按钮绕过缓存手动检查
+  const detectionDone = detectedClis !== null;
+  const updatesEnabled = isOpen && detectionDone && Boolean(onRunCliUpdate);
+  const { updates: cliUpdates, status: updateStatus, error: updateError, available: canCheckUpdates, check: checkCliUpdates } = useCliUpdateCheck(updatesEnabled);
+  const updateCount = Object.keys(cliUpdates).length;
+  const updateLabel = updateStatus === 'checking' ? t('检查中…')
+    : updateStatus === 'latest' ? t('已是最新')
+      : updateStatus === 'found' ? t('{n} 个可更新', { n: updateCount })
+        : updateStatus === 'failed' ? t('检查失败')
+          : t('检查更新');
 
   useEffect(() => {
     if (!isOpen) return;
@@ -197,27 +210,33 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
     [detectedClis],
   );
 
+  // 欢迎页只展示 FEATURED_CLI_IDS 里的 CLI：检测结果、图标墙与安装列表都按它过滤
+  const featuredDetected = useMemo(
+    () => (detectedClis ? detectedClis.filter((cli) => isFeaturedCli(cli.id)) : null),
+    [detectedClis],
+  );
+
   // 左栏常见 CLI 图标墙：以 known-clis.json 为准，按首字母顺序排列
   const showcaseClis = useMemo(() => {
     const byId = new Map(knownList.map((cli) => [cli.id, cli]));
     const items: Array<{ id: string; name: string }> = [];
-    for (const id of SHOWCASE_ICON_IDS) {
+    for (const id of FEATURED_CLI_IDS) {
       const hit = byId.get(id);
       if (hit) items.push({ id: hit.id, name: hit.name });
     }
     if (items.length > 0) return sortClisAlphabetically(items);
-    return sortClisAlphabetically((detectedClis ?? []).slice(0, 9).map((cli) => ({ id: cli.id, name: cli.name })));
-  }, [knownList, detectedClis]);
+    return sortClisAlphabetically((featuredDetected ?? []).map((cli) => ({ id: cli.id, name: cli.name })));
+  }, [knownList, featuredDetected]);
 
   const sortedDetectedClis = useMemo(
-    () => (detectedClis ? sortClisAlphabetically(detectedClis) : null),
-    [detectedClis],
+    () => (featuredDetected ? sortClisAlphabetically(featuredDetected) : null),
+    [featuredDetected],
   );
 
   // 右栏支持一键安装的推荐 CLI，统一按名称首字母排序
   const installableClis = useMemo(
     () => sortClisAlphabetically(
-      knownList.filter((cli): cli is KnownCliInfo & { installer: NonNullable<KnownCliInfo['installer']> } => Boolean(cli.installer?.powershellCommand)),
+      knownList.filter((cli): cli is KnownCliInfo & { installer: NonNullable<KnownCliInfo['installer']> } => Boolean(cli.installer?.powershellCommand) && isFeaturedCli(cli.id)),
     ),
     [knownList],
   );
@@ -461,12 +480,28 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                   <span className="home-section-label">{t('常见 CLI')}</span>
                   <span className="home-rule" aria-hidden="true" />
                   {detectedClis !== null && (
-                    <span className="shrink-0 font-mono text-2xs text-fg-faint">{t('已检测 {n} 个', { n: detectedClis.length })}</span>
+                    <span className="shrink-0 font-mono text-2xs text-fg-faint">{t('已检测 {n} 个', { n: featuredDetected?.length ?? 0 })}</span>
+                  )}
+                  {updatesEnabled && canCheckUpdates && (
+                    <button
+                      type="button"
+                      data-cli-update-check={updateStatus}
+                      onClick={checkCliUpdates}
+                      disabled={updateStatus === 'checking'}
+                      title={updateStatus === 'failed' && updateError ? updateError : t('检查已安装 CLI 是否有新版本')}
+                      className={`inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-2xs transition-colors hover:bg-elevated disabled:cursor-default disabled:hover:bg-transparent ${
+                        updateStatus === 'found' ? 'text-accent' : updateStatus === 'failed' ? 'text-danger' : 'text-fg-muted hover:text-fg'
+                      }`}
+                    >
+                      <RefreshCw size={11} className={updateStatus === 'checking' ? 'animate-spin' : undefined} aria-hidden="true" />
+                      {updateLabel}
+                    </button>
                   )}
                 </div>
                 <div className="grid grid-cols-3 gap-2">
                   {showcaseClis.map((cli) => {
                     const ready = detectedIdSet.has(cli.id);
+                    const update = ready && onRunCliUpdate ? cliUpdates[cli.id] : undefined;
                     return (
                       <div
                         key={cli.id}
@@ -481,6 +516,18 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                         )}
                         <BrandIcon icon={cli.id} size={22} />
                         <span className="w-full truncate text-2xs font-medium">{cli.name}</span>
+                        {update && (
+                          <button
+                            type="button"
+                            data-cli-update={cli.id}
+                            onClick={() => onRunCliUpdate?.(update)}
+                            title={t('{current} → {latest}，点击在新终端运行 {command}', { current: update.currentVersion, latest: update.latestVersion, command: update.command })}
+                            className="inline-flex max-w-full items-center gap-1 rounded-full bg-accent/15 px-2 py-0.5 text-footnote font-medium text-accent transition-colors hover:bg-accent/25"
+                          >
+                            <CircleArrowUp size={11} className="shrink-0" />
+                            <span className="truncate">{t('可更新')}</span>
+                          </button>
+                        )}
                       </div>
                     );
                   })}
@@ -504,7 +551,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                   ))}
                 </ul>
               )}
-              {detectedClis !== null && detectedClis.length === 0 && (
+              {featuredDetected !== null && featuredDetected.length === 0 && (
                 <p className="rounded-md border border-dashed border-line px-2.5 py-2 text-xs leading-relaxed text-fg-faint" data-onboarding-no-cli>
                   {t('本机暂未检测到已知的 AI 编程 CLI，可直接在右侧勾选并自动安装，或稍后在「设置 → CLI」重新检测。')}
                 </p>

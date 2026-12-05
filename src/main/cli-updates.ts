@@ -6,7 +6,7 @@ import type { CliUpdateCheckResult, CliUpdateInfo, CliUpdateMeta, KnownCliInfo }
 import { detectInstalledClis, listKnownClis } from './cli-detect';
 import { t } from './i18n';
 
-/** npm 最新版本缓存有效期：12 小时内重复启动不再联网 */
+/** 最新版本缓存有效期：12 小时内重复打开不再联网 */
 export const LATEST_CACHE_TTL_MS = 12 * 60 * 60 * 1000;
 const FETCH_TIMEOUT_MS = 8000;
 const VERSION_TIMEOUT_MS = 15000;
@@ -17,7 +17,8 @@ export interface CheckDeps {
   /** 已安装的 CLI；command 是实际命中的命令（可能是别名） */
   detectInstalled: () => Promise<Array<{ id: string; command: string }>>;
   readVersion: (command: string) => Promise<string | undefined>;
-  fetchLatest: (npmPackage: string) => Promise<string>;
+  /** source 为 npm 包名，或官方版本地址（JSON 或纯文本） */
+  fetchLatest: (source: string) => Promise<string>;
   now: () => number;
   cacheFile: string;
   knownClis: readonly KnownCliInfo[];
@@ -44,20 +45,14 @@ export function compareVersions(a: string, b: string): number {
   return 0;
 }
 
-/** 按请求顺序筛出登记了更新方式的已知 CLI，并去重；拒绝未登记的 id */
-export function selectUpdatableClis(cliIds: unknown, knownClis: readonly KnownCliInfo[] = listKnownClis()): UpdatableCli[] {
-  if (!Array.isArray(cliIds)) return [];
-  const byId = new Map(knownClis.filter((cli): cli is UpdatableCli => Boolean(cli.update?.command && cli.update.npmPackage)).map((cli) => [cli.id, cli]));
-  const seen = new Set<string>();
-  const selected: UpdatableCli[] = [];
-  for (const rawId of cliIds) {
-    if (typeof rawId !== 'string' || seen.has(rawId)) continue;
-    const match = byId.get(rawId);
-    if (!match) continue;
-    seen.add(rawId);
-    selected.push(match);
-  }
-  return selected;
+/** 最新版本来源：优先官方版本地址（{platform} 换成本机架构），否则 npm 包名 */
+export function latestSourceOf(update: CliUpdateMeta, arch: string = process.arch): string | undefined {
+  if (update.versionUrl) return update.versionUrl.replace('{platform}', arch === 'arm64' ? 'windows_arm64' : 'windows_amd64');
+  return update.npmPackage || undefined;
+}
+
+function isUpdatable(cli: KnownCliInfo): cli is UpdatableCli {
+  return Boolean(cli.update?.command && (cli.update.npmPackage || cli.update.versionUrl));
 }
 
 /** 运行 `<命令> --version` 读取本机版本；命令只来自 known-clis.json，不接收渲染进程传来的命令 */
@@ -72,12 +67,23 @@ export function readInstalledVersion(command: string): Promise<string | undefine
   });
 }
 
-/** 查询 npm 官方源的最新版本；走 Electron 网络栈，沿用系统代理 */
-export async function fetchLatestNpmVersion(npmPackage: string): Promise<string> {
-  const url = `https://registry.npmjs.org/${npmPackage.replace('/', '%2F')}/latest`;
-  const response = await net.fetch(url, { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS), headers: { accept: 'application/json' } });
+/** 官方版本地址返回 JSON（{ version }，如 npm 与 Antigravity 发布清单）或纯文本版本号（如 Grok、Kimi） */
+export function parseLatestVersion(body: string): string | undefined {
+  try {
+    const parsed = JSON.parse(body) as { version?: unknown };
+    if (parsed && typeof parsed === 'object') return parseCliVersion(String(parsed.version ?? ''));
+  } catch {
+    // 不是 JSON：按纯文本版本号处理
+  }
+  return parseCliVersion(body.trim());
+}
+
+/** 查询最新版本：https 地址读取官方版本地址，否则查 npm 官方源；走 Electron 网络栈，沿用系统代理 */
+export async function fetchLatestVersion(source: string): Promise<string> {
+  const url = /^https:\/\//i.test(source) ? source : `https://registry.npmjs.org/${source.replace('/', '%2F')}/latest`;
+  const response = await net.fetch(url, { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS), headers: { accept: 'application/json, text/plain' } });
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
-  const version = parseCliVersion(String(((await response.json()) as { version?: unknown })?.version ?? ''));
+  const version = parseLatestVersion(await response.text());
   if (!version) throw new Error('missing version');
   return version;
 }
@@ -104,7 +110,7 @@ function defaultDeps(): CheckDeps {
   return {
     detectInstalled: () => detectInstalledClis(),
     readVersion: readInstalledVersion,
-    fetchLatest: fetchLatestNpmVersion,
+    fetchLatest: fetchLatestVersion,
     now: () => Date.now(),
     cacheFile: path.join(app.getPath('userData'), 'cli-update-cache.json'),
     knownClis: listKnownClis(),
@@ -117,20 +123,21 @@ export async function checkCliUpdates(options: { force?: boolean; deps?: Partial
   const checkedAt = deps.now();
   try {
     const installed = new Map((await deps.detectInstalled()).map((item) => [item.id, item.command]));
-    const targets = deps.knownClis.filter((cli): cli is UpdatableCli => Boolean(cli.update?.npmPackage && cli.update.command) && installed.has(cli.id));
+    const targets = deps.knownClis.filter(isUpdatable).filter((cli) => installed.has(cli.id));
     if (targets.length === 0) return { ok: true, updates: [], checkedAt };
 
     const cache = await readCache(deps.cacheFile);
     let cacheChanged = false;
     let fetchFailures = 0;
-    const latestOf = async (npmPackage: string): Promise<string | undefined> => {
-      const cached = cache.packages[npmPackage];
+    const latestOf = async (source: string | undefined): Promise<string | undefined> => {
+      if (!source) return undefined;
+      const cached = cache.packages[source];
       if (!options.force && cached && typeof cached.version === 'string' && checkedAt - cached.fetchedAt < LATEST_CACHE_TTL_MS && checkedAt >= cached.fetchedAt) {
         return cached.version;
       }
       try {
-        const version = await deps.fetchLatest(npmPackage);
-        cache.packages[npmPackage] = { version, fetchedAt: checkedAt };
+        const version = await deps.fetchLatest(source);
+        cache.packages[source] = { version, fetchedAt: checkedAt };
         cacheChanged = true;
         return version;
       } catch {
@@ -142,10 +149,10 @@ export async function checkCliUpdates(options: { force?: boolean; deps?: Partial
     const results = await Promise.all(targets.map(async (cli): Promise<CliUpdateInfo | null> => {
       const [currentVersion, latestVersion] = await Promise.all([
         deps.readVersion(installed.get(cli.id) ?? cli.command).catch(() => undefined),
-        latestOf(cli.update.npmPackage),
+        latestOf(latestSourceOf(cli.update)),
       ]);
       if (!currentVersion || !latestVersion || compareVersions(latestVersion, currentVersion) <= 0) return null;
-      return { cliId: cli.id, name: cli.name, currentVersion, latestVersion };
+      return { cliId: cli.id, name: cli.name, currentVersion, latestVersion, command: cli.update.command };
     }));
     if (cacheChanged) await writeCache(deps.cacheFile, cache);
 

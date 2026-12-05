@@ -27,6 +27,15 @@ export const terminalPlainText = (data: string) => data.replace(ANSI_SEQUENCE, '
 const CLI_BLOCKING_PROMPT_RE = /do you trust|trust (?:the (?:files|contents|authors)|this (?:folder|directory|workspace|project))|是否信任|信任(?:此|该|这个)?(?:文件夹|目录|工作区)|select (?:a )?login method|sign in with|not logged in|please (?:log ?in|sign in)|run \/login|authentication required|请(?:先)?登录/i;
 export const isCliBlockingPrompt = (text: string) => CLI_BLOCKING_PROMPT_RE.test(text);
 
+// CLI 停在权限 / 操作确认框：Claude Code 的「Do you want to proceed? ❯ 1. Yes」、Codex 的「Would you like to run…」
+// 「Press enter to confirm」、通用的 (y/n)。这时往终端输入文字再回车会被当成对确认框的回答
+const CLI_APPROVAL_PROMPT_RE = /do you want to (?:proceed|make this edit|create|delete|run|allow|overwrite|apply)|would you like to (?:run|make|apply|allow|proceed)|press enter to (?:confirm|approve)|allow (?:this )?(?:command|edit|action|tool)s?\?|(?:^|\s)(?:[❯›>]\s*)?1[.)]\s*yes\b|\(y\/n\)|\[y\/n\]|是否(?:允许|继续|执行|同意)|允许(?:执行|运行)(?:此|该|这个)?(?:命令|操作)/i;
+/** 终端屏幕末尾是否停在权限 / 操作确认框（只看最后 12 行非空内容，避免把会话正文里的字句当成确认框） */
+export function isCliApprovalPrompt(screen: readonly string[]): boolean {
+  const tail = screen.filter((line) => line.trim()).slice(-12).join('\n');
+  return CLI_APPROVAL_PROMPT_RE.test(tail);
+}
+
 // CLI 提示账号额度已用尽：Codex 的 You've hit / reached your usage limit、out of credits，
 // Claude Code 的 You've hit your (session / weekly) limit、Usage limit reached。临时限流（rate limit）不算
 const QUOTA_EXHAUSTED_RE = /you(?:'|\u2019)ve (?:hit|reached) your (?:[a-z-]+ ){0,2}limit|usage limit reached|(?:5-hour|session|weekly) limit reached|out of credits/i;

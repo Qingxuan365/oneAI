@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Clock, Info, Keyboard, LucideIcon, Palette, RotateCcw, Settings, SlidersHorizontal, SquareTerminal, TerminalSquare, Users } from 'lucide-react';
+import { BookOpen, Clock, Info, Keyboard, LucideIcon, Palette, RotateCcw, Settings, SlidersHorizontal, SquareTerminal, TerminalSquare, Users } from 'lucide-react';
 import { Account, AppSettings, CustomCli, UpdateState } from '../types';
 import { stopRestReminderVoice } from '../restReminderVoice';
 import { Modal } from './Modal';
@@ -12,6 +12,7 @@ import { TerminalTab } from './settings/TerminalTab';
 import { GeneralTab } from './settings/GeneralTab';
 import { TimeTab } from './settings/TimeTab';
 import { ShortcutsTab } from './settings/ShortcutsTab';
+import { GuideTab } from './settings/GuideTab';
 import { AboutTab, hasPendingUpdate } from './settings/AboutTab';
 
 interface SettingsModalProps {
@@ -41,7 +42,7 @@ interface SettingsModalProps {
   onOpenUpdateRelease?: () => void;
 }
 
-type TabId = 'appearance' | 'terminal' | 'general' | 'accounts' | 'clis' | 'time' | 'shortcuts' | 'about';
+type TabId = 'appearance' | 'terminal' | 'general' | 'accounts' | 'clis' | 'time' | 'shortcuts' | 'guide' | 'about';
 
 const TABS: { id: TabId; label: string; icon: LucideIcon }[] = [
   { id: 'appearance', label: T('外观'), icon: Palette },
@@ -51,6 +52,7 @@ const TABS: { id: TabId; label: string; icon: LucideIcon }[] = [
   { id: 'clis', label: 'CLI', icon: SquareTerminal },
   { id: 'general', label: T('提醒'), icon: SlidersHorizontal },
   { id: 'shortcuts', label: T('快捷键'), icon: Keyboard },
+  { id: 'guide', label: T('说明'), icon: BookOpen },
   { id: 'about', label: T('关于'), icon: Info },
 ];
 
@@ -182,6 +184,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           {tab === 'time' && <TimeTab settings={settings} update={update} />}
 
           {tab === 'shortcuts' && <ShortcutsTab />}
+          {tab === 'guide' && <GuideTab />}
 
           {tab === 'about' && (
             <AboutTab

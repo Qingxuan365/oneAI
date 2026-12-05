@@ -44,6 +44,21 @@ export async function readGitBranch(dir: string): Promise<string | null> {
   return null;
 }
 
+/** 目录或其上级是否有 .git（文件或目录）；只看是否存在，用来区分「不是仓库」与 git 命令本身失败 */
+export async function hasGitMarker(dir: string): Promise<boolean> {
+  let current = path.resolve(dir);
+  for (let depth = 0; depth < MAX_DEPTH; depth++) {
+    try {
+      await fs.promises.stat(path.join(current, '.git'));
+      return true;
+    } catch {}
+    const parent = path.dirname(current);
+    if (parent === current) return false;
+    current = parent;
+  }
+  return false;
+}
+
 export async function readGitBranches(paths: unknown): Promise<Record<string, string | null>> {
   const result: Record<string, string | null> = {};
   if (!Array.isArray(paths)) return result;

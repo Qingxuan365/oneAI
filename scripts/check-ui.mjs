@@ -15,7 +15,6 @@ await build({
     import { flushSync } from 'react-dom';
     import { Sidebar } from './src/renderer/src/components/Sidebar';
     import { HomeGreeting } from './src/renderer/src/components/HomeGreeting';
-    import { HomeStart } from './src/renderer/src/components/HomeStart';
     import { Topbar } from './src/renderer/src/components/Topbar';
     import { StatusBar } from './src/renderer/src/components/StatusBar';
     import { TerminalViewport, attachImeAnchor, IME_ANCHOR_FINDERS, getLogicalLine, matchToLinkRange, disposeTerminalSafely } from './src/renderer/src/components/TerminalViewport';
@@ -24,11 +23,13 @@ await build({
     import { NewTaskModal } from './src/renderer/src/components/NewTaskModal';
     import { Modal } from './src/renderer/src/components/Modal';
     import { HistoryModal } from './src/renderer/src/components/HistoryModal';
+    import { PromptHistoryModal } from './src/renderer/src/components/PromptHistoryModal';
     import { ProjectTreeDrawer } from './src/renderer/src/components/ProjectTreeDrawer';
     import { GitCommitModal } from './src/renderer/src/components/GitCommitModal';
     import { GitConflictDiffModal } from './src/renderer/src/components/GitConflictDiffModal';
     import { UsageModal } from './src/renderer/src/components/UsageModal';
     import { DashboardView } from './src/renderer/src/components/DashboardView';
+    import { RunningOverview } from './src/renderer/src/components/RunningOverview';
     import { SettingsModal } from './src/renderer/src/components/SettingsModal';
     import { OnboardingModal } from './src/renderer/src/components/OnboardingModal';
     import { UpdateModal } from './src/renderer/src/components/UpdateModal';
@@ -64,11 +65,12 @@ await build({
       listKnownClis: async () => window.knownClisMock ?? [],
       getCliEnvInfo: async () => window.cliEnvFixture,
       installClis: async (ids) => window.cliInstallHandler(ids),
+      checkCliUpdates: async () => window.cliUpdatesFixture ?? { ok: true, updates: [], checkedAt: 0 },
       cancelCliInstall: async () => { window.events.push('cli-install-cancel'); return true; },
       onCliInstallEvent: (cb) => { window.cliInstallListeners.add(cb); return () => window.cliInstallListeners.delete(cb); },
       writeClipboardText: async (text) => { window.events.push('copy:' + text); },
       openExternal: async (url) => { window.events.push('open:' + url); },
-      listSessionHistory: async (accounts) => { const h = (id, cliId, title, cwd, ago, extra = {}) => ({ id, cliId, title, cwd, updatedAt: Date.now() - ago, command: 'x', ...extra }); const base = [h('h1', 'codex', 'Today one', 'D:/GitHub/OneAI', 60000), h('h-agy', 'agy', 'Agy session', 'D:/agy-demo', 90000), h('h-pi', 'pi', 'Pi session', 'D:/pi-demo', 120000), h('h-oc', 'opencode', 'OpenCode session', 'D:/opencode-demo', 150000), h('h2', 'claude', 'Yesterday one', 'D:/plan', Date.now() - (new Date().setHours(0, 0, 0, 0) - 3600000 * 2)), h('h2', 'kimi', 'Old one', 'D:/old', 10 * 86400000)]; return Array.isArray(accounts) && accounts.length ? [h('h-acc', 'codex', 'Account session', 'D:/acc', 30000, { accountId: accounts[0].id, accountName: accounts[0].name }), ...base] : base; },
+      listSessionHistory: async (accounts) => { const h = (id, cliId, title, cwd, ago, extra = {}) => ({ id, cliId, title, cwd, updatedAt: Date.now() - ago, command: 'x', ...extra }); const base = [h('h1', 'codex', 'Today one', 'D:/GitHub/OneAI', 60000), h('h-agy', 'agy', 'Agy session', 'D:/agy-demo', 90000), h('h-oc', 'opencode', 'OpenCode session', 'D:/opencode-demo', 150000), h('h2', 'claude', 'Yesterday one', 'D:/plan', Date.now() - (new Date().setHours(0, 0, 0, 0) - 3600000 * 2)), h('h2', 'kimi', 'Old one', 'D:/old', 10 * 86400000)]; return Array.isArray(accounts) && accounts.length ? [h('h-acc', 'codex', 'Account session', 'D:/acc', 30000, { accountId: accounts[0].id, accountName: accounts[0].name }), ...base] : base; },
       getGitBranches: async (dirs) => Object.fromEntries(dirs.map((d) => [d, d === 'D:/GitHub/OneAI' ? 'main' : null])),
       getUsageStats: async () => window.usageFixture(window.usageEmpty),
       getDashboardStats: async () => window.dashboardFixture(window.dashboardEmpty),
@@ -84,7 +86,6 @@ await build({
         { cliId: 'codex', accountId: 'alt-id', name: 'alt' },
         { cliId: 'claude', accountId: 'default', name: t('默认账号') },
         { cliId: 'agy', accountId: 'default', name: t('默认账号') },
-        { cliId: 'pi', accountId: 'default', name: t('默认账号') },
       ];
       const projects = empty ? [] : [
         { key: 'd:/github/oneai', path: 'D:/GitHub/OneAI', name: 'OneAI' },
@@ -95,7 +96,7 @@ await build({
         { id: 1, cliId: 'codex', accountId: 'alt-id', accountName: 'alt', project: 'd:/sports', projectPath: 'D:/sports', projectName: 'sports' },
         { id: 2, cliId: 'claude', accountId: 'default', accountName: t('默认账号'), project: 'd:/github/oneai', projectPath: 'D:/GitHub/OneAI', projectName: 'OneAI' },
         { id: 3, cliId: 'agy', accountId: 'default', accountName: t('默认账号'), project: '', projectPath: '', projectName: '' },
-        { id: 4, cliId: 'pi', accountId: 'default', accountName: t('默认账号'), project: 'd:/github/oneai', projectPath: 'D:/GitHub/OneAI', projectName: 'OneAI' },
+        { id: 4, cliId: 'claude', accountId: 'default', accountName: t('默认账号'), project: 'd:/github/oneai', projectPath: 'D:/GitHub/OneAI', projectName: 'OneAI' },
       ];
       const records = empty ? [] : [
         // session 0 appears on both today and 5 days ago (tests deduplicated session counting)
@@ -141,7 +142,6 @@ await build({
         { cliId: 'codex', accountId: 'default', name: t('默认账号') },
         { cliId: 'codex', accountId: 'alt-id', name: 'alt' },
         { cliId: 'agy', accountId: 'default', name: t('默认账号') },
-        { cliId: 'pi', accountId: 'default', name: t('默认账号') },
       ];
       const D = { accountId: 'default', get accountName() { return t('默认账号'); } };
       const rows = empty ? [] : [
@@ -150,7 +150,6 @@ await build({
         { cliId: 'codex', accountId: 'alt-id', accountName: 'alt', model: 'gpt-5.5', requests: 12, sessions: 1, input: 50000, output: 4000, cacheRead: 600000, cacheWrite: 0 },
         { cliId: 'codex', ...D, model: 'gpt-5.5', requests: 30, sessions: 2, input: 193118, output: 11569, cacheRead: 2235456, cacheWrite: 0 },
         { cliId: 'agy', ...D, model: 'Gemini 4 Hydrogen', requests: 103, sessions: 9, input: 1160400, output: 111017, cacheRead: 11419012, cacheWrite: 0 },
-        { cliId: 'pi', ...D, model: 'deepseek-chat', requests: 35, sessions: 4, input: 20000, output: 9000, cacheRead: 300000, cacheWrite: 0 },
       ];
       // 模型很多的情形：再补 17 行，验证弹窗内容超出高度时出现滚动
       if (!empty && window.usageMany) for (let i = 0; i < 17; i++) rows.push({ cliId: 'claude', ...D, model: 'Model ' + i, requests: 5, sessions: 1, input: 1000, output: 2000, cacheRead: 3000, cacheWrite: 0 });
@@ -209,9 +208,7 @@ await build({
       term.open(host);
       attachImeAnchor(term, host, IME_ANCHOR_FINDERS[kind]);
       const cursor = mode === 'line' ? '\x1b[21;99H' : '\x1b[23;100H';
-      const screenText = kind === 'pi'
-        ? '\x1b[?25l\x1b[20;1H' + '─'.repeat(100) + '\x1b[21;1H 你好\x1b[7m \x1b[27m\x1b[22;1H' + '─'.repeat(100) + '\x1b[24;1H0.0%/64k  deepseek-chat' + cursor
-        : '\x1b[?25l\x1b[20;1H╭' + '─'.repeat(98) + '╮\x1b[21;1H│ > 你好\x1b[21;100H│\x1b[22;1H╰' + '─'.repeat(98) + '╯\x1b[23;1H kimi-k2' + cursor;
+      const screenText = '\x1b[?25l\x1b[20;1H╭' + '─'.repeat(98) + '╮\x1b[21;1H│ > 你好\x1b[21;100H│\x1b[22;1H╰' + '─'.repeat(98) + '╯\x1b[23;1H kimi-k2' + cursor;
       await new Promise(done => term.write(screenText, done));
       term.focus();
       await new Promise(r => setTimeout(r, 100));
@@ -227,11 +224,21 @@ await build({
     const mkTask = (id, groupId, cwd, extra = {}) => ({ id, groupId, title: id, status: 'idle', cwd, createdAt: 1, ...extra });
     // withMusic：带一条在线音乐，用于检查折叠侧栏时播放器不被卸载
     const MUSIC_STREAMS = [{ id: 'm1', name: 'Test radio', url: 'https://example.com/test.mp3' }];
-    // 欢迎页「CLI 有新版本」列表：updates / statuses / busy 由测试传入，点击更新记录到 events
-    window.drawHomeStart = (updates, statuses = {}, busy = false) => flushSync(() => root.render(<div className="workbench-ui flex h-screen items-center justify-center">
-      <HomeStart folderName="OneAI" branch="main" recent={[]} clis={[{ id: 'codex', name: 'Codex', icon: 'codex', command: 'codex', onStart: () => {}, onCustomize: () => {} }]} onNewProject={() => {}}
-        cliUpdates={{ updates, statuses, busy, onUpdate: (ids) => window.events.push('cli-update:' + ids.join(',')) }} />
-    </div>));
+    // 「运行中」总览：r1 当前任务有快照，r2 待查看且暂无输出，r3 从未打开（无快照）
+    window.drawRunningOverview = (empty = false) => {
+      const tasks = empty ? [] : [
+        mkTask('r1', 'codex', 'D:/GitHub/OneAI', { title: 'Fix login', status: 'running' }),
+        mkTask('r2', 'claude', 'D:/sports', { title: 'Write docs', status: 'waiting' }),
+        mkTask('r3', 'codex', 'D:/GitHub/OneAI', { title: 'Never opened', status: 'idle' }),
+      ];
+      const cliMap = new Map(CLIS.map((c) => [c.id, c]));
+      flushSync(() => root.render(<div className="workbench-ui relative flex h-screen w-[1100px]">
+        <RunningOverview tasks={tasks} cliOf={(task) => cliMap.get(task.groupId)} activeTaskId="r1" unreadTaskIds={new Set(['r2'])}
+          snapshots={{ r1: ['> npm test', '', 'all 75 passed'], r2: [] }}
+          gitBranches={{ [keyOf('D:/GitHub/OneAI')]: 'main' }} taskModels={{ r1: 'gpt-6-codex' }} summaries={{ r1: { text: 'run the tests' } }}
+          onSelectTask={(id) => window.events.push('select:' + id)} onClose={() => window.events.push('close-running')} />
+      </div>));
+    };
     window.drawHomeGreeting = (greetingMessages, clockOffsetHours = 0) => flushSync(() => root.render(<div className="workbench-ui"><HomeGreeting key={clockOffsetHours} clockOffsetHours={clockOffsetHours} greetingMessages={greetingMessages} /></div>));
     window.drawSidebar = (isCollapsed = false, clockOffset = 0, withMusic = false, customWidth = null, isDashboardActive = false, runningIds = [], greetingOpts = null) => {
       const runningSet = new Set(runningIds);
@@ -247,8 +254,9 @@ await build({
           workStartTime={greetingOpts?.workStartTime}
           workEndTime={greetingOpts?.workEndTime}
           greetingMessages={greetingOpts?.greetingMessages}
-          homeBadge={greetingOpts?.homeBadge} onOpenHome={greetingOpts?.homeBadge !== undefined ? () => window.events.push('home') : undefined}
-          summaries={{ 'side-a': { text: 'Fix the login bug' }, 'side-b': { text: null }, 'side-c': { text: 'long '.repeat(40).trim() } }}
+          onOpenHome={greetingOpts?.home ? () => window.events.push('home') : undefined}
+          onOpenRunning={greetingOpts?.running ? () => window.events.push('open-running') : undefined} isRunningActive={greetingOpts?.runningActive === true}
+          summaries={{ 'side-a': { text: 'Fix the login bug', sessionId: 'sess-side-a' }, 'side-b': { text: null }, 'side-c': { text: 'long '.repeat(40).trim() } }}
           taskModels={{ 'side-a': 'gpt-6-codex', 'side-c': 'model-' + 'x'.repeat(80) }}
           onResizeWidth={(w) => window.events.push('resize:' + w)} onResetWidth={() => window.events.push('reset-width')}
           onToggleCollapse={() => window.events.push('toggle-collapse')}
@@ -260,8 +268,9 @@ await build({
           onToggleFolderPin={(p) => window.events.push('pin-folder:' + p)}
           onNewTask={(p, cli, acc) => window.events.push('quick:' + p + ':' + cli + (acc ? ':' + acc : ''))} onCustomNewTask={(p) => window.events.push('custom:' + p)}
           onCloseTask={(id) => window.events.push('close:' + id)} onRenameTask={() => {}}
-          onReviewTask={(taskId, cliId, acc) => window.events.push('review:' + taskId + ':' + cliId + (acc ? ':' + acc : ''))}
+          onReviewTask={(taskId, cliId, acc, _status, opts) => window.events.push('review:' + taskId + ':' + cliId + (acc ? ':' + acc : '') + (opts ? '|' + opts.scope + '|' + (opts.focus || '') : ''))}
           onHandoffTask={(taskId, cliId, acc) => window.events.push('handoff:' + taskId + ':' + cliId + (acc ? ':' + acc : ''))}
+          onOpenPromptHistory={(id) => window.events.push('prompt-history:' + id)} canOpenPromptHistory={(task) => task.groupId !== 'terminal'}
           onReorderTask={(s, t) => window.events.push('reorder:' + s + '>' + t)}
           onRestartTask={(id) => window.events.push('restart:' + id)} onOpenFolder={(p) => window.events.push('open:' + p)} onRemoveFolder={(p) => window.events.push('remove:' + p)}
           onResumeHistory={(e) => window.events.push('resume:' + e.id)} onOpenHistory={() => window.events.push('history')}
@@ -275,7 +284,8 @@ await build({
       flushSync(() => root.render(<div className="workbench-ui flex h-screen">
         <Sidebar isCollapsed={false} clis={CLIS} folders={[{ path: 'D:/GitHub/OneAI', isExpanded: true }]} tasks={tasks} activeTaskId="acc-plain" accounts={window.accountsFixture}
           onAddFolder={() => {}} onSelectTask={() => {}} onToggleFolder={() => {}} onReorderFolder={() => {}}
-          onNewTask={(p, cli, acc) => window.events.push('quick:' + p + ':' + cli + (acc ? ':' + acc : ''))} onCustomNewTask={() => {}} onCloseTask={() => {}} />
+          onNewTask={(p, cli, acc) => window.events.push('quick:' + p + ':' + cli + (acc ? ':' + acc : ''))} onCustomNewTask={() => {}} onCloseTask={() => {}}
+          onHandoffTask={(taskId, cliId, acc) => window.events.push('handoff:' + taskId + ':' + cliId + (acc ? ':' + acc : ''))} />
       </div>));
     };
     window.drawRuntimeSidebar = () => {
@@ -327,7 +337,7 @@ await build({
     function OnboardingHarness({ clis, mode = 'onboarding', initialLanguage = 'en' }) {
       const [language, setLang] = React.useState(initialLanguage);
       setLanguage(language);
-      return <OnboardingModal isOpen mode={mode} language={language} onLanguageChange={(l) => { window.events.push('lang:' + l); setLang(l); }} detectedClis={clis} knownClis={knownClisFixture} defaultFolder="C:/Users/tester" onAddFolder={() => window.events.push('add-folder')} onRedetectClis={() => window.events.push('onboarding-redetect')} onFinish={() => window.events.push('onboarding-finish')} />;
+      return <OnboardingModal isOpen mode={mode} language={language} onLanguageChange={(l) => { window.events.push('lang:' + l); setLang(l); }} detectedClis={clis} knownClis={knownClisFixture} defaultFolder="C:/Users/tester" onAddFolder={() => window.events.push('add-folder')} onRedetectClis={() => window.events.push('onboarding-redetect')} onRunCliUpdate={(update) => window.events.push('cli-update:' + update.cliId + ':' + update.command)} onFinish={() => window.events.push('onboarding-finish')} />;
     }
     window.setUiLanguage = setLanguage;
     window.getDateLocale = dateLocale;
@@ -337,8 +347,6 @@ await build({
         {knownClisFixture.map((cli) => (
           <span key={cli.id} data-brand-icon={cli.id}><BrandIcon icon={cli.id} size={20} /></span>
         ))}
-        <span data-brand-icon-dup="codebuddy"><BrandIcon icon="codebuddy" size={20} /></span>
-        <span data-brand-icon-dup="iflow"><BrandIcon icon="iflow" size={20} /></span>
       </div>,
     ));
     window.drawSettings = () => flushSync(() => root.render(<div className="workbench-ui h-screen"><SettingsHarness /></div>));
@@ -377,6 +385,7 @@ await build({
       </div>));
     };
     window.drawHistory = (open, accounts) => flushSync(() => root.render(<div className="workbench-ui h-screen"><HistoryModal isOpen onClose={() => {}} onResume={(e) => window.events.push('resume:' + e.id + (e.accountId ? ':' + e.accountId : ''))} onEntriesChange={(list) => window.events.push('history-sync:' + list.length)} openHistoryIds={new Set(open)} accounts={accounts} /></div>));
+    window.drawPromptHistory = (result, alive) => flushSync(() => root.render(<div className="workbench-ui h-screen"><PromptHistoryModal isOpen onClose={() => window.events.push('prompt-close')} taskTitle="Side a" icon="codex" lastOnly={false} loading={false} result={result} onReload={() => window.events.push('prompt-reload')} onInsert={alive ? (text) => window.events.push('prompt-insert:' + text) : undefined} /></div>));
     window.drawUpdateModal = (state) => flushSync(() => root.render(<div className="workbench-ui h-screen">
       <UpdateModal isOpen state={state} onClose={() => window.events.push('update-close')}
         onCheck={() => window.events.push('update-check')}
@@ -448,6 +457,13 @@ await build({
       flushSync(() => root.render(<div className="workbench-ui flex h-screen" style={containerWidth ? { width: containerWidth + 'px' } : undefined}>
         {containerWidth && <main id="narrow-term-probe" className="flex-1 min-w-0 h-full" />}
         <FilePreviewPanel cwd="D:/x" filePath={filePath} line={line} openedAt={openedAt} minimap={minimap} width={width} onResize={(w) => window.events.push('preview-resize:' + w)} onResetWidth={() => window.events.push('preview-reset')} onClose={() => {}} />
+      </div>));
+    };
+    // 发送到任务：记录预览面板交给任务终端的提示词，sendOk 模拟当前任务是否在运行
+    window.drawSendPreview = (filePath, openedAt, sendOk = true) => {
+      window.sentPrompts = [];
+      flushSync(() => root.render(<div className="workbench-ui flex h-screen">
+        <FilePreviewPanel key={openedAt} cwd="D:/x" filePath={filePath} openedAt={openedAt} width={520} onResize={() => {}} onClose={() => {}} onSendPrompt={(prompt) => { window.sentPrompts.push(prompt); return sendOk; }} />
       </div>));
     };
     // 跨文件跳转：面板按 onNavigate 换文件，模拟 App 的行为
@@ -902,7 +918,7 @@ app.whenReady().then(async () => {
       return zeroOk && tokCtxOk && legacyOk;
     })()\`) });
     result.push({ name: 'status bar labels latest-session metrics, estimated context, and unknown quota', ok: await win.webContents.executeJavaScript(\`(() => {
-      window.drawQuota({ cliId: 'pi', sessionScope: 'latest', ctxEstimated: true, fiveHourPercent: -1, fiveHourResetsIn: '--', sevenDayPercent: -1, sevenDayResetsOn: '--' });
+      window.drawQuota({ cliId: 'opencode', sessionScope: 'latest', ctxEstimated: true, fiveHourPercent: -1, fiveHourResetsIn: '--', sevenDayPercent: -1, sevenDayResetsOn: '--' });
       const bar = document.getElementById('oneai-statusbar');
       const limits = [...bar.querySelectorAll('#oneai-statusbar-quota .quota-bar')];
       return bar.querySelector('.quota-usage')?.firstElementChild?.textContent === 'Recent' && limits.length === 2 && limits.every(limit => limit.nextElementSibling.textContent === '--')
@@ -933,7 +949,7 @@ app.whenReady().then(async () => {
       check('project section header shows the project count and the running count without a separate task header',
         document.querySelector('[data-sidebar-projects-title]')?.textContent === '项目（3）'
         && !document.querySelector('aside').textContent.includes('当前任务')
-        && getComputedStyle(document.querySelector('[data-sidebar-projects]')).fontSize === '11px');
+        && getComputedStyle(document.querySelector('[data-sidebar-projects]')).fontSize === '13px');
       const summaryOf = id => row(id).querySelector('[data-task-summary]');
       check('a task with a session shows its latest message on a second line', summaryOf('a')?.textContent === 'Fix the login bug');
       check('a task with no message yet shows the new-session line with its start time', /^新会话 · [0-9]{2}:[0-9]{2}$/.test(summaryOf('b')?.textContent || ''));
@@ -957,7 +973,7 @@ app.whenReady().then(async () => {
           && Math.abs(modelOf('a').getBoundingClientRect().top - summaryOf('a').getBoundingClientRect().top) < 6);
         const c = modelOf('c');
         check('a long model name is truncated and leaves room for the message', Boolean(c) && c.scrollWidth > c.clientWidth
-          && c.getBoundingClientRect().width <= line.getBoundingClientRect().width * 0.46
+          && c.getBoundingClientRect().width <= c.parentElement.getBoundingClientRect().width * 0.46
           && summaryOf('c').getBoundingClientRect().width > 20 && row('c').getBoundingClientRect().height < 60);
         check('tasks without a model show no model label', !modelOf('b') && !modelOf('t') && !modelOf('d'));
       }
@@ -983,7 +999,7 @@ app.whenReady().then(async () => {
           grip.getBoundingClientRect().width >= 20 && grip.querySelector('svg').getBoundingClientRect().width >= 14);
         const toggle = folderRows()[1].querySelector('[data-folder-toggle]');
         check('the folder expand target covers the chevron and folder icon with a hit area at least 40 x 28 px',
-          toggle.getBoundingClientRect().width >= 40 && toggle.getBoundingClientRect().height >= 28 && Boolean(toggle.querySelector('svg + svg'))
+          toggle.getBoundingClientRect().width >= 40 && toggle.getBoundingClientRect().height >= 28 && Boolean(toggle.querySelector('svg + .folder-card-icon > svg'))
           && !folderRows()[1].querySelector('[data-folder-open-tree] svg.text-accent'));
       }
 
@@ -1226,6 +1242,35 @@ app.whenReady().then(async () => {
       check('selecting another task creates its terminal and keeps the first one alive', document.querySelectorAll('.xterm').length === 2);
       return checks;
     })()\`));
+    // 提示词历史弹窗
+    result.push(...await win.webContents.executeJavaScript(\`(async () => {
+      const checks = [];
+      const check = (name, ok) => checks.push({ name, ok: Boolean(ok) });
+      const tick = (ms = 120) => new Promise(r => setTimeout(r, ms));
+      window.events = [];
+      const now = Date.now();
+      const prompts = [{ text: 'old fix login', at: now - 3 * 86400000 }, { text: 'add tests', at: now - 60000 }, { text: 'fix the build' }];
+      window.drawPromptHistory({ ok: true, prompts }, true); await tick();
+      const rows = () => [...document.querySelectorAll('[data-prompt-index]')].map((r) => r.querySelector('button').textContent);
+      check('prompt history lists newest prompt first', rows().length === 3 && rows()[0].includes('fix the build') && rows()[2].includes('old fix login'));
+      const search = document.querySelector('input[placeholder="搜索提示词"]');
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+      setter.call(search, 'fix'); search.dispatchEvent(new Event('input', { bubbles: true })); await tick();
+      check('prompt history search filters and highlights keywords', rows().length === 2 && document.querySelectorAll('#prompt-history-list mark').length === 2);
+      search.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+      search.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })); await tick();
+      search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); await tick();
+      check('arrow keys plus Enter insert the selected prompt into the terminal', window.events.includes('prompt-insert:old fix login'));
+      document.querySelector('[data-prompt-index="0"] button').click(); await tick();
+      check('clicking a prompt inserts it', window.events.includes('prompt-insert:fix the build'));
+      window.drawPromptHistory({ ok: true, prompts }, false); await tick();
+      check('stopped task shows copy hint instead of inserting', document.body.textContent.includes('终端未运行，点击复制提示词') && !document.body.textContent.includes('点击填入终端输入框'));
+      window.drawPromptHistory({ ok: true, prompts: [], error: 'no-session' }, true); await tick();
+      check('prompt history explains a missing session', document.body.textContent.includes('还没有找到这个任务的会话记录'));
+      window.drawPromptHistory({ ok: false, prompts: [], error: 'read-failed' }, true); await tick();
+      check('prompt history shows read failure as an alert', document.querySelector('[role="alert"]')?.textContent.includes('读取提示词失败'));
+      return checks;
+    })()\`));
     // 历史会话抽屉
     result.push(...await win.webContents.executeJavaScript(\`(async () => {
       const checks = [];
@@ -1263,10 +1308,10 @@ app.whenReady().then(async () => {
       }
       const cliPills = () => [...document.querySelectorAll('[role="radiogroup"][aria-label="按 CLI 筛选"] [data-history-cli]')];
       check('history CLI filter pills are built from the CLIs present in the history, with counts',
-        cliPills().map(b => b.getAttribute('data-history-cli')).join('|') === 'all|agy|claude|codex|kimi|opencode|pi'
-        && cliPills()[0].textContent.includes('6') && cliPills()[0].getAttribute('aria-checked') === 'true');
+        cliPills().map(b => b.getAttribute('data-history-cli')).join('|') === 'all|agy|claude|codex|kimi|opencode'
+        && cliPills()[0].textContent.includes('5') && cliPills()[0].getAttribute('aria-checked') === 'true');
       cliPills().find(b => b.getAttribute('data-history-cli') === 'codex').click(); await tick(60);
-      check('clicking a CLI pill filters the list to that CLI', document.querySelectorAll('[data-history-index]').length === 1 && document.body.textContent.includes('Today one') && !document.body.textContent.includes('Pi session'));
+      check('clicking a CLI pill filters the list to that CLI', document.querySelectorAll('[data-history-index]').length === 1 && document.body.textContent.includes('Today one') && !document.body.textContent.includes('Agy session'));
       cliPills()[0].click(); await tick(60);
       const typeHistory = async (value) => {
         Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(historySearch, value);
@@ -1286,8 +1331,13 @@ app.whenReady().then(async () => {
       const originalClipboard = navigator.clipboard.writeText;
       navigator.clipboard.writeText = async (text) => { clipboardWrites.push(text); };
       document.querySelector('button[aria-label="复制恢复命令"]').click(); await tick(60);
+      const todayRow = [...document.querySelectorAll('.history-row')].find((row) => row.textContent.includes('Today one'));
+      const copySessionBtn = todayRow?.querySelector('[data-history-copy-session]');
+      check('copy session ID is the last action button of each history row', document.querySelectorAll('[data-history-copy-session]').length === document.querySelectorAll('.history-row').length && copySessionBtn === copySessionBtn?.parentElement?.lastElementChild);
+      copySessionBtn?.click(); await tick(60);
       navigator.clipboard.writeText = originalClipboard;
-      check('each history row can copy its resume command', clipboardWrites.length === 1 && clipboardWrites[0] === 'x');
+      check('each history row can copy its resume command', clipboardWrites.length === 2 && clipboardWrites[0] === 'x');
+      check('each history row can copy its session ID', clipboardWrites[1] === 'h1' && copySessionBtn.title === '已复制' && document.querySelector('button[aria-label="复制恢复命令"]').title === '复制恢复命令');
       window.events = [];
       [...document.querySelectorAll('button')].find(b => b.textContent.includes('Today one')).click();
       check('clicking a session resumes it', window.events.includes('resume:h1'));
@@ -1337,23 +1387,23 @@ app.whenReady().then(async () => {
       window.usageEmpty = false;
       window.drawUsage(); await tick(400);
       const text = document.body.textContent;
-      check('usage panel lists each model with its CLI', document.querySelectorAll('[data-usage-row]').length === 6 && text.includes('Sonnet 5.5') && text.includes('deepseek-chat') && text.includes('Gemini 4 Hydrogen') && text.includes('Antigravity') && text.includes('Codex'));
+      check('usage panel lists each model with its CLI', document.querySelectorAll('[data-usage-row]').length === 5 && text.includes('Sonnet 5.5') && text.includes('Gemini 4 Hydrogen') && text.includes('Antigravity') && text.includes('Codex'));
       const fixture = window.usageFixture(false);
       const requests = fixture.rows.reduce((sum, r) => sum + r.requests, 0);
       const groupNames = [...document.querySelectorAll('[data-usage-cli]')].map(g => g.textContent.trim());
-      check('usage models are grouped under one header per CLI, ordered by tokens', groupNames.length === 4 && groupNames[0].startsWith('Claude Code') && groupNames.some(n => n.startsWith('Codex')) && groupNames.some(n => n.startsWith('Antigravity')) && groupNames.some(n => n.startsWith('Pi')));
+      check('usage models are grouped under one header per CLI, ordered by tokens', groupNames.length === 3 && groupNames[0].startsWith('Claude Code') && groupNames.some(n => n.startsWith('Codex')) && groupNames.some(n => n.startsWith('Antigravity')));
       const codexRows = [...document.querySelectorAll('[data-usage-group="codex"] [data-usage-row]')];
       const defaultRows = [...document.querySelectorAll('[data-usage-group="codex"] tr')].reduce((acc, tr) => { if (tr.hasAttribute('data-usage-account')) acc.current = tr.getAttribute('data-usage-account'); else if (tr.hasAttribute('data-usage-row')) (acc[acc.current] = acc[acc.current] || []).push(tr); return acc; }, {});
       check('codex splits into default and alt account sections, each listing its own models', document.querySelectorAll('[data-usage-group="codex"] [data-usage-account]').length === 2 && (defaultRows['default'] || []).length === 2 && (defaultRows['alt-id'] || []).length === 1 && defaultRows['alt-id'][0].textContent.includes('gpt-5.5'));
       check('within the default account the real model comes first and the auto-review sub-session last, tagged', codexRows.length === 3 && defaultRows['default'][0].textContent.includes('gpt-5.5') && defaultRows['default'][1].textContent.includes('codex-auto-review') && defaultRows['default'][1].textContent.includes('子会话') && !defaultRows['default'][0].textContent.includes('子会话'));
       const alt = document.querySelector('[data-usage-account="alt-id"]');
       check('an account section header shows its name and request subtotal', alt.textContent.includes('alt') && alt.textContent.includes('12'));
-      check('CLIs with only the default account show no account sections', document.querySelectorAll('[data-usage-group="claude"] [data-usage-account], [data-usage-group="agy"] [data-usage-account], [data-usage-group="pi"] [data-usage-account]').length === 0);
+      check('CLIs with only the default account show no account sections', document.querySelectorAll('[data-usage-group="claude"] [data-usage-account], [data-usage-group="agy"] [data-usage-account]').length === 0);
       check('a CLI header shows that CLI request subtotal', document.querySelector('[data-usage-group="codex"] [data-usage-cli]').textContent.includes('63'));
       // 每个 CLI 大类前的折叠按钮可收起 / 展开其下的账号与模型列表
       const codexToggle = () => document.querySelector('[data-usage-group="codex"] [data-usage-cli] button[aria-expanded]');
       const agyToggle = () => document.querySelector('[data-usage-group="agy"] [data-usage-cli] button[aria-expanded]');
-      check('each CLI group starts expanded with a collapse button', document.querySelectorAll('[data-usage-cli] button[aria-expanded="true"]').length === 4);
+      check('each CLI group starts expanded with a collapse button', document.querySelectorAll('[data-usage-cli] button[aria-expanded="true"]').length === 3);
       codexToggle().click(); await tick(100);
       check('clicking a CLI collapse button collapses its account and model rows while keeping the CLI subtotal and other groups', codexToggle().getAttribute('aria-expanded') === 'false' && document.querySelectorAll('[data-usage-group="codex"] [data-usage-account]').length === 0 && document.querySelectorAll('[data-usage-group="codex"] [data-usage-row]').length === 0 && document.querySelector('[data-usage-group="codex"] [data-usage-cli]').textContent.includes('63') && document.querySelectorAll('[data-usage-group="agy"] [data-usage-row]').length === 1);
       codexToggle().click(); await tick(100);
@@ -1366,7 +1416,7 @@ app.whenReady().then(async () => {
       toggleAllBtn().click(); await tick(100);
       check('collapse-all button collapses every CLI group and flips its label to expand-all', document.querySelectorAll('[data-usage-row]').length === 0 && toggleAllBtn().textContent.includes('全部展开'));
       toggleAllBtn().click(); await tick(100);
-      check('expand-all button restores every CLI group', document.querySelectorAll('[data-usage-row]').length === 6 && toggleAllBtn().textContent.includes('全部收起'));
+      check('expand-all button restores every CLI group', document.querySelectorAll('[data-usage-row]').length === 5 && toggleAllBtn().textContent.includes('全部收起'));
       check('usage overview renders cache share and CLI token share bar, and table wrapper is a focusable region', document.querySelector('[data-usage-summary]').textContent.includes('缓存占比') && Boolean(document.querySelector('[aria-label="Tokens 占比"]')) && document.querySelector('[role="region"][aria-labelledby="usage-table-heading"]')?.tabIndex === 0);
       check('usage summary shows the weekly request total', document.querySelector('[data-usage-summary]').textContent.includes(String(requests)));
       check('usage tokens are shown in compact units', text.includes('105.7M'));
@@ -1398,7 +1448,7 @@ app.whenReady().then(async () => {
       window.usageMany = true;
       window.drawUsage(); await tick(400);
       const scroller = document.querySelector('[role="dialog"] .overflow-y-auto');
-      check('with many models the modal stays within the window and its content scrolls vertically', document.querySelectorAll('[data-usage-row]').length === 23 && getComputedStyle(scroller).overflowY === 'auto' && scroller.scrollHeight > scroller.clientHeight && document.querySelector('[role="dialog"]').getBoundingClientRect().height <= window.innerHeight);
+      check('with many models the modal stays within the window and its content scrolls vertically', document.querySelectorAll('[data-usage-row]').length === 22 && getComputedStyle(scroller).overflowY === 'auto' && scroller.scrollHeight > scroller.clientHeight && document.querySelector('[role="dialog"]').getBoundingClientRect().height <= window.innerHeight);
       scroller.scrollTop = scroller.scrollHeight; await tick(50);
       check('the heatmap and footnote are reachable by scrolling', scroller.scrollTop > 0 && document.body.textContent.includes('暂不含 Kimi Code'));
       window.usageMany = false;
@@ -1424,6 +1474,24 @@ app.whenReady().then(async () => {
       check('folder menu offers create with an account under its CLI', Boolean(item('用 alt 新建')));
       item('用 alt 新建').click(); await tick();
       check('create with an account passes the folder, CLI and account id', window.events.includes('quick:D:/GitHub/OneAI:codex:acc-alt'));
+      // 一键交接给当前 CLI：主项沿用原任务账号，另列「默认账号」，不重复列出原账号
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); await tick();
+      const openHandoff = async (id) => {
+        document.querySelector('[data-task-id="' + id + '"] button').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 80, clientY: 160 })); await tick();
+        document.querySelector('[data-task-handoff-trigger]').click(); await tick();
+        return [...(document.querySelector('[data-task-handoff-submenu]')?.querySelectorAll('[data-handoff-cli]') ?? [])].map((b) => b.getAttribute('data-handoff-cli'));
+      };
+      window.events = [];
+      const withIds = await openHandoff('acc-with');
+      check('handoff menu for an account task offers the default account and does not repeat the same account', withIds[0] === 'codex' && withIds.includes('codex:default') && !withIds.includes('codex:acc-alt'));
+      document.querySelector('[data-handoff-cli="codex"]').click(); await tick();
+      check('handing off to the current CLI keeps the original account', window.events.includes('handoff:acc-with:codex:acc-alt'));
+      await openHandoff('acc-with');
+      document.querySelector('[data-handoff-cli="codex:default"]').click(); await tick();
+      check('the default-account handoff item passes no account', window.events.includes('handoff:acc-with:codex'));
+      const plainIds = await openHandoff('acc-plain');
+      check('handoff menu for a default-account task lists other accounts and no default item', plainIds.includes('codex:acc-alt') && !plainIds.includes('codex:default'));
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); await tick();
       window.events = [];
       window.drawNewTask([]); await tick();
       check('no account select when the CLI has no accounts', !document.getElementById('new-task-account'));
@@ -1783,13 +1851,13 @@ app.whenReady().then(async () => {
       check('appearance page offers all three languages with the current one pressed', langBtn('简体中文')?.getAttribute('aria-pressed') === 'true' && langBtn('繁體中文')?.getAttribute('aria-pressed') === 'false' && langBtn('English')?.getAttribute('aria-pressed') === 'false');
       langBtn('繁體中文').click(); await tick(150);
       check('the tray switch keeps its state in Traditional Chinese', traySwitch('關閉時隱藏至系統匣')?.getAttribute('aria-checked') === 'true');
-      check('Traditional Chinese updates settings, renderer locale, and the main-process bridge', window.currentSettings().language === 'zh-TW' && tabLabels() === '外觀|時間|終端|帳號|CLI|提醒|快速鍵|關於' && document.documentElement.lang === 'zh-TW' && window.mainLanguage === 'zh-TW' && window.getDateLocale() === 'zh-TW');
+      check('Traditional Chinese updates settings, renderer locale, and the main-process bridge', window.currentSettings().language === 'zh-TW' && tabLabels() === '外觀|時間|終端|帳號|CLI|提醒|快速鍵|說明|關於' && document.documentElement.lang === 'zh-TW' && window.mainLanguage === 'zh-TW' && window.getDateLocale() === 'zh-TW');
       langBtn('English').click(); await tick(300);
       const trayLabelEn = 'Hide to the system tray on close';
       traySwitch(trayLabelEn).click(); await tick();
       check('the English tray switch can turn the preference off', window.currentSettings().closeToTray === false && traySwitch(trayLabelEn)?.getAttribute('aria-checked') === 'false');
       check('choosing English stores the language setting', window.currentSettings().language === 'en');
-      check('settings tabs switch to English at once', tabLabels() === 'Appearance|Time|Terminal|Account|CLI|Reminders|Shortcuts|About');
+      check('settings tabs switch to English at once', tabLabels() === 'Appearance|Time|Terminal|Account|CLI|Reminders|Shortcuts|Guide|About');
       check('theme names follow the language', [...document.querySelectorAll('[aria-label="Eye-care theme colors"] button')].map(b => b.textContent.trim()).join('|') === 'Bean Green|Parchment|Lavender|Mist Gray|Warm Night|Arctic Gray Blue|Forest Night|Ink Night');
       const hasCjkS = (txt) => [...txt].some(c => c.charCodeAt(0) >= 0x2e80);
       for (const tabName of ['Time', 'Terminal', 'Account', 'CLI', 'Reminders', 'Shortcuts', 'About']) {
@@ -1816,7 +1884,7 @@ app.whenReady().then(async () => {
       check('accounts page shows the real home directory instead of a fixed path', document.body.textContent.includes('C:/Users/tester') && !document.body.textContent.includes('你'));
       [...document.querySelectorAll('[role="tab"]')].find(t => t.textContent.trim() === 'Appearance').click(); await tick();
       langBtn('简体中文').click(); await tick(300);
-      check('switching back to Simplified Chinese restores the Chinese labels', tabLabels() === '外观|时间|终端|账号|CLI|提醒|快捷键|关于');
+      check('switching back to Simplified Chinese restores the Chinese labels', tabLabels() === '外观|时间|终端|账号|CLI|提醒|快捷键|说明|关于');
       } catch (e) { check('settings language tests threw: ' + String(e.stack).split(String.fromCharCode(10)).slice(0, 3).join(' | '), false); }
       return checks;
     })()\`));
@@ -1849,24 +1917,47 @@ app.whenReady().then(async () => {
       // 欢迎页常用 CLI 自动安装流程：已安装过滤、首字母排序、Git 与 Node.js 提示、多选/全选、复制/文档、队列进度/停止/失败回退、全部已安装态与 install 模式
       window.events.length = 0;
       window.cliEnvFixture = { hasGit: false, hasNode: false, platform: 'win32' };
+      window.cliUpdatesFixture = { ok: true, checkedAt: 1, updates: [
+        { cliId: 'codex', name: 'Codex', currentVersion: '0.173.0', latestVersion: '0.174.0', command: 'codex update' },
+        { cliId: 'agy', name: 'Antigravity', currentVersion: '1.5.23', latestVersion: '1.5.24', command: 'agy update' },
+      ] };
       window.drawOnboarding([{ id: 'codex', name: 'Codex', icon: 'codex' }, { id: 'claude', name: 'Claude Code', icon: 'claude' }], { mode: 'install', initialLanguage: 'zh-CN', resetKey: 'install-1' }); await tick();
       const installCards = () => [...dialog().querySelectorAll('[data-installable-cli]')].map(el => el.getAttribute('data-installable-cli'));
       check('install mode opens directly on the welcome installer with dismissible close button and no Back button', dialog().querySelector('[data-onboarding-step="welcome"]') && dialog().querySelector('button[aria-label="关闭"]')?.disabled === false && !dialog().textContent.includes('上一步') && !dialog().textContent.includes('工作文件夹'));
-      check('already installed CLIs are filtered out and remaining CLIs are sorted alphabetically', installCards().join('|') === 'agy|grok|kimi|kiro-cli|opencode|pi|qwen' && dialog().querySelectorAll('[data-showcase-cli]').length === 9);
+      check('already installed CLIs are filtered out and remaining CLIs are sorted alphabetically', installCards().join('|') === 'agy|grok|kimi|opencode' && [...dialog().querySelectorAll('[data-showcase-cli]')].map(el => el.getAttribute('data-showcase-cli')).join('|') === 'agy|claude|codex|grok|kimi|opencode');
+      const updateBtn = dialog().querySelector('[data-showcase-cli="codex"] [data-cli-update]');
+      check('an installed CLI with a newer version shows an Update button with both versions in its tooltip', updateBtn && updateBtn.textContent.trim() === '可更新' && updateBtn.title.includes('0.173.0') && updateBtn.title.includes('0.174.0') && updateBtn.title.includes('codex update'));
+      check('CLIs without a newer version or not installed show no Update button', dialog().querySelectorAll('[data-cli-update]').length === 1 && !dialog().querySelector('[data-showcase-cli="agy"] [data-cli-update]'));
+      updateBtn.click(); await tick();
+      check('clicking Update hands the CLI and its update command to the app', window.events.includes('cli-update:codex:codex update'));
+      const updateCheckBtn = () => dialog().querySelector('[data-cli-update-check]');
+      check('installer shows a Check for updates button whose label stays idle after the cached auto check', updateCheckBtn()?.textContent.trim() === '检查更新' && updateCheckBtn().getAttribute('data-cli-update-check') === 'idle');
+      const originalCheckCliUpdates = window.electronAPI.checkCliUpdates;
+      const forcedChecks = [];
+      let resolveCheck;
+      window.electronAPI.checkCliUpdates = (force) => { forcedChecks.push(force); return new Promise((resolve) => { resolveCheck = resolve; }); };
+      updateCheckBtn().click(); await tick();
+      check('manual update check bypasses the cache and shows a disabled checking state', forcedChecks.join() === 'true' && updateCheckBtn().textContent.trim() === '检查中…' && updateCheckBtn().disabled);
+      resolveCheck({ ok: true, checkedAt: 2, updates: [] }); await tick();
+      check('manual check with no newer versions says up to date and clears Update badges', updateCheckBtn().textContent.trim() === '已是最新' && !dialog().querySelector('[data-cli-update]') && !updateCheckBtn().disabled);
+      window.electronAPI.checkCliUpdates = async () => ({ ok: true, checkedAt: 3, updates: [{ cliId: 'claude', name: 'Claude Code', currentVersion: '2.1.0', latestVersion: '2.2.0', command: 'claude update' }] });
+      updateCheckBtn().click(); await tick();
+      check('manual check that finds updates shows the count and the Update badge on that CLI', updateCheckBtn().textContent.trim() === '1 个可更新' && Boolean(dialog().querySelector('[data-showcase-cli="claude"] [data-cli-update]')));
+      window.electronAPI.checkCliUpdates = async () => ({ ok: false, checkedAt: 4, updates: [], error: '无法获取 CLI 最新版本，请检查网络连接' });
+      updateCheckBtn().click(); await tick();
+      check('failed manual check shows Check failed with the reason in the tooltip', updateCheckBtn().textContent.trim() === '检查失败' && updateCheckBtn().title.includes('网络'));
+      window.electronAPI.checkCliUpdates = originalCheckCliUpdates;
+      window.cliUpdatesFixture = undefined;
       const installListEl = dialog().querySelector('[data-installable-cli-list]');
-      const installCardEls = [...dialog().querySelectorAll('[data-installable-cli]')];
-      const listRect = installListEl.getBoundingClientRect();
-      const fifthRect = installCardEls[4].getBoundingClientRect();
-      const sixthRect = installCardEls[5].getBoundingClientRect();
-      check('installable CLI list shows 5 cards and scrolls internally when more than 5 items exist', installListEl.scrollHeight > installListEl.clientHeight && getComputedStyle(installListEl).overflowY === 'auto' && fifthRect.bottom <= listRect.bottom + 1 && sixthRect.top >= listRect.bottom - 1);
-      check('Git and Node warnings stay hidden until a dependent CLI is checked while Pi and OpenCode show Node requirement badges', !dialog().querySelector('[data-cli-prereq="git"]') && !dialog().querySelector('[data-cli-prereq="node"]') && dialog().querySelector('[data-cli-node-badge="pi"]')?.getAttribute('data-node-problem') === 'true' && dialog().querySelector('[data-cli-node-badge="pi"]')?.textContent.includes('22.19.0+') && Boolean(dialog().querySelector('[data-cli-node-badge="opencode"]')));
+      check('installable CLI list holds the remaining featured CLIs without an internal scrollbar', installListEl.scrollHeight <= installListEl.clientHeight && getComputedStyle(installListEl).overflowY !== 'auto');
+      check('Git and Node warnings stay hidden until a dependent CLI is checked while OpenCode shows a Node requirement badge', !dialog().querySelector('[data-cli-prereq="git"]') && !dialog().querySelector('[data-cli-prereq="node"]') && Boolean(dialog().querySelector('[data-cli-node-badge="opencode"]')));
       dialog().querySelector('#cli-install-check-kimi').click(); await tick();
       check('checking Kimi without Git shows the auto-install Git notice naming Kimi Code and winget, and updates install button count', Boolean(dialog().querySelector('[data-cli-prereq="git"]')) && dialog().querySelector('[data-cli-prereq="git"]').textContent.includes('Kimi Code') && dialog().querySelector('[data-cli-prereq="git"]').textContent.includes('winget') && dialog().querySelector('[data-cli-install-start]')?.textContent.includes('1'));
-      dialog().querySelector('#cli-install-check-pi').click(); await tick();
-      check('checking Pi without Node.js shows the Node.js warning with download link', Boolean(dialog().querySelector('[data-cli-prereq="node"]')) && dialog().querySelector('[data-cli-prereq="node"]').textContent.includes('22.19.0') && (dialog().querySelector('[data-cli-prereq="node"] button').click(), window.events.includes('open:https://nodejs.org/')));
-      dialog().querySelector('#cli-install-check-pi').click(); await tick();
+      dialog().querySelector('#cli-install-check-opencode').click(); await tick();
+      check('checking OpenCode without Node.js shows the Node.js warning with download link', Boolean(dialog().querySelector('[data-cli-prereq="node"]')) && dialog().querySelector('[data-cli-prereq="node"]').textContent.includes('OpenCode') && (dialog().querySelector('[data-cli-prereq="node"] button').click(), window.events.includes('open:https://nodejs.org/')));
+      dialog().querySelector('#cli-install-check-opencode').click(); await tick();
       dialog().querySelector('[data-cli-select-all]').click(); await tick();
-      check('select all checks every remaining installable CLI', dialog().querySelector('[data-cli-install-start]')?.textContent.includes('7') && dialog().querySelector('[data-cli-select-all]')?.textContent.includes('取消全选'));
+      check('select all checks every remaining installable CLI', dialog().querySelector('[data-cli-install-start]')?.textContent.includes('4') && dialog().querySelector('[data-cli-select-all]')?.textContent.includes('取消全选'));
       dialog().querySelector('[aria-label="复制 Antigravity 安装命令"]').click(); await tick();
       dialog().querySelector('[aria-label="查看 Antigravity 官方文档"]').click(); await tick();
       check('copy command and open docs actions invoke clipboard and shell APIs', window.events.some(e => e.startsWith('copy:irm https://antigravity.google/cli/install.ps1')) && window.events.includes('open:https://antigravity.google/docs/getting-started'));
@@ -1878,9 +1969,9 @@ app.whenReady().then(async () => {
       });
       dialog().querySelector('[data-cli-select-all]').click(); await tick();
       dialog().querySelector('#cli-install-check-agy').click();
-      dialog().querySelector('#cli-install-check-pi').click(); await tick();
+      dialog().querySelector('#cli-install-check-opencode').click(); await tick();
       dialog().querySelector('[data-cli-install-start]').click(); await tick();
-      check('starting install locks close button, shows cancel button and calls installClis', window.events.includes('install:agy,pi') && dialog().querySelector('button[aria-label="关闭"]')?.disabled === true && Boolean(dialog().querySelector('[data-cli-install-cancel]')));
+      check('starting install locks close button, shows cancel button and calls installClis', window.events.includes('install:agy,opencode') && dialog().querySelector('button[aria-label="关闭"]')?.disabled === true && Boolean(dialog().querySelector('[data-cli-install-cancel]')));
       window.emitCliInstallEvent({ type: 'status', cliId: 'agy', status: 'installing' });
       window.emitCliInstallEvent({ type: 'log', cliId: 'agy', chunk: 'Downloading Antigravity...' });
       await tick();
@@ -1894,10 +1985,10 @@ app.whenReady().then(async () => {
       dialog().querySelector('[data-cli-install-cancel]').click(); await tick();
       check('clicking stop install requests cancellation', window.events.includes('cli-install-cancel'));
       window.emitCliInstallEvent({ type: 'status', cliId: 'agy', status: 'done', detectedAfterInstall: true });
-      window.emitCliInstallEvent({ type: 'status', cliId: 'pi', status: 'error', error: 'Network error', detectedAfterInstall: false });
-      resolveInstall({ ok: true, results: { agy: { ok: true, detectedAfterInstall: true }, pi: { ok: false, error: 'Network error' } }, installedIds: ['codex', 'claude', 'agy'] });
+      window.emitCliInstallEvent({ type: 'status', cliId: 'opencode', status: 'error', error: 'Network error', detectedAfterInstall: false });
+      resolveInstall({ ok: true, results: { agy: { ok: true, detectedAfterInstall: true }, opencode: { ok: false, error: 'Network error' } }, installedIds: ['codex', 'claude', 'agy'] });
       await tick();
-      check('finished batch refreshes detected CLIs, marks done and shows retry on failed item', window.events.includes('onboarding-redetect') && dialog().querySelector('[data-installable-cli="agy"]')?.getAttribute('data-install-status') === 'done' && dialog().querySelector('[data-installable-cli="pi"]')?.getAttribute('data-install-status') === 'error' && dialog().querySelector('[data-installable-cli="pi"]')?.textContent.includes('Network error') && dialog().querySelector('[data-installable-cli="pi"]')?.textContent.includes('重试'));
+      check('finished batch refreshes detected CLIs, marks done and shows retry on failed item', window.events.includes('onboarding-redetect') && dialog().querySelector('[data-installable-cli="agy"]')?.getAttribute('data-install-status') === 'done' && dialog().querySelector('[data-installable-cli="opencode"]')?.getAttribute('data-install-status') === 'error' && dialog().querySelector('[data-installable-cli="opencode"]')?.textContent.includes('Network error') && dialog().querySelector('[data-installable-cli="opencode"]')?.textContent.includes('重试'));
 
       // 提前返回 ok: false 时不应卡在 queued，而是转为 error 并展示错误原因
       window.cliInstallHandler = async () => ({ ok: false, error: 'Unsupported platform' });
@@ -1905,25 +1996,13 @@ app.whenReady().then(async () => {
       dialog().querySelector('[data-cli-install-start]').click(); await tick();
       check('early install rejection marks queued items as error instead of hanging in queued', dialog().querySelector('[data-installable-cli="kimi"]')?.getAttribute('data-install-status') === 'error' && dialog().querySelector('[data-installable-cli="kimi"]')?.textContent.includes('Unsupported platform'));
 
-      // 旧版本 Node.js（20.18.0）满足不限版本的 OpenCode，但对 Pi (22.19.0+) 触发升级提示且只点名 Pi
+      // 旧版本 Node.js（20.18.0）满足不限版本的 OpenCode，不出现升级提示
       window.cliEnvFixture = { hasGit: true, hasNode: true, nodeVersion: '20.18.0', platform: 'win32' };
       window.drawOnboarding([{ id: 'codex', name: 'Codex', icon: 'codex' }, { id: 'claude', name: 'Claude Code', icon: 'claude' }], { mode: 'install', initialLanguage: 'zh-CN', resetKey: 'install-old-node' }); await tick();
       dialog().querySelector('#cli-install-check-opencode').click(); await tick();
       check('Node.js 20.18.0 satisfies OpenCode (no minimum version) without warning', !dialog().querySelector('[data-cli-prereq="node"]'));
-      dialog().querySelector('#cli-install-check-pi').click(); await tick();
-      check('outdated Node.js triggers upgrade warning naming only Pi when both OpenCode and Pi are checked', Boolean(dialog().querySelector('[data-cli-prereq="node"]')) && dialog().querySelector('[data-cli-prereq="node"]').textContent.includes('v20.18.0') && dialog().querySelector('[data-cli-prereq="node"]').textContent.includes('Pi') && !dialog().querySelector('[data-cli-prereq="node"]').textContent.includes('OpenCode'));
 
-      // 恰好 5 款未安装时不出现内部滚动条
-      window.drawOnboarding([
-        { id: 'claude', name: 'Claude Code', icon: 'claude' },
-        { id: 'codex', name: 'Codex', icon: 'codex' },
-        { id: 'agy', name: 'Antigravity', icon: 'agy' },
-        { id: 'pi', name: 'Pi', icon: 'pi' },
-      ], { mode: 'install', initialLanguage: 'zh-CN', resetKey: 'install-exact-five' }); await tick();
-      const fiveListEl = dialog().querySelector('[data-installable-cli-list]');
-      check('installable CLI list does not scroll when 5 or fewer items remain', dialog().querySelectorAll('[data-installable-cli]').length === 5 && fiveListEl.scrollHeight <= fiveListEl.clientHeight && getComputedStyle(fiveListEl).overflowY !== 'auto');
-
-      // 全部 9 款推荐 CLI 已安装时显示完成态
+      // 全部 6 款常用 CLI 已安装时显示完成态；其他已安装的 CLI（如 Pi）不出现在欢迎页
       window.drawOnboarding([
         { id: 'claude', name: 'Claude Code', icon: 'claude' },
         { id: 'codex', name: 'Codex', icon: 'codex' },
@@ -1932,10 +2011,9 @@ app.whenReady().then(async () => {
         { id: 'kimi', name: 'Kimi Code', icon: 'kimi' },
         { id: 'opencode', name: 'OpenCode', icon: 'opencode' },
         { id: 'grok', name: 'Grok Build', icon: 'grok' },
-        { id: 'qwen', name: 'Qwen Code', icon: 'qwen' },
-        { id: 'kiro-cli', name: 'Kiro CLI', icon: 'kiro-cli' },
       ], { mode: 'install', initialLanguage: 'zh-CN', resetKey: 'install-all-done' }); await tick();
-      check('when all 9 featured CLIs are installed the empty-ready panel is shown', Boolean(dialog().querySelector('[data-all-clis-installed]')) && dialog().querySelector('[data-all-clis-installed]').textContent.includes('9'));
+      check('when all 6 featured CLIs are installed the empty-ready panel is shown', Boolean(dialog().querySelector('[data-all-clis-installed]')) && dialog().querySelector('[data-all-clis-installed]').textContent.includes('6'));
+      check('the welcome page lists only featured CLIs among the detected ones', [...dialog().querySelectorAll('[data-onboarding-clis] li')].map(li => li.textContent.trim()).join('|') === 'Antigravity|Claude Code|Codex|Grok Build|Kimi Code|OpenCode' && !dialog().querySelector('[data-showcase-cli="pi"]'));
       window.cliEnvFixture = { hasGit: true, hasNode: true, nodeVersion: '22.20.0', platform: 'win32' };
       window.cliInstallHandler = async () => ({ ok: true, results: {}, installedIds: [] });
 
@@ -1981,6 +2059,41 @@ app.whenReady().then(async () => {
         const bad = clipped(document.body);
         check('English ' + name + ' has no clipped or overflowing text' + (bad.length ? ': ' + bad.join(' | ') : ''), bad.length === 0);
       }
+      // 设置 → 说明：每种界面语言只显示该语言；英文无中文残留、无截断，繁体不混入简体
+      {
+        const pickGuideLanguage = async (label) => {
+          document.getElementById('settings-tab-appearance')?.click(); await tick(150);
+          [...document.querySelectorAll('[aria-label="界面语言"] button, [aria-label="介面語言"] button, [aria-label="Interface language"] button')].find((b) => b.textContent.trim() === label)?.click(); await tick(200);
+          document.getElementById('settings-tab-guide')?.click(); await tick(200);
+        };
+        window.clearRoot(); window.drawSettings(); await tick(200);
+        await pickGuideLanguage('English');
+        const guide = document.querySelector('[data-guide]');
+        const items = guide ? guide.querySelectorAll('[data-guide-item]').length : 0;
+        const bad = guide ? findCjk(guide) : 'missing';
+        check('English Guide tab lists every feature in English only' + (bad ? ': ' + bad : ''), items >= 40 && !bad && document.getElementById('settings-tab-guide').textContent.includes('Guide'));
+        const cut = guide ? clipped(guide) : ['missing'];
+        check('English Guide tab has no clipped text' + (cut.length ? ': ' + cut.join(' | ') : ''), cut.length === 0);
+        await pickGuideLanguage('繁體中文');
+        const tw = document.querySelector('[data-guide]')?.textContent || '';
+        check('Traditional Chinese Guide tab uses Traditional text only', tw.includes('帳號') && tw.includes('執行中') && !tw.includes('账号') && !tw.includes('运行中') && !tw.includes('Many AI CLIs'));
+        await pickGuideLanguage('简体中文');
+        const tabIds = [...document.querySelectorAll('[id^="settings-tab-"]')].map((el) => el.id.replace('settings-tab-', ''));
+        const zh = document.querySelector('[data-guide]')?.textContent || '';
+        check('Simplified Chinese Guide tab sits right above About and shows Simplified text only',
+          tabIds.indexOf('guide') === tabIds.indexOf('about') - 1 && tabIds.indexOf('guide') === tabIds.indexOf('shortcuts') + 1
+          && zh.includes('账号') && zh.includes('运行中') && !zh.includes('帳號') && !zh.includes('Many AI CLIs'));
+        const search = document.querySelector('[data-guide-search]');
+        const setNative = (el, val) => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, val); el.dispatchEvent(new Event('input', { bubbles: true })); };
+        setNative(search, '截图'); await tick(200);
+        const found = [...document.querySelectorAll('[data-guide-item]')];
+        check('Guide search narrows the list to matching features and hides the chapter chips',
+          found.length >= 1 && found.length < 10 && found.every((el) => el.closest('[data-guide-chapter]').textContent.includes('截图'))
+          && !document.querySelector('[data-guide-chips]') && document.querySelector('[data-guide-count]')?.textContent === '找到 ' + found.length + ' 项功能');
+        setNative(search, 'zzzz-none'); await tick(200);
+        check('Guide search explains when nothing matches', document.querySelectorAll('[data-guide-item]').length === 0 && document.querySelector('[data-guide]').textContent.includes('没有找到相关功能'));
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); await tick();
+      }
       window.setUiLanguage('zh-CN');
       // 状态栏日期：空间充足时默认显示年月日与星期，设置里关闭后只显示时间
       const lightQuota = { tokens: undefined, tokenInput: undefined, tokenOutput: undefined, tokenCache: undefined, cacheHitPercent: undefined, costUsd: undefined, sevenDayPercent: -1, sevenDayResetsOn: '--', ctxPercent: undefined, ctxTokens: undefined };
@@ -2017,7 +2130,7 @@ app.whenReady().then(async () => {
     })()\`));
     // 模拟输入法组合输入：xterm 每次按键后都会把 textarea 写回真实光标，定位点必须始终留在输入框文字末尾（第 20 行第 8 列）。
     await win.webContents.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true });
-    for (const [kind, expected] of [['kimi', '8,20'], ['pi', '5,20']]) for (const mode of ['line', 'status']) {
+    for (const [kind, expected] of [['kimi', '8,20']]) for (const mode of ['line', 'status']) {
       await win.webContents.executeJavaScript('window.imeProbe(' + JSON.stringify(mode) + ',' + JSON.stringify(kind) + ')');
       for (const text of ['n', 'ni', 'nih']) {
         await win.webContents.debugger.sendCommand('Input.imeSetComposition', { text, selectionStart: text.length, selectionEnd: text.length });
@@ -2133,6 +2246,28 @@ app.whenReady().then(async () => {
         await wait(1000);
         check('gated prompt waits for the gate (handoff file), then sends once the terminal is ready',
           heldWhileGated && sent('HANDOFF-PROMPT') && window.ptyWrites.some((w) => w.text === String.fromCharCode(13)));
+        // 等交接文件期间终端左上角显示等待提示，「立即发送」不再等文件
+        window.termRef.current.queuePromptOnReady('queue-a', 'EARLY-PROMPT', { gate: new Promise(() => {}) });
+        await wait(80);
+        const barShown = Boolean(document.querySelector('[data-queued-prompt-gate]')) && window.termRef.current.isPromptGated('queue-a');
+        emitQueue({ id: 'queue-a', data: 'ready while waiting for the file' });
+        await wait(2300);
+        const heldForFile = !sent('EARLY-PROMPT');
+        document.querySelector('[data-queued-prompt-send-now]').click();
+        await wait(800);
+        check('handoff wait bar shows while gated and Send now releases the prompt without waiting for the file',
+          barShown && heldForFile && sent('EARLY-PROMPT') && !document.querySelector('[data-queued-prompt-gate]') && !window.termRef.current.isPromptGated('queue-a'));
+        // 用户在投递前自己输入过：不发送，交回提示词并说明原因，而不是悄悄放弃
+        window.events = [];
+        window.termRef.current.queuePromptOnReady('queue-a', 'TYPED-PROMPT');
+        emitQueue({ id: 'queue-a', data: 'ready for typing' });
+        await wait(300);
+        window.termRef.current.insertTextToTerminal('queue-a', 'my own words');
+        await wait(2300);
+        check('typing before a queued prompt is sent hands the prompt back with reason input',
+          !sent('TYPED-PROMPT') && window.events.includes('blocked:input:TYPED-PROMPT'));
+        check('typed but unsent text is tracked as a draft so handoff will not type into it',
+          window.termRef.current.hasUnsentInput('queue-a') === true && window.termRef.current.hasUnsentInput('no-such-task') === false);
         // 开启 bracketed paste 后，普通提示词包成粘贴，raw 提示词（agy 的 /logout）按键入方式原样写入
         const ESC = String.fromCharCode(27);
         emitQueue({ id: 'queue-a', data: ESC + '[?2004h' });
@@ -2707,6 +2842,121 @@ app.whenReady().then(async () => {
       window.drawPreview(1, 13, true, 400, null, 'clip.mp4');
       for (let i = 0; i < 40 && !document.querySelector('[data-media-failed]'); i++) await wait(50);
       check('a video that cannot be decoded shows a readable notice instead of a blank player', document.querySelector('[data-media-preview="video"][data-media-failed] [data-external-notice]')?.textContent.includes('无法播放此文件') && document.querySelector('[data-media-failed]').textContent.includes('视频播放器或剪辑软件'));
+      // 发送选中内容到任务：源码行、编辑框、Markdown 渲染页三种选区，以及没有选区 / 没有任务的提示
+      {
+        const NL = String.fromCharCode(10);
+        const feedback = () => document.querySelector('[data-preview-send-feedback]')?.textContent || '';
+        const sendBtn = () => document.querySelector('[data-preview-send-selection]');
+        window.electronAPI.readPreviewFile = async () => ({ kind: 'text', path: 'notes/a.txt', size: 30, content: ['alpha', 'beta line', 'gamma', 'delta'].join(NL) });
+        window.drawPreview(1, 41, true, 400, null, 'notes/a.txt'); await wait();
+        check('preview without a send handler shows no send-selection button', !sendBtn());
+        window.drawSendPreview('notes/a.txt', 42); await wait();
+        const range = document.createRange();
+        range.setStart(document.querySelector('[data-preview-line="2"]').firstChild, 0);
+        range.setEnd(document.querySelector('[data-preview-line="3"]').firstChild, 5);
+        getSelection().removeAllRanges(); getSelection().addRange(range);
+        sendBtn().dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+        sendBtn().click(); await wait(60);
+        const first = window.sentPrompts[0];
+        check('selected source lines are sent with path, line range and quoted text',
+          window.sentPrompts.length === 1 && first.multiline === ['notes/a.txt:2-3'].map((ref) => String.fromCharCode(96) + ref + String.fromCharCode(96))[0] + NL + '> beta line' + NL + '> gamma' + NL
+          && first.singleLine === 'notes/a.txt:2-3 "beta line gamma" ' && feedback() === '已发送到任务终端');
+        getSelection().removeAllRanges();
+        sendBtn().click(); await wait(60);
+        check('sending with nothing selected asks the user to select first and sends nothing', window.sentPrompts.length === 1 && feedback() === '请先选中要发送的内容');
+        document.querySelector('button[aria-label="编辑文件"]').click(); await wait(60);
+        const ta = document.querySelector('textarea');
+        ta.focus(); ta.setSelectionRange(0, 5);
+        sendBtn().click(); await wait(60);
+        check('selection inside the editor is sent with its line number', window.sentPrompts[1]?.singleLine === 'notes/a.txt:1 "alpha" ' && document.activeElement === ta);
+        window.drawSendPreview('notes/a.txt', 43, false); await wait();
+        range.setStart(document.querySelector('[data-preview-line="1"]').firstChild, 0);
+        range.setEnd(document.querySelector('[data-preview-line="1"]').firstChild, 5);
+        getSelection().removeAllRanges(); getSelection().addRange(range);
+        sendBtn().click(); await wait(60);
+        check('sending without a running task says there is no task to send to', feedback() === '没有可发送的任务');
+        getSelection().removeAllRanges();
+        const mdText = ['# 标题', '', '第一段正文，讲一件事。', '', '第二段正文，讲另一件事。'].join(NL);
+        window.electronAPI.readPreviewFile = async () => ({ kind: 'text', path: 'docs/post.md', size: mdText.length, content: mdText });
+        window.drawSendPreview('docs/post.md', 44); await wait(200);
+        const frame = document.querySelector('iframe[data-markdown-preview]');
+        for (let i = 0; i < 20 && !frame.contentDocument?.querySelectorAll('p')[1]; i++) await wait(50);
+        frame.contentWindow.getSelection().selectAllChildren(frame.contentDocument.querySelectorAll('p')[1]);
+        sendBtn().click(); await wait(60);
+        check('text selected in the rendered Markdown page is located back to its source line',
+          window.sentPrompts[0]?.singleLine === 'docs/post.md:5 "第二段正文，讲另一件事。" ');
+      }
+      // 字幕联动：同名 .srt 自动加载，列表点击跳转并高亮，发送时间点带当前字幕；视频暂停在开头时叠加第一句
+      {
+        const NL = String.fromCharCode(10);
+        const srt = ['1', '00:00:00,000 --> 00:00:00,500', '第一句', '', '2', '00:00:00,500 --> 00:00:01,000', '第二句', ''].join(NL);
+        const reads = [];
+        const srtOptions = [];
+        window.electronAPI.readPreviewFile = async (_cwd, p, options) => {
+          reads.push(p);
+          if (p.endsWith('.srt')) srtOptions.push(options);
+          if (p === 'voice.wav') return { kind: 'audio', path: 'voice.wav', size: wavBytes.length, url: wavUrl, mime: 'audio/wav' };
+          if (p === 'voice.srt') return { kind: 'text', path: 'voice.srt', size: srt.length, content: srt };
+          return { kind: 'error', path: p, message: 'missing' };
+        };
+        window.drawSendPreview('voice.wav', 45);
+        for (let i = 0; i < 40 && !document.querySelector('[data-subtitle-cues]'); i++) await wait(50);
+        const cueRows = [...document.querySelectorAll('[data-cue-index]')];
+        check('a same-name .srt next to the media file is loaded (without Git change markers) and listed with timestamps',
+          reads.includes('voice.srt') && srtOptions.length > 0 && srtOptions.every((o) => o?.gitChanges === false) && cueRows.length === 2 && cueRows[1].textContent.includes('00:00.5') && cueRows[1].textContent.includes('第二句'));
+        const audio = document.querySelector('[data-media-preview="audio"] audio');
+        for (let i = 0; i < 40 && !(audio.duration > 0); i++) await wait(50);
+        cueRows[1].click(); await wait(120);
+        check('clicking a subtitle line seeks to its start and highlights it',
+          Math.abs(audio.currentTime - 0.5) < 0.05 && cueRows[1].getAttribute('aria-current') === 'true' && cueRows[0].getAttribute('aria-current') === null);
+        document.querySelector('[data-media-send-time]').click(); await wait(60);
+        check('sending the timestamp includes the file, time and current subtitle',
+          window.sentPrompts[0]?.singleLine === 'voice.wav @ 00:00.5 "第二句" ' && document.querySelector('[data-media-send-time]').textContent === '已发送' && audio.paused);
+        window.electronAPI.readPreviewFile = async (_cwd, p) => p === 'plain.wav' ? { kind: 'audio', path: 'plain.wav', size: wavBytes.length, url: wavUrl, mime: 'audio/wav' } : { kind: 'error', path: p };
+        window.drawSendPreview('plain.wav', 46); await wait(300);
+        check('media without a subtitle file shows no subtitle list', Boolean(document.querySelector('[data-media-preview="audio"]')) && !document.querySelector('[data-subtitle-cues]'));
+        const canvas = Object.assign(document.createElement('canvas'), { width: 64, height: 36 });
+        const ctx = canvas.getContext('2d');
+        const recorder = new MediaRecorder(canvas.captureStream(10), { mimeType: 'video/webm' });
+        const chunks = [];
+        recorder.ondataavailable = (e) => chunks.push(e.data);
+        const stopped = new Promise((r) => { recorder.onstop = r; });
+        recorder.start();
+        for (let i = 0; i < 6; i++) { ctx.fillStyle = i % 2 ? '#c33' : '#33c'; ctx.fillRect(0, 0, 64, 36); await wait(80); }
+        recorder.stop(); await stopped;
+        const videoUrl = URL.createObjectURL(new Blob(chunks, { type: 'video/webm' }));
+        window.electronAPI.readPreviewFile = async (_cwd, p) => p === 'clip.webm' ? { kind: 'video', path: 'clip.webm', size: 100, url: videoUrl, mime: 'video/webm' }
+          : p === 'clip.srt' ? { kind: 'text', path: 'clip.srt', size: srt.length, content: srt } : { kind: 'error', path: p };
+        window.drawSendPreview('clip.webm', 47);
+        for (let i = 0; i < 40 && !document.querySelector('[data-subtitle-overlay]'); i++) await wait(50);
+        const overlay = document.querySelector('[data-subtitle-overlay]');
+        check('a paused video shows the subtitle at the current time over the picture without blocking clicks',
+          overlay?.textContent === '第一句' && getComputedStyle(overlay).pointerEvents === 'none' && Boolean(overlay.closest('.media-preview-stage')));
+        getSelection().removeAllRanges();
+      }
+      // 中文排版检查：列出问题、点击定位到编辑框选区、一键修复只写入草稿不保存，Markdown 列表标记不被改动
+      {
+        const NL = String.fromCharCode(10);
+        const saves = [];
+        window.electronAPI.savePreviewFile = async (...args) => { saves.push(args); return { ok: true }; };
+        const typoText = ['用Claude写作, 很好', '- 「引用」'].join(NL);
+        window.electronAPI.readPreviewFile = async () => ({ kind: 'text', path: 'docs/t.md', size: typoText.length, content: typoText });
+        window.drawSendPreview('docs/t.md', 48); await wait();
+        document.querySelector('[data-typography-toggle]').click(); await wait(60);
+        const summary = () => document.querySelector('[data-typography-summary]')?.textContent;
+        const issueRows = [...document.querySelectorAll('[data-typography-issue]')];
+        check('typography check lists spacing and punctuation issues with line numbers',
+          summary() === '发现 3 处排版问题' && issueRows.map((r) => r.dataset.typographyIssue).join(',') === 'cjk-latin-space,cjk-latin-space,fullwidth-punct' && issueRows[2].textContent.includes('第 1 行'));
+        issueRows[2].click(); await wait(80);
+        const ta = document.querySelector('textarea');
+        check('clicking an issue opens the editor with that text selected', Boolean(ta) && ta.value.slice(ta.selectionStart, ta.selectionEnd) === ', ' && document.activeElement === ta);
+        document.querySelector('[data-typography-fix-all]').click(); await wait(80);
+        check('fix all rewrites the draft, keeps list markers, and does not save by itself',
+          document.querySelector('textarea').value === ['用 Claude 写作，很好', '- 「引用」'].join(NL) && summary() === '没有发现排版问题' && saves.length === 0 && document.body.textContent.includes('有未保存的修改'));
+        window.electronAPI.readPreviewFile = async () => ({ kind: 'text', path: 'src/a.ts', size: 3, content: 'a()' });
+        window.drawSendPreview('src/a.ts', 49); await wait();
+        check('typography check is only offered for editable Markdown and text files', !document.querySelector('[data-typography-toggle]'));
+      }
       // 压缩包：只有一个顶层文件夹时自动展开它，文件夹可折叠，筛选只渲染匹配项
       const archiveEntries = [
         { path: 'pkg', isDir: true, size: 0 },
@@ -3620,13 +3870,11 @@ app.whenReady().then(async () => {
       check('empty Dashboard renders cleanly without NaN', emptyDashText.includes('数据面板') && !emptyDashText.includes('NaN'));
       window.dashboardEmpty = false;
 
-      // 校验全部内置已知 CLI 均有官方矢量图标（无通用终端回退），且多实例渐变 ID 不冲突
+      // 校验全部内置已知 CLI 均有官方矢量图标（无通用终端回退）
       window.drawBrandIcons(); await wait(60);
       const iconNodes = [...document.querySelectorAll('#brand-icon-grid [data-brand-icon]')];
       const fallbackIcons = iconNodes.filter((el) => Boolean(el.querySelector('polyline[points="4 17 10 11 4 5"]'))).map((el) => el.getAttribute('data-brand-icon'));
-      const gradIds = [...document.querySelectorAll('#brand-icon-grid linearGradient, #brand-icon-grid radialGradient')].map((el) => el.getAttribute('id'));
-      check('every known CLI renders a dedicated official brand icon without generic fallback', iconNodes.length === 23 && fallbackIcons.length === 0);
-      check('duplicate gradient brand icons keep unique SVG gradient IDs', gradIds.length >= 10 && new Set(gradIds).size === gradIds.length);
+      check('every known CLI renders a dedicated official brand icon without generic fallback', iconNodes.length === 6 && fallbackIcons.length === 0);
 
       // 右键任务卡片：版本号紧跟 OneAI 右侧；AI 任务按需检测改动并展示角标且短缓存复用，系统终端任务不显示「一键审核」
       window.events = [];
@@ -3692,58 +3940,18 @@ app.whenReady().then(async () => {
       window.drawSidebar(false, 0, false, null, false, [], { greetingMessages: { morning: '自定义早安', noon: '自定义午安', afternoon: '自定义下午', evening: '自定义晚安' } }); await wait(40);
       check('sidebar brand area shows the custom period greeting under the version', (sidebarHeader.isConnected ? sidebarHeader : document.querySelector('[data-sidebar-header]')).querySelector('[data-home-greeting]')?.textContent.startsWith('自定义'));
       {
-        const runningLine = () => document.querySelector('#oneai-sidebar [data-sidebar-running]');
         const projectsHead = () => document.querySelector('#oneai-sidebar [data-sidebar-projects-title]');
-        window.drawSidebar(false, 0, false, null, false, []); await wait(40);
-        check('a line under the projects title shows zero running tasks with a dim dot',
-          runningLine()?.textContent === '运行中任务（0）' && !runningLine().querySelector('.bg-success') && !runningLine().dataset.active
-          && Number(getComputedStyle(runningLine()).fontWeight) < 600
-          && runningLine().getBoundingClientRect().top >= projectsHead().getBoundingClientRect().bottom - 1
-          && !projectsHead().parentElement.parentElement.textContent.includes('个运行中'));
-        window.drawSidebar(false, 0, false, null, false, [], { homeBadge: 0 }); await wait(40);
-        check('the Home card shows no CLI update badge when every installed CLI is current', Boolean(document.querySelector('[data-home-nav]')) && !document.querySelector('[data-home-badge]'));
-        window.drawSidebar(false, 0, false, null, false, [], { homeBadge: 3 }); await wait(40);
-        check('the Home card shows the number of CLIs with updates and names it for screen readers',
-          document.querySelector('[data-home-nav] [data-home-badge]')?.textContent === '3' && document.querySelector('[data-home-nav]').getAttribute('aria-label') === '主页，3 个 CLI 有新版本');
-        window.drawSidebar(true, 0, false, null, false, [], { homeBadge: 3 }); await wait(40);
-        check('the collapsed Home button keeps a dot for CLI updates', Boolean(document.querySelector('[data-home-nav] [data-home-badge]')) && document.querySelector('[data-home-nav] [data-home-badge]').textContent === '');
-        {
-          const ups = [
-            { cliId: 'claude', name: 'Claude Code', currentVersion: '2.1.334', latestVersion: '2.1.336' },
-            { cliId: 'opencode', name: 'OpenCode', currentVersion: '2.4.3', latestVersion: '2.4.4' },
-          ];
-          const row = (id) => document.querySelector('[data-cli-update="' + id + '"]');
-          window.drawHomeStart([]); await wait(40);
-          check('the welcome page hides the CLI update section when nothing is outdated', !document.querySelector('[data-home-cli-updates]'));
-          window.drawHomeStart(ups); await wait(40);
-          const section = document.querySelector('[data-home-cli-updates]');
-          check('the welcome page lists outdated CLIs above the new-task section with current and latest versions',
-            Boolean(section) && section.textContent.includes('CLI 有新版本（2）') && row('claude').textContent.includes('2.1.334') && row('claude').textContent.includes('2.1.336')
-            && section.compareDocumentPosition([...document.querySelectorAll('.home-section-label')].find((el) => el.textContent === '新建任务')) === Node.DOCUMENT_POSITION_FOLLOWING);
-          window.events.length = 0;
-          row('opencode').querySelector('button').click();
-          document.querySelector('[data-home-cli-update-all]').click();
-          check('one-click update sends a single CLI or all listed CLIs', window.events.join('|') === 'cli-update:opencode|cli-update:claude,opencode');
-          window.drawHomeStart(ups, { claude: { phase: 'installing' }, opencode: { phase: 'queued' } }, true); await wait(40);
-          check('while updating, rows show progress, buttons are gone and Update all is hidden',
-            row('claude').textContent.includes('更新中') && row('opencode').textContent.includes('排队中') && !row('claude').querySelector('button') && !document.querySelector('[data-home-cli-update-all]'));
-          window.drawHomeStart(ups.slice(0, 1), { claude: { phase: 'error', error: 'exit 1' } }); await wait(40);
-          const retry = row('claude').querySelector('button');
-          check('a failed update offers retry with the error as tooltip, and a single update hides Update all',
-            retry?.textContent.includes('重试') && retry.title === 'exit 1' && !retry.disabled && !document.querySelector('[data-home-cli-update-all]'));
-        }
         window.drawSidebar(false, 0, false, null, false, ['side-b']); await wait(40);
-        check('the running-task line counts running tasks and highlights its dot and text in bold green',
-          runningLine()?.textContent === '运行中任务（1）' && Boolean(runningLine().querySelector('.bg-success')) && runningLine().dataset.active === 'true'
-          && Number(getComputedStyle(runningLine()).fontWeight) >= 600
-          && getComputedStyle(runningLine()).color === getComputedStyle(runningLine().querySelector('.bg-success')).backgroundColor);
+        check('the projects section shows no running-task count line under its title',
+          Boolean(projectsHead()) && !document.querySelector('#oneai-sidebar [data-sidebar-running]')
+          && !document.querySelector('#oneai-sidebar').textContent.includes('运行中任务'));
       }
       window.drawSidebar(false, 0, false, null, false, []); await wait(40);
       reviewGitCalls = 0;
       window.drawSidebar(false, 0, false, 240, false, []); await wait(60);
       {
         const sportsRow = [...document.querySelectorAll('#oneai-sidebar [data-folder-row]')].find((r) => r.dataset.folderKey.endsWith('sports'));
-        const nameEl = sportsRow?.querySelector('[data-folder-name] > span');
+        const nameEl = sportsRow?.querySelector('[data-folder-name] [data-folder-title]');
         const narrowBranch = sportsRow?.querySelector('[data-git-branch]');
         check('at the narrowest sidebar width the branch badge collapses to its icon and keeps the branch name for hover and screen readers',
           narrowBranch?.dataset.compact === 'true' && narrowBranch.getBoundingClientRect().width <= 26 && narrowBranch.textContent === 'feature/x' && narrowBranch.title.includes('feature/x'));
@@ -3752,6 +3960,60 @@ app.whenReady().then(async () => {
           nameEl?.textContent === 'sports' && nameEl.getBoundingClientRect().width >= 55
           && cards.length === 1 && cards.every((c) => c.scrollWidth <= c.clientWidth + 1 && c.querySelector('svg').getBoundingClientRect().width > 0)
           && document.querySelector('[data-sidebar-projects]').scrollWidth <= document.querySelector('[data-sidebar-projects]').clientWidth + 1);
+      }
+      {
+        window.events = [];
+        window.drawSidebar(false, 0, false, 240, false, ['side-a'], { home: true, running: true }); await wait(60);
+        const runBtn = document.querySelector('#oneai-sidebar [data-running-nav]');
+        const navCards = [...document.querySelectorAll('#oneai-sidebar .sidebar-nav-card')];
+        const homeBtn = document.querySelector('#oneai-sidebar [data-home-nav]');
+        check('the Running entry sits left of Home in a three-card row that stays inside the narrowest sidebar',
+          navCards.length === 3 && navCards[1] === runBtn && navCards[2] === homeBtn
+          && runBtn.getBoundingClientRect().right <= homeBtn.getBoundingClientRect().left
+          && Math.abs(runBtn.getBoundingClientRect().top - homeBtn.getBoundingClientRect().top) < 1
+          && navCards.every((c) => c.scrollWidth <= c.clientWidth + 1 && c.querySelector('svg').getBoundingClientRect().width > 0));
+        check('the Running entry counts alive terminals (stopped ones excluded) and opens the overview',
+          runBtn.querySelector('[data-running-count]')?.textContent === '4' && runBtn.getAttribute('aria-label').includes('4')
+          && (runBtn.click(), window.events.includes('open-running')));
+        check('the Running entry is labelled Session panel and turns its text green while sessions are alive',
+          runBtn.querySelector('[data-running-label]')?.textContent === '会话面板'
+          && getComputedStyle(runBtn.querySelector('[data-running-label]')).color === getComputedStyle(runBtn.querySelector('[data-running-count]')).backgroundColor);
+        window.drawSidebar(false, 0, false, null, false, ['side-a'], { home: true, running: true, runningActive: true }); await wait(40);
+        check('while the overview is shown the Running entry is selected and Home is not',
+          document.querySelector('#oneai-sidebar [data-running-nav]').getAttribute('aria-current') === 'page'
+          && !document.querySelector('#oneai-sidebar [data-home-nav]').hasAttribute('aria-current'));
+        window.drawSidebar(true, 0, false, null, false, ['side-a'], { home: true, running: true }); await wait(40);
+        check('the collapsed rail keeps a Running icon button with its count',
+          document.querySelector('#oneai-sidebar [data-running-nav] [data-running-count]')?.textContent === '4');
+      }
+      {
+        window.events = [];
+        window.drawRunningOverview(); await wait(60);
+        const overview = document.querySelector('[data-running-overview]');
+        const cards = [...document.querySelectorAll('[data-running-card]')];
+        const box = (el) => el.getBoundingClientRect();
+        check('the running overview shows two cards per row in sidebar order',
+          cards.map((c) => c.dataset.runningCard).join() === 'r1,r2,r3'
+          && Math.abs(box(cards[0]).top - box(cards[1]).top) < 1 && box(cards[1]).left > box(cards[0]).right
+          && box(cards[2]).top >= box(cards[0]).bottom && Math.abs(box(cards[2]).left - box(cards[0]).left) < 1);
+        check('the first card row leaves room for the hover lift and focus ring inside the scrolling grid',
+          box(cards[0]).top - box(document.querySelector('[data-running-grid]')).top >= 4);
+        check('the overview takes keyboard focus so typing does not reach the covered terminal', document.activeElement === overview);
+        const screen = (id) => document.querySelector('[data-running-card="' + id + '"] [data-running-snapshot]');
+        check('a card shows the terminal screen snapshot, project, branch, model and latest message',
+          screen('r1').textContent.split(String.fromCharCode(10)).join('|') === '> npm test||all 75 passed' && getComputedStyle(screen('r1').firstElementChild).whiteSpace === 'pre'
+          && cards[0].textContent.includes('OneAI') && cards[0].querySelector('[data-git-branch]')?.textContent === 'main'
+          && cards[0].textContent.includes('gpt-6-codex') && cards[0].textContent.includes('run the tests') && cards[0].dataset.current === 'true');
+        check('a terminal without output and a never-opened terminal show distinct placeholders, and unread tasks are marked',
+          screen('r2').textContent === '终端暂无输出' && screen('r3').textContent === '该终端还没打开过，进入后显示画面'
+          && cards[1].textContent.includes('待查看') && !cards[0].textContent.includes('待查看'));
+        cards[1].click();
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+        check('clicking a card enters that task and Esc returns to the terminal',
+          window.events.includes('select:r2') && window.events.includes('close-running'));
+        window.drawRunningOverview(true); await wait(40);
+        check('the overview explains when no terminal is running', !document.querySelector('[data-running-card]')
+          && document.querySelector('[data-running-overview]').textContent.includes('当前没有运行中的终端'));
       }
       window.drawSidebar(false, 0, false, null, false, []); await wait(40);
       reviewGitCalls = 0;
@@ -3793,6 +4055,8 @@ app.whenReady().then(async () => {
       sideTTaskBtn.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 80, clientY: 220 }));
       await wait(80);
       check('system terminal task context menu omits One-click review and handoff and skips git status check', !document.querySelector('[data-task-review-trigger]') && !document.querySelector('[data-task-handoff-trigger]') && reviewGitCalls === 0);
+      check('system terminal task context menu has no prompt history entry', !document.querySelector('[data-task-prompt-history]'));
+      check('task without a known session id has no Copy session ID entry', !document.querySelector('[data-task-copy-session]'));
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
       await wait(40);
       // 2) AI 任务有未提交改动：显示「2 个改动」并支持展开审核/交接 Agent 列表；当前 CLI 在审核中沉底、在交接中置顶
@@ -3805,7 +4069,23 @@ app.whenReady().then(async () => {
       const handoffIdx = menuButtons.findIndex((txt) => txt.includes('一键交接'));
       const renameIdx = menuButtons.findIndex((txt) => txt.includes('重命名'));
       check('task context menu puts One-click review and handoff above Rename with live change count badge', reviewIdx >= 0 && handoffIdx === reviewIdx + 1 && renameIdx > handoffIdx && taskMenu.querySelector('[data-task-review-badge]')?.textContent?.trim() === '2 个改动' && reviewGitCalls === 1);
-      taskMenu.querySelector('[data-task-review-trigger]').click();
+      const promptIdx = menuButtons.findIndex((txt) => txt === '历史会话');
+      check('AI task context menu lists Prompt history right after Rename', promptIdx === renameIdx + 1);
+      taskMenu.querySelector('[data-task-prompt-history]').click();
+      await wait(60);
+      check('clicking Prompt history fires onOpenPromptHistory for the task and closes the menu', window.events.includes('prompt-history:side-a') && !document.querySelector('[data-task-prompt-history]'));
+      sideATaskBtn.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 80, clientY: 160 }));
+      await wait(80);
+      const copiedSessionIds = [];
+      const originalWriteClipboard = window.electronAPI.writeClipboardText;
+      window.electronAPI.writeClipboardText = async (text) => { copiedSessionIds.push(text); return true; };
+      document.querySelector('[role="menu"] [data-task-copy-session]')?.click();
+      await wait(40);
+      window.electronAPI.writeClipboardText = originalWriteClipboard;
+      check('Copy session ID copies the task session id and closes the menu', copiedSessionIds.join() === 'sess-side-a' && !document.querySelector('[data-task-copy-session]'));
+      sideATaskBtn.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 80, clientY: 160 }));
+      await wait(80);
+      document.querySelector('[role="menu"] [data-task-review-trigger]').click();
       await wait(80);
       const reviewSub = document.querySelector('[data-task-review-submenu]');
       const reviewCliIds = [...(reviewSub?.querySelectorAll('[data-review-cli]') ?? [])].map((b) => b.getAttribute('data-review-cli'));
@@ -3813,6 +4093,32 @@ app.whenReady().then(async () => {
       reviewSub.querySelector('[data-review-cli="claude"]').click();
       await wait(60);
       check('choosing a review agent fires onReviewTask and closes the menu', window.events.includes('review:side-a:claude') && !document.querySelector('[data-task-review-submenu]'));
+      // 自定义审核：子菜单最底部的入口打开弹窗，选择 Agent、范围与重点后提交
+      sideATaskBtn.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 80, clientY: 160 }));
+      await wait(80);
+      document.querySelector('[role="menu"] [data-task-review-trigger]').click();
+      await wait(80);
+      const customSubItems = [...(document.querySelector('[data-task-review-submenu]')?.querySelectorAll('[role="menuitem"]') ?? [])];
+      check('review submenu ends with the Custom review entry', customSubItems.length > 1 && customSubItems[customSubItems.length - 1].hasAttribute('data-custom-review-trigger'));
+      customSubItems[customSubItems.length - 1].click();
+      await wait(80);
+      const customForm = document.querySelector('[data-custom-review-form]');
+      const customClis = [...(customForm?.querySelectorAll('[data-custom-review-cli]') ?? [])].map((b) => b.getAttribute('data-custom-review-cli'));
+      check('Custom review opens a dialog with agents (current CLI last), recent scope selected and closes the menu',
+        Boolean(customForm) && !document.querySelector('[data-task-review-submenu]') && customClis.length >= 2 && customClis[customClis.length - 1] === 'codex'
+        && customForm.querySelector('[data-custom-review-scope="recent"]').getAttribute('aria-checked') === 'true'
+        && document.activeElement === customForm.querySelector('[data-custom-review-focus]'));
+      customForm.querySelector('[data-custom-review-cli="claude"]').click();
+      customForm.querySelector('[data-custom-review-scope="session"]').click();
+      await wait(30);
+      const focusInput = customForm.querySelector('[data-custom-review-focus]');
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(focusInput, ' 并发 ');
+      focusInput.dispatchEvent(new Event('input', { bubbles: true }));
+      await wait(30);
+      document.querySelector('[data-custom-review-submit]').click();
+      await wait(60);
+      check('submitting Custom review passes agent, whole-session scope and trimmed focus, then closes the dialog',
+        window.events.includes('review:side-a:claude|session|并发') && !document.querySelector('[data-custom-review-form]'));
       sideATaskBtn.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 80, clientY: 160 }));
       await wait(60);
       check('reopening context menu within cache TTL reuses git status without extra git call', reviewGitCalls === 1 && document.querySelector('[data-task-review-badge]')?.textContent?.trim() === '2 个改动');
@@ -3884,7 +4190,7 @@ app.whenReady().then(async () => {
       const checks = [];
       const check = (name, ok) => checks.push({ name, ok: Boolean(ok) });
       const wait = () => new Promise(resolve => setTimeout(resolve, 30));
-      const clis = ['claude', 'codex', 'agy', 'kimi', 'pi'];
+      const clis = ['claude', 'codex', 'agy', 'kimi'];
       const cwd = 'D:/workbench-shell-check';
       const row = id => document.querySelector('[data-task-id="' + id + '"]');
       const running = id => row(id)?.querySelector('[data-task-neon="running"]');
@@ -3937,7 +4243,7 @@ app.whenReady().then(async () => {
         localStorage.setItem('oneai_sidebar_collapsed', 'false');
         window.electronAPI = {
           ...api, detectClis: async () => [
-            ...clis.map(id => ({ id, name: { agy: 'Antigravity', pi: 'Pi' }[id] ?? id, command: id })),
+            ...clis.map(id => ({ id, name: { agy: 'Antigravity' }[id] ?? id, command: id })),
             { id: 'opencode', name: 'OpenCode', command: 'opencode' },
             { id: 'qwen', name: 'Qwen Code', command: 'qwen' },
             { id: 'aider', name: 'Aider', command: 'aider' },
@@ -3945,13 +4251,13 @@ app.whenReady().then(async () => {
           selectWorkspaceDirectory: async () => cwd + '-second',
           // 「taken-app」视为已存在的同名文件夹；其余以 demo- 开头的新项目路径视为不存在
           validateWorkspaceDirectory: async (dir) => ({ ok: Boolean(dir) && !/demo-/.test(dir), path: dir }),
-          createProject: async ({ parentDir, name, initGit, starterFiles }) => {
-            window.__createdProjects = (window.__createdProjects || []).concat([{ parentDir, name, initGit, starterFiles }]);
+          createProject: async ({ parentDir, name, initGit, starterFiles, workflow, scaffold }) => {
+            window.__createdProjects = (window.__createdProjects || []).concat([{ parentDir, name, initGit, starterFiles, workflow, scaffold }]);
             const bs = String.fromCharCode(92);
             const sep = parentDir.includes('/') ? '/' : bs;
             let trimmed = parentDir;
             while (trimmed.endsWith('/') || trimmed.endsWith(bs)) trimmed = trimmed.slice(0, -1);
-            return { ok: true, path: trimmed + sep + name, gitInitialized: Boolean(initGit) };
+            return { ok: true, path: trimmed + sep + name, gitInitialized: Boolean(initGit), ...(scaffold ? { scaffold: true } : {}) };
           },
           createSession: async () => ({ success: true }),
           killSession: () => { killedSessions++; },
@@ -3978,7 +4284,7 @@ app.whenReady().then(async () => {
         }
         activeShells = clis;
         for (let i = 0; i < 12; i++) await advance(1000);
-        check('all five CLI sessions remain running for a silent shell', sampledIds.length === 5 && clis.every(id => running(id)));
+        check('all four CLI sessions remain running for a silent shell', sampledIds.length === 4 && clis.every(id => running(id)));
         check('silent running shells suppress completion sounds and review marks', tones === 0 && clis.every(id => !row(id)?.textContent.includes('待查看')));
         activeShells = clis.slice(1);
         await advance(2000);
@@ -4078,7 +4384,7 @@ app.whenReady().then(async () => {
         }) : [];
         check('folder plus opens a circular radial palette with evenly spaced CLI slots', Boolean(radialPalette) && radialSectors.length === cliMenuButtons.length && radii.length >= 2 && (Math.max(...radii) - Math.min(...radii)) < 3);
         const cliMenuNames = cliMenuButtons.map(node => node.querySelector('span.truncate')?.textContent);
-        check('folder plus sorts CLIs alphabetically by name and ends the list with the terminal', cliMenuNames.join('|') === 'Aider|Antigravity|Claude Code|Codex|Kimi Code|OpenCode|Pi|Qwen Code|系统终端');
+        check('folder plus sorts CLIs alphabetically by name and ends the list with the terminal', cliMenuNames.join('|') === 'Aider|Antigravity|Claude Code|Codex|Kimi Code|OpenCode|Qwen Code|系统终端');
         const firstCliItem = cliMenuButtons[0];
         const neonRing = firstCliItem?.querySelector('[data-cli-menu-neon]');
         const menuEl = document.querySelector('[role="menu"]');
@@ -4118,7 +4424,17 @@ app.whenReady().then(async () => {
         const dashboardNav = document.querySelector('[data-dashboard-nav]');
         const homeNav = document.querySelector('[data-home-nav]');
         const terminal = [...document.querySelectorAll('.xterm')].find(node => node.getClientRects().length);
-        check('Dashboard and Home sit in one row in that order and fill it', dashboardNav.nextElementSibling === homeNav && homeNav.getBoundingClientRect().left >= dashboardNav.getBoundingClientRect().right && !homeNav.nextElementSibling && Math.abs(homeNav.getBoundingClientRect().top - dashboardNav.getBoundingClientRect().top) < 1);
+        const runningNav = document.querySelector('[data-running-nav]');
+        check('Dashboard, Running and Home sit in one row in that order and fill it', dashboardNav.nextElementSibling === runningNav && runningNav.nextElementSibling === homeNav
+          && runningNav.getBoundingClientRect().left >= dashboardNav.getBoundingClientRect().right && homeNav.getBoundingClientRect().left >= runningNav.getBoundingClientRect().right
+          && !homeNav.nextElementSibling && Math.abs(homeNav.getBoundingClientRect().top - dashboardNav.getBoundingClientRect().top) < 1);
+        runningNav.click(); await wait();
+        const overviewCard = document.querySelector('[data-running-overview] [data-running-card]');
+        check('in the app the Running entry opens the overview over a still-mounted terminal',
+          Boolean(overviewCard) && runningNav.getAttribute('aria-current') === 'page' && Boolean(terminal?.isConnected));
+        overviewCard?.click(); await wait();
+        check('clicking an overview card closes the overview and shows that task terminal',
+          !document.querySelector('[data-running-overview]') && !runningNav.hasAttribute('aria-current') && Boolean([...document.querySelectorAll('.xterm')].find(node => node.getClientRects().length)));
         document.querySelector('header button[aria-label="在终端中搜索"]').click(); await wait();
         homeNav.click(); await wait();
         check('Home from a task shows the start page and keeps the terminal mounted', homeNav.getAttribute('aria-current') === 'page' && document.querySelector('main h2')?.textContent === '开始一个任务' && !document.querySelector('main input[aria-label="在终端中搜索"]') && terminal?.isConnected && !terminal.getClientRects().length && killedSessions === 0);
@@ -4129,11 +4445,23 @@ app.whenReady().then(async () => {
           && dashboardNav.classList.contains('sidebar-nav-card-active') && !homeNav.classList.contains('sidebar-nav-card-active'));
         homeNav.click(); await wait();
         check('Home returns from Dashboard to the start page', homeNav.getAttribute('aria-current') === 'page' && !dashboardNav.hasAttribute('aria-current') && document.querySelector('main h2')?.getClientRects().length > 0);
-        const homeNewProjectBtn = document.querySelector('[data-empty-new-project]');
-        check('start page exposes a New project trigger', homeNewProjectBtn?.textContent.trim() === '新建项目');
-        homeNewProjectBtn.click(); await wait();
-        check('clicking start page New project opens the create project modal in create mode',
-          Boolean(projectDialog()) && projectDialog().querySelector('[data-project-mode="create"]')?.getAttribute('aria-selected') === 'true');
+        const homeWorkflowCards = [...document.querySelectorAll('[data-home-workflow]')];
+        check('start page New project section shows coding, video and writing cards',
+          document.querySelector('[data-empty-new-project]')?.textContent.includes('新建项目')
+          && homeWorkflowCards.map(node => node.dataset.homeWorkflow).join('|') === 'code|video|writing'
+          && homeWorkflowCards[1].textContent.includes('视频创作') && homeWorkflowCards[2].textContent.includes('写作'));
+        homeWorkflowCards[1].click(); await wait();
+        check('the video card opens the project dialog with Video preselected and the video template listed',
+          projectDialog()?.querySelector('[data-project-workflow="video"]')?.getAttribute('aria-checked') === 'true'
+          && projectDialog().querySelector('[data-project-template-files]')?.textContent.includes('script.md')
+          && !projectDialog().querySelector('[data-project-option="agents"]')
+          && Boolean(projectDialog().querySelector('[data-project-option="remotion-scaffold"]')));
+        [...projectDialog().querySelectorAll('button')].find(button => button.textContent.trim() === '取消').click(); await wait();
+        document.querySelector('[data-home-workflow="code"]').click(); await wait();
+        check('clicking the coding card opens the create project modal in create mode with Coding selected',
+          Boolean(projectDialog()) && projectDialog().querySelector('[data-project-mode="create"]')?.getAttribute('aria-selected') === 'true'
+          && projectDialog().querySelector('[data-project-workflow="code"]')?.getAttribute('aria-checked') === 'true'
+          && !projectDialog().querySelector('[data-project-option="remotion-scaffold"]'));
         const nameInput = projectDialog().querySelector('#new-project-name');
         Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(nameInput, 'demo-project');
         nameInput.dispatchEvent(new Event('input', { bubbles: true })); await wait();
@@ -4179,12 +4507,12 @@ app.whenReady().then(async () => {
         projectSubmit().click(); await new Promise(resolve => setTimeout(resolve, 300));
         check('submitting create project closes modal and adds folder to sidebar',
           !projectDialog()
-          && Boolean(window.__createdProjects?.some(item => item.name === 'demo-project' && item.initGit === true && item.starterFiles?.join(',') === 'readme,agents'))
+          && Boolean(window.__createdProjects?.some(item => item.name === 'demo-project' && item.initGit === true && item.starterFiles?.join(',') === 'readme,agents' && item.workflow === 'code'))
           && Boolean(document.querySelector('button[aria-label="在 demo-project 中新建任务"]')));
         check('create-and-start launches the chosen CLI as a task in the new project',
           document.querySelectorAll('aside [data-task-id]').length === tasksBeforeCreate + 1
           && Boolean(document.querySelector('[data-task-id^="' + startCliId + '-task-"]')));
-        document.querySelector('[data-empty-new-project]')?.click(); await wait();
+        document.querySelector('[data-home-workflow="code"]')?.click(); await wait();
         if (!projectDialog()) { document.querySelector('[data-sidebar-new-project]').click(); await wait(); }
         check('the project dialog remembers starter files and the CLI choice for next time',
           projectDialog().querySelector('[data-project-option="readme"]').getAttribute('aria-checked') === 'true'
@@ -4193,6 +4521,44 @@ app.whenReady().then(async () => {
         document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); await wait();
         if (projectDialog()) [...projectDialog().querySelectorAll('button')].find(button => button.textContent.trim() === '取消').click();
         await wait();
+        {
+          // 视频项目 + Remotion 脚手架：只建空目录、不 git init，创建后在系统终端里运行 create-video；侧栏显示类型标记，右键可改类型
+          document.querySelector('[data-sidebar-new-project]').click(); await wait();
+          check('the sidebar New project dialog defaults to the Coding type', projectDialog()?.querySelector('[data-project-workflow="code"]')?.getAttribute('aria-checked') === 'true');
+          projectDialog().querySelector('[data-project-workflow="video"]').click(); await wait();
+          projectDialog().querySelector('[data-project-option="remotion-scaffold"]').click(); await wait();
+          const gitCard = projectDialog().querySelector('[data-project-option="git"]');
+          check('turning on the Remotion scaffold disables Git and starter files, hides start-CLI and explains why',
+            gitCard.disabled && gitCard.getAttribute('aria-checked') === 'false'
+            && !projectDialog().querySelector('[data-project-start-cli]')
+            && Boolean(projectDialog().querySelector('[data-project-scaffold-note]'))
+            && projectSubmit().textContent.includes('创建并运行脚手架'));
+          await typeProjectName('demo clip');
+          check('a project name create-video would reject blocks submit while the scaffold is on', targetStatus() === 'invalid-name' && projectSubmit().disabled);
+          await typeProjectName('demo-clip');
+          const tasksBeforeScaffold = document.querySelectorAll('aside [data-task-id]').length;
+          projectSubmit().click(); await new Promise(resolve => setTimeout(resolve, 300));
+          const created = window.__createdProjects?.find(item => item.name === 'demo-clip');
+          check('the scaffold creates an empty video project without Git or starter files',
+            !projectDialog() && created?.workflow === 'video' && created.scaffold === true && created.initGit === false && created.starterFiles?.length === 0);
+          const clipRow = () => [...document.querySelectorAll('#oneai-sidebar [data-folder-row]')].find(node => node.querySelector('[data-folder-title]')?.textContent === 'demo-clip');
+          check('the scaffold runs create-video in a new system terminal task inside the project',
+            document.querySelectorAll('aside [data-task-id]').length === tasksBeforeScaffold + 1
+            && Boolean(clipRow()?.querySelector('[data-task-id^="terminal-task-"]')));
+          check('the new video project shows a Video badge in the sidebar', Boolean(clipRow()?.querySelector('[data-workflow-badge="video"]')));
+          const clipHead = clipRow().querySelector('[data-folder-head]');
+          clipHead.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 120, clientY: 200 })); await wait();
+          const typeItems = [...document.querySelectorAll('[data-folder-workflow-menu] [role="menuitemradio"]')];
+          check('the folder menu offers the three project types with the current one checked',
+            typeItems.map(node => node.dataset.folderWorkflow).join('|') === 'code|video|writing'
+            && typeItems.find(node => node.dataset.folderWorkflow === 'video')?.getAttribute('aria-checked') === 'true');
+          typeItems.find(node => node.dataset.folderWorkflow === 'writing').click(); await wait();
+          check('choosing Writing in the folder menu switches the sidebar badge',
+            !document.querySelector('[data-folder-workflow-menu]') && Boolean(clipRow()?.querySelector('[data-workflow-badge="writing"]')));
+          clipRow().querySelector('[data-folder-head]').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 120, clientY: 200 })); await wait();
+          document.querySelector('[data-folder-workflow="code"]').click(); await wait();
+          check('a coding project shows no type badge', !clipRow()?.querySelector('[data-workflow-badge]'));
+        }
         row('codex').querySelector('button').click(); await wait();
         check('selecting a task after Home brings back the same terminal', !homeNav.hasAttribute('aria-current') && terminal?.getClientRects().length > 0 && killedSessions === 0);
         document.querySelector('header button[aria-label="折叠左侧导航栏"]').click(); await wait();

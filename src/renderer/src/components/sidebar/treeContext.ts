@@ -1,3 +1,4 @@
+import type { ProjectWorkflow } from '../../../../shared/workflows';
 import type React from 'react';
 import type { Account, CliDef, FolderEntry, GitWorktreeStats, TaskSession } from '../../types';
 import type { MenuState } from '../../sidebarModel';
@@ -36,6 +37,8 @@ export interface SidebarTreeContext {
   onReorderTask?: (sourceId: string, targetId: string) => void;
   onReorderFolder: (sourcePath: string, targetPath: string) => void;
   onToggleFolderPin: (folderPath: string) => void;
+  /** 文件夹实际的项目类型，视频与写作项目在文件夹行显示标记 */
+  workflowOf?: (folderPath: string) => ProjectWorkflow;
   onToggleFolder: (folderPath: string) => void;
   /** 文件夹行悬停出现的目录树按钮：打开以该文件夹为根的目录树，再点同一文件夹则关闭 */
   onOpenFolderTree?: (folderPath: string) => void;

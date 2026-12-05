@@ -9,7 +9,6 @@ import type {
   KnownCliInfo,
 } from '../shared/types';
 import { detectGitInstalled, detectInstalledClis, detectNodeInstalled, listKnownClis, refreshProcessPath } from './cli-detect';
-import { selectUpdatableClis } from './cli-updates';
 import { CLI_PREREQUISITES, planCliPrerequisites, type CliPrerequisiteId, type CliPrerequisitePlan } from '../shared/cliPrerequisites';
 import { t } from './i18n';
 
@@ -154,17 +153,6 @@ export class CliInstallerService {
     const detectFor = (plan: CliPrerequisitePlan) => async () =>
       !planCliPrerequisites(queue, await this.getEnvironmentInfo()).some((next) => next.id === plan.id);
     return this.runQueue(buildInstallQueue(queue, plans, detectFor), { skipInstalled: true });
-  }
-
-  /** 已安装 CLI 一键更新：执行 CLI 自带的更新命令，不跳过已安装项 */
-  public async updateBatch(cliIds: unknown): Promise<CliInstallBatchResult> {
-    const busy = this.checkCanRun();
-    if (busy) return busy;
-    const queue = selectUpdatableClis(cliIds);
-    if (queue.length === 0) {
-      return { ok: false, error: t('未选择可更新的 CLI。') };
-    }
-    return this.runQueue(queue.map((cli) => ({ id: cli.id, command: cli.update.command })), { skipInstalled: false });
   }
 
   private checkCanRun(): CliInstallBatchResult | null {
@@ -328,6 +316,5 @@ export function setupCliInstaller(getWindow: () => BrowserWindow | null): void {
   cliInstallerService.setWindowGetter(getWindow);
   ipcMain.handle('cli:env-info', () => cliInstallerService.getEnvironmentInfo());
   ipcMain.handle('cli:install', (_event, cliIds: unknown) => cliInstallerService.installBatch(cliIds));
-  ipcMain.handle('cli:update', (_event, cliIds: unknown) => cliInstallerService.updateBatch(cliIds));
   ipcMain.handle('cli:install-cancel', () => cliInstallerService.cancel());
 }

@@ -9,7 +9,7 @@ import type { TaskSummary } from '../shared/types';
 import { quotaService } from './quota-service';
 import { sessionCostUsd } from './task-cost';
 
-interface SummaryTask {
+export interface SummaryTask {
   id: string;
   cliId: 'claude' | 'codex' | 'kimi';
   cwd: string;
@@ -20,7 +20,7 @@ interface SummaryTask {
   finalCost?: boolean;      // 任务进入停止态时的终态补拉：若文件有变则跳过 60 秒节流重算最终花费
 }
 
-interface SessionInfo {
+export interface SessionInfo {
   id: string;
   birth: number;            // 会话开始时间，用来判断它属于哪个任务
   lastPrompt: string | null;
@@ -80,6 +80,11 @@ async function statOf(file: string): Promise<fs.Stats | null> {
 // ---------- Claude Code：<配置目录>/projects/<cwd 中非字母数字字符换成 ->/<会话 id>.jsonl ----------
 /** 用户在 Claude 里真正输入的文字；命令标签、任务通知、中断提示、工具结果都不算 */
 function claudeUserText(line: string): string | null {
+  return parseClaudeUserLine(line)?.text ?? null;
+}
+
+/** 同 claudeUserText，另带该条消息的时间（提示词历史用） */
+export function parseClaudeUserLine(line: string): { text: string; at?: number } | null {
   if (!line.includes('"type":"user"')) return null;
   let entry: any;
   try { entry = JSON.parse(line); } catch { return null; }
@@ -91,7 +96,8 @@ function claudeUserText(line: string): string | null {
   if (typeof text !== 'string') return null;
   const trimmed = text.trim();
   if (!trimmed || trimmed.startsWith('<') || trimmed.startsWith('[Request interrupted') || trimmed.startsWith('Caveat:')) return null;
-  return trimmed;
+  const at = typeof entry.timestamp === 'string' ? Date.parse(entry.timestamp) : NaN;
+  return Number.isFinite(at) ? { text: trimmed, at } : { text: trimmed };
 }
 
 async function lastClaudePrompt(file: string, size: number): Promise<string | null> {
@@ -108,7 +114,7 @@ async function lastClaudePrompt(file: string, size: number): Promise<string | nu
 
 const claudeDirectoryCache = new Map<string, { mtimeMs: number; names: string[] }>();
 
-async function claudeSessions(home: string, cwd: string): Promise<SessionInfo[]> {
+export async function claudeSessions(home: string, cwd: string): Promise<SessionInfo[]> {
   const dir = path.join(home, 'projects', cwd.replace(/[^a-zA-Z0-9]/g, '-'));
   let names: string[];
   try {
@@ -160,7 +166,7 @@ async function readCodexMeta(file: string, stat: fs.Stats): Promise<{ id: string
   });
 }
 
-async function listCodexArchiveOrOldFiles(dir: string, depth: number): Promise<string[]> {
+export async function listCodexArchiveOrOldFiles(dir: string, depth: number): Promise<string[]> {
   let entries: fs.Dirent[];
   try { entries = await readSessionDirectory(dir); } catch { return []; }
   const plainNames = new Set(entries.filter((e) => e.isFile() && e.name.endsWith('.jsonl')).map((e) => e.name));
@@ -174,7 +180,7 @@ async function listCodexArchiveOrOldFiles(dir: string, depth: number): Promise<s
   return files;
 }
 
-async function codexSessionsByFolder(
+export async function codexSessionsByFolder(
   home: string,
   targetFolders: ReadonlySet<string>,
   earliest: number,
@@ -267,7 +273,7 @@ async function codexSessionsByFolder(
 }
 
 // ---------- Kimi Code：<KIMI_CODE_HOME>/sessions/<项目>/<会话>/state.json（含 cwd、createdAt、lastPrompt） ----------
-async function kimiSessionsByFolder(
+export async function kimiSessionsByFolder(
   home: string,
   targetFolders: ReadonlySet<string>,
   earliest: number,
@@ -300,6 +306,7 @@ async function kimiSessionsByFolder(
         id: sessionId,
         birth: Number.isFinite(created) ? created : stat.birthtimeMs,
         lastPrompt: typeof state.lastPrompt === 'string' && state.lastPrompt.trim() ? clip(state.lastPrompt) : null,
+        file,
       });
       byFolder.set(key, list);
     }));
@@ -341,7 +348,7 @@ export function assignSessions(tasks: SummaryTask[], sessions: SessionInfo[]): M
   return result;
 }
 
-function parseTasks(raw: unknown): SummaryTask[] {
+export function parseTasks(raw: unknown): SummaryTask[] {
   if (!Array.isArray(raw)) return [];
   const tasks: SummaryTask[] = [];
   for (const item of raw.slice(0, MAX_TASKS)) {
@@ -362,7 +369,7 @@ function parseTasks(raw: unknown): SummaryTask[] {
   return tasks;
 }
 
-const DEFAULT_HOMES: Record<SummaryTask['cliId'], string> = {
+export const DEFAULT_HOMES: Record<SummaryTask['cliId'], string> = {
   claude: path.join(os.homedir(), '.claude'),
   codex: DEFAULT_CODEX_HOME,
   kimi: path.join(os.homedir(), '.kimi-code'),

@@ -33,7 +33,7 @@ export function RecentTasks({ recentFolders, gitBranches, recent, menuTriggerRef
           aria-label={recentCollapsed ? t('展开最近任务') : t('收起最近任务')}
           className="flex items-center gap-1 rounded-md px-0.5 hover:text-fg"
         >
-          <ChevronRight size={11} className={`shrink-0 transition-transform ${recentCollapsed ? '' : 'rotate-90'}`} aria-hidden="true" />
+          <ChevronRight size={13} className={`shrink-0 transition-transform ${recentCollapsed ? '' : 'rotate-90'}`} aria-hidden="true" />
           <span>{t('最近任务')}<span className="ml-1.5 font-normal tabular-nums">{recentFolders.length}</span></span>
         </button>
       </div>

@@ -65,9 +65,6 @@ const KIMI_HOME_DEFAULT = path.join(os.homedir(), '.kimi-code');
 const CLAUDE_STATUS_FILE = path.join(os.homedir(), '.config', 'oneai', 'claude-status.json');
 const AGY_SETTINGS_FILE = path.join(os.homedir(), '.gemini', 'antigravity-cli', 'settings.json');
 const AGY_BRAIN_DIR = path.join(os.homedir(), '.gemini', 'antigravity-cli', 'brain');
-const PI_SETTINGS_FILE = path.join(os.homedir(), '.pi', 'agent', 'settings.json');
-const PI_MODELS_FILE = path.join(os.homedir(), '.pi', 'agent', 'models.json');
-const PI_SESSIONS_DIR = path.join(os.homedir(), '.pi', 'agent', 'sessions');
 
 export interface SessionTokenUsage {
   tokens?: number;
@@ -290,7 +287,6 @@ export class QuotaService {
   private activeCliId: string | null = null;
   private pollingActive = false;
   private baseWatchers = new Map<string, fs.FSWatcher>();
-  private piSessionsWatcher: fs.FSWatcher | null = null;
   private accountWatchers = new Map<string, { dir: string; watcher: fs.FSWatcher }>();
   private debounceMap = new Map<string, NodeJS.Timeout>();
   // 多账号：key 为渲染进程里的账号 id，与默认账号（key 为 cliId）并列缓存、轮询和广播
@@ -301,7 +297,6 @@ export class QuotaService {
     const claudeInfo: { model: string; effort?: string } = { model: 'Claude' };
     const opencodeInfo: { model: string; effort?: string } = { model: 'Auto' };
     const agyInfo: { model: string; effort?: string } = { model: 'Auto' };
-    const piInfo: { model: string; effort?: string } = { model: 'Auto' };
 
     this.quotasCache = {
       kimi: {
@@ -346,19 +341,6 @@ export class QuotaService {
         cliName: 'OpenCode',
         model: opencodeInfo.model,
         effort: opencodeInfo.effort,
-        fiveHourPercent: -1,
-        fiveHourResetsIn: '--',
-        sevenDayPercent: -1,
-        sevenDayResetsOn: '--',
-        lastUpdated: Date.now(),
-        status: 'normal',
-        message: t('无额度接口'),
-      },
-      pi: {
-        cliId: 'pi',
-        cliName: 'Pi',
-        model: piInfo.model,
-        effort: piInfo.effort,
         fiveHourPercent: -1,
         fiveHourResetsIn: '--',
         sevenDayPercent: -1,
@@ -448,8 +430,6 @@ export class QuotaService {
       { filePath: path.join(os.homedir(), '.grok', 'config.toml'), cliId: 'grok' },
       { filePath: path.join(os.homedir(), '.opencode', 'config.json'), cliId: 'opencode' },
       { filePath: AGY_SETTINGS_FILE, cliId: 'agy' },
-      { filePath: PI_SETTINGS_FILE, cliId: 'pi' },
-      { filePath: PI_MODELS_FILE, cliId: 'pi' },
     ];
 
     const directories = new Map<string, typeof watchList>();
@@ -477,24 +457,6 @@ export class QuotaService {
         this.baseWatchers.set(dirKey, watcher);
       } catch (err) {
         if ((err as NodeJS.ErrnoException).code !== 'ENOENT') console.warn('[QuotaService] Failed to watch directory:', dir, err);
-      }
-    }
-
-    // pi 切换模型只追加会话 jsonl，监听会话目录以便即时刷新
-    if (!this.piSessionsWatcher) {
-      try {
-        if (await exists(PI_SESSIONS_DIR)) {
-          const watcher = fs.watch(PI_SESSIONS_DIR, { recursive: true }, () => {
-            this.scheduleWatchedRefresh('pi', 500);
-          });
-          watcher.on('error', () => {
-            try { watcher.close(); } catch {}
-            if (this.piSessionsWatcher === watcher) this.piSessionsWatcher = null;
-          });
-          this.piSessionsWatcher = watcher;
-        }
-      } catch (err) {
-        console.warn('[QuotaService] Failed to watch pi sessions:', err);
       }
     }
   }
@@ -586,10 +548,6 @@ export class QuotaService {
       try { watcher.close(); } catch {}
     }
     this.baseWatchers.clear();
-    if (this.piSessionsWatcher) {
-      try { this.piSessionsWatcher.close(); } catch {}
-      this.piSessionsWatcher = null;
-    }
   }
 
   public getQuota(cliId: string = 'kimi'): QuotaData {
@@ -647,7 +605,7 @@ export class QuotaService {
       void this.ensureBaseWatchers();
       this.syncAccountWatchers();
     }
-    const cliIds = ['kimi', 'codex', 'claude', 'opencode', 'agy', 'pi', 'grok', 'terminal', ...this.accounts.keys()];
+    const cliIds = ['kimi', 'codex', 'claude', 'opencode', 'agy', 'grok', 'terminal', ...this.accounts.keys()];
     await Promise.allSettled(cliIds.map((id) => this.fetchQuotaForCli(id)));
     this.broadcast();
     return this.quotasCache;
@@ -675,9 +633,6 @@ export class QuotaService {
           break;
         case 'opencode':
           data = await this.fetchOpenCodeQuota();
-          break;
-        case 'pi':
-          data = await this.fetchPiQuota();
           break;
         case 'agy':
           data = await this.fetchAgyQuota(forceUsage);
@@ -860,145 +815,6 @@ export class QuotaService {
         if (c.effort || c.reasoning_effort) effort = c.effort || c.reasoning_effort;
       } catch {}
     }
-    return { model, effort };
-  }
-
-  private piSessionCache: {
-    file: string;
-    offset: number;
-    pending: Buffer;
-    state: {
-      provider?: string;
-      modelId?: string;
-      thinkingLevel?: string;
-      hasUsage: boolean;
-      input: number;
-      output: number;
-      cacheRead: number;
-      cacheWrite: number;
-      costUsd: number;
-      lastCtxTokens?: number;
-    };
-  } | null = null;
-
-  /** 找到最近修改的 pi 会话文件，取其中最后一条 model_change / thinking_level_change 及累计 usage；pi 的 /model 只写会话文件，不改 settings.json。 */
-  private piSessionPending: Promise<NonNullable<QuotaService['piSessionCache']>['state']> | null = null;
-
-  private readPiSessionState() {
-    if (!this.piSessionPending) this.piSessionPending = this.loadPiSessionState().finally(() => { this.piSessionPending = null; });
-    return this.piSessionPending;
-  }
-
-  private async loadPiSessionState(): Promise<NonNullable<QuotaService['piSessionCache']>['state']> {
-    const emptyState = () => ({ hasUsage: false, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, costUsd: 0 });
-    try {
-      const dirs = await fs.promises.readdir(PI_SESSIONS_DIR);
-      const candidates = (await Promise.all(dirs.map(async (dir) => {
-        const dirPath = path.join(PI_SESSIONS_DIR, dir);
-        let names: string[];
-        try { names = await fs.promises.readdir(dirPath); } catch { return []; }
-        return Promise.all(names.filter((name) => name.endsWith('.jsonl')).map(async (name) => {
-          const file = path.join(dirPath, name);
-          try { return { file, mtime: (await fs.promises.stat(file)).mtimeMs }; } catch { return null; }
-        }));
-      }))).flat();
-      let latest: { file: string; mtime: number } | null = null;
-      for (const item of candidates) {
-        if (item && (!latest || item.mtime > latest.mtime)) latest = item;
-      }
-      if (!latest) return emptyState();
-      // 会话文件只追加：记住已读到的位置，之后只读新增的部分，避免长会话每次刷新都整份重读
-      let cache = this.piSessionCache;
-      const size = (await fs.promises.stat(latest.file)).size;
-      if (!cache || cache.file !== latest.file || size < cache.offset) {
-        cache = { file: latest.file, offset: 0, pending: Buffer.alloc(0), state: emptyState() };
-        this.piSessionCache = cache;
-      }
-      if (size > cache.offset) {
-        const chunk = Buffer.alloc(size - cache.offset);
-        const fd = await fs.promises.open(latest.file, 'r');
-        let read = 0;
-        try {
-          ({ bytesRead: read } = await fd.read(chunk, 0, chunk.length, cache.offset));
-        } finally {
-          await fd.close();
-        }
-        cache.offset += read;
-        const data = Buffer.concat([cache.pending, chunk.subarray(0, read)]);
-        // 末尾可能是还没写完的半行，留到下次再解析
-        const lastNewline = data.lastIndexOf(0x0a);
-        cache.pending = lastNewline < 0 ? data : data.subarray(lastNewline + 1);
-        if (lastNewline >= 0) {
-          for (const line of data.subarray(0, lastNewline).toString('utf8').split('\n')) {
-            const isChange = line.startsWith('{"type":"model_change"') || line.startsWith('{"type":"thinking_level_change"');
-            const isUsage = line.includes('"role":"assistant"') && line.includes('"usage"');
-            if (!isChange && !isUsage) continue;
-            try {
-              const e = JSON.parse(line);
-              if (e.type === 'model_change') { cache.state.provider = e.provider; cache.state.modelId = e.modelId; }
-              else if (e.type === 'thinking_level_change') cache.state.thinkingLevel = e.thinkingLevel;
-              else if (e.type === 'message' && e.message?.role === 'assistant' && e.message.usage) {
-                const u = e.message.usage;
-                const inp = cleanNonNeg(u.input);
-                const out = cleanNonNeg(u.output);
-                const cr = cleanNonNeg(u.cacheRead);
-                const cw = cleanNonNeg(u.cacheWrite);
-                if (inp + out + cr + cw > 0) {
-                  cache.state.hasUsage = true;
-                  cache.state.input += inp;
-                  cache.state.output += out;
-                  cache.state.cacheRead += cr;
-                  cache.state.cacheWrite += cw;
-                  const cost = cleanNonNeg(u.cost?.total);
-                  if (cost > 0) cache.state.costUsd += cost;
-                  cache.state.lastCtxTokens = inp + cr + cw;
-                }
-              }
-            } catch {}
-          }
-        }
-      }
-      return cache.state;
-    } catch {
-      return emptyState();
-    }
-  }
-
-  private async readPiDetails(): Promise<{
-    model: string;
-    effort?: string;
-    ctxWindow?: number;
-    session: NonNullable<QuotaService['piSessionCache']>['state'];
-  }> {
-    let model = 'Auto';
-    let effort: string | undefined = undefined;
-    let ctxWindow: number | undefined = undefined;
-    let provider: string | undefined;
-    let modelId: string | undefined;
-    try {
-      const s = JSON.parse(await fs.promises.readFile(PI_SETTINGS_FILE, 'utf8'));
-      if (typeof s.defaultModel === 'string' && s.defaultModel) { modelId = s.defaultModel; provider = s.defaultProvider; }
-      if (typeof s.defaultThinkingLevel === 'string' && s.defaultThinkingLevel) effort = s.defaultThinkingLevel;
-    } catch {}
-    const session = await this.readPiSessionState();
-    if (session.modelId) { modelId = session.modelId; provider = session.provider; }
-    if (session.thinkingLevel) effort = session.thinkingLevel;
-    if (modelId) {
-      model = modelId;
-      try {
-        const providers = JSON.parse(await fs.promises.readFile(PI_MODELS_FILE, 'utf8')).providers || {};
-        const list: any[] = (provider && providers[provider]?.models) || [];
-        const hit = list.find((m) => m.id === modelId);
-        if (hit?.name) model = hit.name;
-        if (typeof hit?.contextWindow === 'number' && hit.contextWindow > 0) ctxWindow = hit.contextWindow;
-      } catch {}
-    }
-    return { model, effort, ctxWindow, session };
-  }
-
-  /** 读取 pi 当前模型：优先取最近会话里的实际模型，没有会话时回退 settings.json 的 defaultModel；显示名取自 models.json。 */
-  public async getPiInfo(): Promise<{ model: string; effort?: string }> {
-    const { model, effort } = await this.readPiDetails();
     return { model, effort };
   }
 
@@ -1526,38 +1342,6 @@ export class QuotaService {
       cliName: 'OpenCode',
       model: opencodeInfo.model,
       effort: opencodeInfo.effort,
-      fiveHourPercent: -1,
-      fiveHourResetsIn: '--',
-      sevenDayPercent: -1,
-      sevenDayResetsOn: '--',
-      lastUpdated: Date.now(),
-      status: 'normal',
-      message: t('无额度接口'),
-    };
-  }
-
-  // pi 是通用客户端，没有 5h / 7d 额度，展示当前模型与会话累计用量 / 上下文占用。
-  private async fetchPiQuota(): Promise<QuotaData> {
-    const { model, effort, ctxWindow, session } = await this.readPiDetails();
-    const sessionUsage = session.hasUsage
-      ? computeSessionUsage({
-        input: session.input,
-        output: session.output,
-        cacheRead: session.cacheRead,
-        cacheWrite: session.cacheWrite,
-        lastCtxTokens: session.lastCtxTokens,
-        ctxWindow,
-        costUsd: session.costUsd > 0 ? session.costUsd : undefined,
-      })
-      : undefined;
-    return {
-      cliId: 'pi',
-      cliName: 'Pi',
-      model,
-      effort,
-      ...sessionUsage,
-      sessionScope: session.hasUsage ? 'latest' : undefined,
-      ctxEstimated: sessionUsage?.ctxTokens !== undefined,
       fiveHourPercent: -1,
       fiveHourResetsIn: '--',
       sevenDayPercent: -1,

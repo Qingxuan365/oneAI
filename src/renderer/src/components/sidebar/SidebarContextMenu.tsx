@@ -1,5 +1,5 @@
-import React, { useMemo } from 'react';
-import { ArrowRightLeft, ChevronRight, Copy, FolderOpen, FolderPlus, GitMerge, Pencil, Pin, PinOff, RotateCcw, ShieldCheck, SlidersHorizontal, Trash2, User, X } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { ArrowRightLeft, ChevronRight, Copy, FolderOpen, History, FolderPlus, GitMerge, Pencil, Pin, PinOff, RotateCcw, ShieldCheck, SlidersHorizontal, SquarePen, Trash2, User, X } from 'lucide-react';
 import { Account, CliDef, FolderEntry, TaskSession } from '../../types';
 import { isTaskAlive } from '../../taskStatus';
 import { folderKey } from '../../workspaceState';
@@ -10,8 +10,10 @@ import type { SidebarProps } from '../Sidebar';
 import type { SidebarMenuController } from '../../hooks/useSidebarMenu';
 import { useReviewGitHint } from '../../hooks/useReviewGitHint';
 import { orderHandoffClis, orderReviewClis, prefetchedReviewStatus } from '../../sidebarModel';
+import { CustomReviewModal } from './CustomReviewModal';
+import { FolderWorkflowItems } from './FolderWorkflowItems';
 
-type MenuCallbacks = Pick<SidebarProps, 'onNewTask' | 'onCustomNewTask' | 'onToggleCliPin' | 'onOpenFolder' | 'onClearStoppedTasks' | 'onRemoveFolder' | 'onPinRecentFolder' | 'onReviewTask' | 'onHandoffTask' | 'onRestartTask' | 'onCloseTask' | 'onWorktreeAction' | 'onRenameTask' | 'onToggleFolderPin'>;
+type MenuCallbacks = Pick<SidebarProps, 'onNewTask' | 'onCustomNewTask' | 'onToggleCliPin' | 'onOpenFolder' | 'onClearStoppedTasks' | 'onRemoveFolder' | 'onPinRecentFolder' | 'onReviewTask' | 'onHandoffTask' | 'onOpenPromptHistory' | 'canOpenPromptHistory' | 'onRestartTask' | 'onCloseTask' | 'onWorktreeAction' | 'onRenameTask' | 'onToggleFolderPin' | 'workflowOf' | 'onSetFolderWorkflow'>;
 
 interface SidebarContextMenuProps extends MenuCallbacks {
   menuCtl: SidebarMenuController;
@@ -25,13 +27,16 @@ interface SidebarContextMenuProps extends MenuCallbacks {
   gitBranches: Record<string, string | null>;
   tasksOf: (folderPath: string) => TaskSession[];
   setEditing: (editing: { id: string; draft: string } | null) => void;
+  /** 任务摘要：取已归属到任务的会话 ID，供「复制会话 ID」 */
+  summaries: Record<string, { sessionId?: string }>;
 }
 
 /** 侧栏右键菜单：新建任务（CLI 轮盘）、文件夹、最近任务文件夹与任务行四种，任务菜单带一键审核 / 交接子菜单 */
 export function SidebarContextMenu(props: SidebarContextMenuProps) {
-  const { folders, tasks, isCollapsed, accounts, newTaskClis, folderPlusClis, pinnedCliSet, gitBranches, tasksOf, setEditing, onNewTask, onCustomNewTask, onToggleCliPin, onOpenFolder, onClearStoppedTasks, onRemoveFolder, onPinRecentFolder, onReviewTask, onHandoffTask, onRestartTask, onCloseTask, onWorktreeAction, onRenameTask, onToggleFolderPin } = props;
+  const { folders, tasks, isCollapsed, accounts, newTaskClis, folderPlusClis, pinnedCliSet, gitBranches, tasksOf, setEditing, onNewTask, onCustomNewTask, onToggleCliPin, onOpenFolder, onClearStoppedTasks, onRemoveFolder, onPinRecentFolder, onReviewTask, onHandoffTask, onOpenPromptHistory, canOpenPromptHistory, onRestartTask, onCloseTask, onWorktreeAction, onRenameTask, onToggleFolderPin, workflowOf, onSetFolderWorkflow } = props;
   const { menu, setMenu, menuRef, menuGhostRef, menuPos, taskSubmenu, setTaskSubmenu, reviewTriggerRef, handoffTriggerRef, taskSubmenuPanelRef, taskSubmenuGhostRef, taskSubmenuPos } = props.menuCtl;
   const menuTask = menu?.taskId ? tasks.find((task) => task.id === menu.taskId) : undefined;
+  const menuSessionId = menuTask ? (props.summaries[menuTask.id]?.sessionId ?? menuTask.historyId) : undefined;
   const aiClis = useMemo(() => newTaskClis.filter((cli) => cli.id !== 'terminal'), [newTaskClis]);
   const reviewClis = useMemo(() => orderReviewClis(aiClis, menuTask?.groupId), [aiClis, menuTask]);
   const handoffClis = useMemo(() => orderHandoffClis(aiClis, menuTask?.groupId), [aiClis, menuTask]);
@@ -53,6 +58,10 @@ export function SidebarContextMenu(props: SidebarContextMenuProps) {
     : reviewGitHint?.kind === 'clean'
       ? t('当前工作区无未提交改动，将审核最近一次提交（HEAD）')
       : undefined;
+  // 自定义审核弹窗：菜单关闭后仍需保留目标任务
+  const [customReviewTaskId, setCustomReviewTaskId] = useState<string | null>(null);
+  const customReviewTask = customReviewTaskId ? tasks.find((task) => task.id === customReviewTaskId) : undefined;
+  const customReviewClis = useMemo(() => (customReviewTask ? orderReviewClis(aiClis, customReviewTask.groupId) : []), [aiClis, customReviewTask]);
   const menuItemClass = 'ctx-menu-item flex items-center gap-2 px-2.5 py-1.5 text-left focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-40';
   const accountedClis = (cliId: string) => accounts.filter((account) => account.cliId === cliId);
 
@@ -93,7 +102,7 @@ export function SidebarContextMenu(props: SidebarContextMenuProps) {
 
   const handleMenuKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     const items = menuRef.current
-      ? [...menuRef.current.querySelectorAll<HTMLButtonElement>(':is([role="menuitem"], [role="menuitemcheckbox"]):not(:disabled)')]
+      ? [...menuRef.current.querySelectorAll<HTMLButtonElement>(':is([role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"]):not(:disabled)')]
       : [];
     if (items.length === 0) return;
     const currentIndex = items.indexOf(document.activeElement as HTMLButtonElement);
@@ -218,6 +227,10 @@ export function SidebarContextMenu(props: SidebarContextMenuProps) {
             onClick={() => { setMenu(null); onToggleFolderPin(menu.folderPath!); }}>
             {menuFolderPinned ? <><PinOff size={13} />{t('取消置顶项目')}</> : <><Pin size={13} />{t('置顶项目')}</>}
           </button>
+          {workflowOf && onSetFolderWorkflow && (
+            <FolderWorkflowItems current={workflowOf(menu.folderPath)} itemClass={menuItemClass}
+              onSelect={(workflow) => { setMenu(null); onSetFolderWorkflow(menu.folderPath!, workflow); }} />
+          )}
           {onOpenFolder && (
             <button type="button" role="menuitem" className={menuItemClass}
               onClick={() => { setMenu(null); onOpenFolder(menu.folderPath!); }}>
@@ -351,6 +364,13 @@ export function SidebarContextMenu(props: SidebarContextMenuProps) {
               <Pencil size={13} />{t('重命名')}
             </button>
           )}
+          {onOpenPromptHistory && canOpenPromptHistory?.(menuTask) && (
+            <button type="button" role="menuitem" className={menuItemClass} data-task-prompt-history
+              onMouseEnter={() => setTaskSubmenu(null)}
+              onClick={() => { setMenu(null); onOpenPromptHistory(menuTask.id); }}>
+              <History size={13} />{t('历史会话')}
+            </button>
+          )}
           {onRestartTask && (
             <button type="button" role="menuitem" className={menuItemClass} disabled={menuTask.status === 'starting'}
               onMouseEnter={() => setTaskSubmenu(null)}
@@ -363,6 +383,13 @@ export function SidebarContextMenu(props: SidebarContextMenuProps) {
             onClick={() => { void window.electronAPI?.writeClipboardText?.(menuTask.cwd); setMenu(null); }}>
             <Copy size={13} />{t('复制工作目录')}
           </button>
+          {menuSessionId && (
+            <button type="button" role="menuitem" className={menuItemClass} data-task-copy-session
+              onMouseEnter={() => setTaskSubmenu(null)}
+              onClick={() => { void window.electronAPI?.writeClipboardText?.(menuSessionId); setMenu(null); }}>
+              <Copy size={13} />{t('复制会话 ID')}
+            </button>
+          )}
           {onOpenFolder && (
             <button type="button" role="menuitem" className={menuItemClass}
               onMouseEnter={() => setTaskSubmenu(null)}
@@ -422,6 +449,12 @@ export function SidebarContextMenu(props: SidebarContextMenuProps) {
       </div>
       {activeSubmenuClis.map((cli, idx) => {
         const isCurrentCli = cli.id === menuTask.groupId;
+        // 交接给当前 CLI：主项沿用原任务的账号（与状态栏的交接入口一致）；原任务用的不是默认账号时另列「默认账号」
+        const keepsSourceAccount = taskSubmenu === 'handoff' && isCurrentCli;
+        const mainAccountId = keepsSourceAccount ? menuTask.accountId : undefined;
+        const subAccounts = keepsSourceAccount
+          ? accountedClis(cli.id).filter((account) => account.id !== menuTask.accountId)
+          : accountedClis(cli.id);
         const prevCli = idx > 0 ? activeSubmenuClis[idx - 1] : null;
         const showDivider = idx > 0 && (
           accountedClis(prevCli!.id).length > 0
@@ -437,7 +470,8 @@ export function SidebarContextMenu(props: SidebarContextMenuProps) {
               data-review-cli={taskSubmenu === 'review' ? cli.id : undefined}
               data-handoff-cli={taskSubmenu === 'handoff' ? cli.id : undefined}
               className={cliMenuItemClass}
-              onClick={() => { setTaskSubmenu(null); setMenu(null); activeSubmenuHandler(menuTask.id, cli.id, undefined, reviewPrefetchedStatus); }}
+              title={keepsSourceAccount && mainAccountId ? t('沿用原任务的账号「{name}」', { name: accounts.find((account) => account.id === mainAccountId)?.name ?? '' }) : undefined}
+              onClick={() => { setTaskSubmenu(null); setMenu(null); activeSubmenuHandler(menuTask.id, cli.id, mainAccountId, reviewPrefetchedStatus); }}
             >
               <span className="cli-menu-neon-ring" aria-hidden="true" data-cli-menu-neon />
               <BrandIcon icon={cli.icon} size={14} />
@@ -448,7 +482,20 @@ export function SidebarContextMenu(props: SidebarContextMenuProps) {
                 </span>
               )}
             </button>
-            {accountedClis(cli.id).map((account) => (
+            {keepsSourceAccount && mainAccountId && (
+              <button
+                type="button"
+                role="menuitem"
+                data-handoff-cli={`${cli.id}:default`}
+                className={`${cliMenuItemClass} pl-7 text-fg-subtle`}
+                onClick={() => { setTaskSubmenu(null); setMenu(null); activeSubmenuHandler(menuTask.id, cli.id, undefined, reviewPrefetchedStatus); }}
+              >
+                <span className="cli-menu-neon-ring" aria-hidden="true" data-cli-menu-neon />
+                <User size={12} />
+                <span className="truncate">{t('用默认账号交接')}</span>
+              </button>
+            )}
+            {subAccounts.map((account) => (
               <button
                 key={account.id}
                 type="button"
@@ -468,6 +515,22 @@ export function SidebarContextMenu(props: SidebarContextMenuProps) {
           </React.Fragment>
         );
       })}
+      {taskSubmenu === 'review' && (
+        <>
+          <div className="my-1 border-t border-line/60" role="separator" />
+          <button
+            type="button"
+            role="menuitem"
+            data-custom-review-trigger
+            className={cliMenuItemClass}
+            onClick={() => { setTaskSubmenu(null); setMenu(null); setCustomReviewTaskId(menuTask.id); }}
+          >
+            <span className="cli-menu-neon-ring" aria-hidden="true" data-cli-menu-neon />
+            <SquarePen size={14} className="text-fg-subtle" />
+            <span className="min-w-0 flex-1 truncate">{t('自定义审核…')}</span>
+          </button>
+        </>
+      )}
     </div>
   );
 
@@ -475,6 +538,18 @@ export function SidebarContextMenu(props: SidebarContextMenuProps) {
     <>
       {menuNode}
       {taskSubmenuNode}
+      {customReviewTask && onReviewTask && (
+        <CustomReviewModal
+          task={customReviewTask}
+          clis={customReviewClis}
+          accounts={accounts}
+          onClose={() => setCustomReviewTaskId(null)}
+          onSubmit={(cliId, accountId, options) => {
+            setCustomReviewTaskId(null);
+            onReviewTask(customReviewTask.id, cliId, accountId, undefined, options);
+          }}
+        />
+      )}
     </>
   );
 }

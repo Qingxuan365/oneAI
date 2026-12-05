@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom';
 import { ChevronDown, ChevronsDownUp, FolderOpen, FolderTree, GitBranch, GitCommitHorizontal, GitMerge, Maximize2, Minimize2, RefreshCw, Search, X } from 'lucide-react';
 import { FilePreviewPanel } from './FilePreviewPanel';
+import type { TerminalPrompt } from '../previewSelection';
 import { DRAWER_WIDTH_CLASS, Modal } from './Modal';
 import { folderKey, folderName } from '../workspaceState';
 import { t } from '../i18n';
@@ -37,6 +38,8 @@ interface ProjectTreeDrawerProps {
   hasActiveTerminal: boolean;
   onPreviewFile: (cwd: string, filePath: string) => void;
   onInsertPath?: (relPath: string) => void;
+  /** 最大化时内嵌的文件预览把选中内容 / 时间点发给当前任务 */
+  onSendPrompt?: (prompt: TerminalPrompt) => boolean;
   onRevealInExplorer?: (targetPath: string) => void;
   /** 传入当前语言，使 React.memo 在切换语言时同步重绘 */
   language?: string;
@@ -58,6 +61,7 @@ export const ProjectTreeDrawer: React.FC<ProjectTreeDrawerProps> = React.memo(({
   hasActiveTerminal,
   onPreviewFile,
   onInsertPath,
+  onSendPrompt,
   onRevealInExplorer,
   language,
   minimap,
@@ -483,7 +487,7 @@ export const ProjectTreeDrawer: React.FC<ProjectTreeDrawerProps> = React.memo(({
       )}
 
       </div>
-      {maximized && (editorPath ? <FilePreviewPanel embedded minimap={minimap} language={language} cwd={editorCwdRef.current} filePath={editorPath} line={editorLine} onNavigate={(path, line) => { if (!editorDirty) { setEditorPath(path); setEditorLine(line); } }} onFileSaved={() => { void refreshTree(rootPath); }} width={600} onResize={() => {}} onClose={() => { setEditorDirty(false); setEditorPath(null); }} onDirtyChange={setEditorDirty} /> : <div className="flex min-w-0 flex-1 items-center justify-center text-ui text-fg-faint">{t('选择文件以预览或编辑')}</div>)}
+      {maximized && (editorPath ? <FilePreviewPanel embedded onSendPrompt={onSendPrompt} minimap={minimap} language={language} cwd={editorCwdRef.current} filePath={editorPath} line={editorLine} onNavigate={(path, line) => { if (!editorDirty) { setEditorPath(path); setEditorLine(line); } }} onFileSaved={() => { void refreshTree(rootPath); }} width={600} onResize={() => {}} onClose={() => { setEditorDirty(false); setEditorPath(null); }} onDirtyChange={setEditorDirty} /> : <div className="flex min-w-0 flex-1 items-center justify-center text-ui text-fg-faint">{t('选择文件以预览或编辑')}</div>)}
       </div>
       {/* 右键菜单 */}
       {contextMenu && (
