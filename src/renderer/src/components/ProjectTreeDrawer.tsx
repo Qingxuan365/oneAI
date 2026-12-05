@@ -30,6 +30,7 @@ import { TREE_PANE_MAX_WIDTH, TREE_PANE_MIN_WIDTH } from '../projectTreeModel';
 interface ProjectTreeDrawerProps {
   onDirtyChange?: (dirty: boolean) => void;
   minimap?: boolean;
+  previewBackgroundColor?: string;
   isOpen: boolean;
   onClose: () => void;
   rootPath: string;
@@ -72,6 +73,7 @@ export const ProjectTreeDrawer: React.FC<ProjectTreeDrawerProps> = React.memo(({
   onRevealInExplorer,
   language,
   minimap,
+  previewBackgroundColor,
   maximizeRequest = 0,
 }) => {
   const [maximized, setMaximized] = useState(maximizeRequest > 0);
@@ -251,10 +253,14 @@ export const ProjectTreeDrawer: React.FC<ProjectTreeDrawerProps> = React.memo(({
           aria-valuenow={treePane.width}
           data-tree-pane-resizer
           title={t('拖动或按左右方向键调整目录树宽度，双击或按 Enter 恢复默认')}
-          onMouseDown={treePane.startResize}
+          onPointerDown={treePane.startResize}
+          onPointerMove={treePane.moveResize}
+          onPointerUp={treePane.endResize}
+          onPointerCancel={treePane.endResize}
+          onLostPointerCapture={treePane.endResize}
           onDoubleClick={treePane.resetWidth}
           onKeyDown={treePane.onResizeKeyDown}
-          className="absolute -right-1 top-0 z-20 h-full w-2 cursor-col-resize transition-colors hover:bg-accent/35 focus-visible:bg-accent/50 active:bg-accent/50"
+          className="absolute -right-1 top-0 z-20 h-full w-2 touch-none cursor-col-resize transition-colors hover:bg-accent/35 focus-visible:bg-accent/50 active:bg-accent/50 data-[resizing]:after:fixed data-[resizing]:after:inset-0"
         />
       )}
       {editorDirty && <p className="px-3 py-2 text-xs text-warning">{t('请先保存或放弃当前修改')}</p>}
@@ -495,7 +501,7 @@ export const ProjectTreeDrawer: React.FC<ProjectTreeDrawerProps> = React.memo(({
       )}
 
       </div>
-      {maximized && (editorPath ? <FilePreviewPanel embedded onSendPrompt={onSendPrompt} workflow={workflowOf?.(editorCwdRef.current)} reviewTargets={reviewTargetsFor?.(editorCwdRef.current)} minimap={minimap} language={language} cwd={editorCwdRef.current} filePath={editorPath} line={editorLine} onNavigate={(path, line) => { if (!editorDirty) { setEditorPath(path); setEditorLine(line); } }} onFileSaved={() => { void refreshTree(rootPath); }} width={600} onResize={() => {}} onClose={() => { setEditorDirty(false); setEditorPath(null); }} onDirtyChange={setEditorDirty} /> : <div className="flex min-w-0 flex-1 items-center justify-center text-ui text-fg-faint">{t('选择文件以预览或编辑')}</div>)}
+      {maximized && (editorPath ? <FilePreviewPanel embedded onSendPrompt={onSendPrompt} workflow={workflowOf?.(editorCwdRef.current)} reviewTargets={reviewTargetsFor?.(editorCwdRef.current)} minimap={minimap} previewBackgroundColor={previewBackgroundColor} language={language} cwd={editorCwdRef.current} filePath={editorPath} line={editorLine} onNavigate={(path, line) => { if (!editorDirty) { setEditorPath(path); setEditorLine(line); } }} onFileSaved={() => { void refreshTree(rootPath); }} width={600} onResize={() => {}} onClose={() => { setEditorDirty(false); setEditorPath(null); }} onDirtyChange={setEditorDirty} /> : <div className="flex min-w-0 flex-1 items-center justify-center text-ui text-fg-faint">{t('选择文件以预览或编辑')}</div>)}
       </div>
       {/* 右键菜单 */}
       {contextMenu && (

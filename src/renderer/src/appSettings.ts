@@ -8,6 +8,7 @@ import { sanitizeAccounts } from './accounts';
 import { sanitizeCustomClis } from './customClis';
 import { sanitizeMusicStreams } from './musicStreams';
 import { isLanguage, systemLanguage } from './i18n';
+import { isPreviewBackgroundColor } from './previewColors';
 import { DEFAULT_GREETING_MESSAGES, DEFAULT_WORK_END_TIME, DEFAULT_WORK_START_TIME, normalizeTimeString, sanitizeGreetingMessages } from './workGreeting';
 
 /** 设置的默认值与读取校验：纯逻辑，不依赖 React */
@@ -44,6 +45,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   terminalSmoothScroll: false,
   terminalLinkClick: false,
   previewMinimap: true,
+  previewBackgroundColor: '',
   musicDirectory: '',
   musicPlayerVisible: false,
   musicStreams: [],
@@ -79,6 +81,7 @@ export function loadSavedSettings(): AppSettings {
         workspaceBackgroundImage: typeof saved?.workspaceBackgroundImage === 'string' ? saved.workspaceBackgroundImage : '',
         workspaceBackgroundOpacity: clampBackgroundOpacity(saved?.workspaceBackgroundOpacity, DEFAULT_SETTINGS.workspaceBackgroundOpacity),
         workspaceBackgroundBlur: clampBackgroundBlur(saved?.workspaceBackgroundBlur, DEFAULT_SETTINGS.workspaceBackgroundBlur),
+        previewBackgroundColor: isPreviewBackgroundColor(saved?.previewBackgroundColor) ? saved.previewBackgroundColor : '',
         workStartTime: normalizeTimeString(saved?.workStartTime, DEFAULT_WORK_START_TIME),
         workEndTime: normalizeTimeString(saved?.workEndTime, DEFAULT_WORK_END_TIME),
         greetingMessages: sanitizeGreetingMessages(saved?.greetingMessages),

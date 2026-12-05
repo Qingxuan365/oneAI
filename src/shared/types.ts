@@ -19,6 +19,7 @@ export interface HistoryEntry {
   cliId: HistoryCliId;
   title: string;
   cwd: string;
+  cwdMissing?: boolean;      // 已确认工作目录不存在或不是目录
   updatedAt: number;
   command: string;           // 恢复该会话的完整启动命令
   accountId?: string;        // 非默认账号时携带账号配置 id；默认账号缺省

@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>本地网络检查</title>
+<style>body{margin:0;background:#f2f5f7;color:#20313d;font:16px/1.7 system-ui,sans-serif}main{max-width:1000px;margin:50px auto;padding:0 24px}h1{font-size:34px;margin-bottom:8px}button{background:#17675c;color:white;border:0;border-radius:8px;padding:12px 20px;cursor:pointer;margin:6px}button:disabled{opacity:.5}article{background:white;border:1px solid #dce4e8;padding:22px;margin:14px 0;border-radius:12px}pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px}small,p{color:#526471}.tag{color:#17675c}h2{font-size:19px}footer{margin:30px 0}</style>
+<main><span class="tag">LOCAL NETWORK CHECK</span><h1>看清连接，再判断问题。</h1><p>检查当前浏览器网络与本地 Claude 配置。结果不代表账号安全等级；中文语言和时区不会扣分。</p><p>点击开始后，会向 ipify、ipip.net、ip-api、Cloudflare、Google STUN 及 Anthropic 发送探测请求，对方可看到该请求的出口 IP。报告留在当前页面。</p><button id="run">开始检测</button><button id="export" disabled>导出脱敏报告</button><span id="status">尚未检测</span><section id="results"></section><footer>关闭窗口即可退出。探针来自应用内 WebView，不代表 Chrome 或 Claude CLI 的实际路径。</footer></main>
+<script>
+const token='__TOKEN__';let report=[];
+const mask=s=>String(s).replace(/\b(?:\d{1,3}\.){3}\d{1,3}\b/g,'[IPv4 已隐藏]').replace(/(?:[a-f\d]{0,4}:){2,}[a-f\d:.]*/gi,'[IPv6 已隐藏]');
+function show(title,data){
+ report.push({title,data});
+ const card=document.createElement('article'),h=document.createElement('h2'),badge=document.createElement('span'),body=document.createElement('div');
+ const names={'https://claude.ai/favicon.ico':'Claude 网页连接','https://api.anthropic.com/':'Claude API 连接','https://platform.claude.com/favicon.ico':'Claude 控制台连接','https://www.baidu.com/favicon.ico':'国内网站连接'};
+ h.textContent=names[title]||title;
+ const failed=!!data.error||data.status==='未完成';
+ badge.textContent=failed?'未完成':data.status||'已取得结果';badge.style.cssText=`display:inline-block;padding:3px 10px;border-radius:6px;background:${failed?'#fff0db':'#e8f5ef'};color:${failed?'#8a5613':'#17675c'};font-size:13px`;
+ const row=(label,value)=>{if(value===undefined||value===null||value==='')return;const line=document.createElement('p'),strong=document.createElement('strong');strong.textContent=label+'：';line.append(strong,document.createTextNode(mask(value)));body.append(line);};
+ row('说明',data.error||data.reason);
+ row('出口地址',data.ip||data.data?.ip);
+ row('出口位置',data.data?.location?.join(' · '));
+ if(data.elapsedMs!==undefined)row('请求耗时',data.elapsedMs+' 毫秒');
+ if(data.dns){row('DNS 地址',data.dns.ip);row('DNS 位置',data.dns.geo);}
+ if(data.edns){row('EDNS 地址',data.edns.ip);row('EDNS 位置',data.edns.geo);}
+ if(data.candidates)row('候选地址',data.candidates.length?data.candidates.join('、'):'本次未取得');
+ if(data.settings){const labels={CLAUDE_CODE_PROXY_RESOLVES_HOSTS:'代理负责 DNS 解析',DISABLE_TELEMETRY:'关闭遥测',CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC:'关闭非必要后台流量'};for(const [key,value] of Object.entries(data.settings)){const v=typeof value==='object'?value.file:value;row(labels[key]||key,v==='1'?'已开启':v);} }
+ if(data.proxyConfigured){const enabled=Object.entries(data.proxyConfigured).filter(([,v])=>v).map(([k])=>k);row('代理变量',enabled.length?'已配置（'+enabled.join('、')+'）':'未发现；系统代理需另外核对');}
+ row('语言',data.language);row('时区',data.timezone);
+ row('检测范围',data.scope);row('如何理解',data.note);
+ card.append(h,badge,body);document.querySelector('#results').append(card);
+}
+async function json(url,local=false){if(local&&window.ipc)return new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(Error('timeout')),7000);window.resolveConfig=value=>{clearTimeout(timer);resolve(value)};window.ipc.postMessage('config');});const r=await fetch(url,{cache:'no-store',credentials:'omit',signal:AbortSignal.timeout(7000),headers:local?{'X-Local-Token':token}:{}});if(!r.ok)throw Error(`HTTP ${r.status}`);return r.json();}
+async function probe(title,fn){try{show(title,await fn());}catch(e){show(title,{status:'未完成',reason:e.name==='TimeoutError'?'请求超时':'请求失败、跨域限制或服务不可用；不能判定安全'});}}
+async function rtc(){return new Promise(resolve=>{if(!window.RTCPeerConnection)return resolve({status:'浏览器不支持'});let ips=new Set();const p=new RTCPeerConnection({iceServers:[{urls:'stun:stun.cloudflare.com:3478'},{urls:'stun:stun.l.google.com:19302'}]});let done=false;const finish=()=>{if(done)return;done=true;clearTimeout(timer);p.close();resolve({status:ips.size?'取得候选地址；地址差异需结合路由核对':'未取得候选地址，不能判定无泄露',candidates:[...ips]});};const timer=setTimeout(finish,6000);p.onicecandidate=e=>{if(e.candidate)ips.add(e.candidate.address||e.candidate.candidate.split(' ')[4]);else finish();};p.createDataChannel('probe');p.createOffer().then(o=>p.setLocalDescription(o)).catch(finish);});}
+document.querySelector('#run').onclick=async()=>{const button=document.querySelector('#run');button.disabled=true;document.querySelector('#export').disabled=true;report=[];document.querySelector('#results').replaceChildren();document.querySelector('#status').textContent='正在检测…';
+await Promise.allSettled([
+probe('Claude 本地配置',()=>json('/config',true)),
+probe('IPv4 出口',async()=>({...(await json('https://api4.ipify.org?format=json')),note:'IPv4 与 IPv6 地址天然不同，不据此判定泄露'})),
+probe('IPv6 出口',()=>json('https://api6.ipify.org?format=json')),
+probe('国内探测路径',async()=>({...(await json('https://myip.ipip.net/json')),note:'与其他出口不同说明路径不同，不能证明 Claude 绕过代理'})),
+probe('DNS 观察',async()=>({...(await json('https://edns.ip-api.com/json')),note:'仅代表此探针观察；DNS 国家不同不直接等于泄露'})),
+probe('WebRTC 候选地址',rtc),
+...['https://claude.ai/favicon.ico','https://api.anthropic.com/','https://platform.claude.com/favicon.ico','https://www.baidu.com/favicon.ico'].map(url=>probe(url,async()=>{const start=performance.now();await fetch(url,{mode:'no-cors',credentials:'omit',cache:'no-store',signal:AbortSignal.timeout(7000)});return{status:'浏览器请求完成',elapsedMs:Math.round(performance.now()-start),note:'跨域响应不可读；未验证 HTTP 成功、登录或模型调用。耗时不是纯网络 RTT。'};}))]);
+show('浏览器环境',{language:navigator.language,timezone:Intl.DateTimeFormat().resolvedOptions().timeZone,note:'仅展示，不用于推断账号风险'});button.disabled=false;document.querySelector('#export').disabled=false;document.querySelector('#status').textContent='检测结束；失败项可重新检测';};
+document.querySelector('#export').onclick=()=>{const data=mask(JSON.stringify({at:new Date().toISOString(),report},null,2));if(window.ipc){window.ipc.postMessage('export:'+data);return;}const blob=new Blob([data],{type:'application/json'});const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='network-report.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
+</script></html>

@@ -1,4 +1,4 @@
-import { useCallback, useRef } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import { usePersistentState } from './usePersistentState';
 import { clampTreePaneWidth, TREE_PANE_DEFAULT_WIDTH, TREE_PANE_MAX_WIDTH, TREE_PANE_MIN_WIDTH } from '../projectTreeModel';
 
@@ -11,26 +11,54 @@ export function useTreePaneResize() {
     return raw !== null && Number.isFinite(value) ? Math.max(TREE_PANE_MIN_WIDTH, Math.min(TREE_PANE_MAX_WIDTH, value)) : TREE_PANE_DEFAULT_WIDTH;
   });
   const paneRef = useRef<HTMLDivElement>(null);
+  const dragRef = useRef<{ handle: HTMLDivElement; pointerId: number; x: number; width: number; container: number } | null>(null);
   const containerWidth = () => paneRef.current?.parentElement?.getBoundingClientRect().width ?? window.innerWidth;
 
-  const startResize = useCallback((event: React.MouseEvent) => {
-    if (event.button !== 0) return;
-    event.preventDefault();
-    const startX = event.clientX;
-    const startWidth = paneRef.current?.getBoundingClientRect().width ?? width;
-    const container = containerWidth();
-    const onMove = (e: MouseEvent) => setWidth(clampTreePaneWidth(startWidth + e.clientX - startX, container));
-    const stop = () => {
-      window.removeEventListener('mousemove', onMove);
-      window.removeEventListener('mouseup', stop);
-      window.removeEventListener('blur', stop);
-      document.body.style.cursor = '';
+  const stopResize = useCallback(() => {
+    const drag = dragRef.current;
+    if (!drag) return;
+    dragRef.current = null;
+    delete drag.handle.dataset.resizing;
+    if (drag.handle.hasPointerCapture(drag.pointerId)) drag.handle.releasePointerCapture(drag.pointerId);
+  }, []);
+
+  useEffect(() => {
+    window.addEventListener('blur', stopResize);
+    return () => {
+      window.removeEventListener('blur', stopResize);
+      stopResize();
     };
-    document.body.style.cursor = 'col-resize';
-    window.addEventListener('mousemove', onMove);
-    window.addEventListener('mouseup', stop);
-    window.addEventListener('blur', stop);
-  }, [setWidth, width]);
+  }, [stopResize]);
+
+  const startResize = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
+    if (!event.isPrimary || event.button !== 0) return;
+    event.preventDefault();
+    stopResize();
+    // 跨入 iframe 时 Chromium 可能先把输入交给子页面。拖动层让命中始终留在当前页面。
+    event.currentTarget.dataset.resizing = '';
+    event.currentTarget.setPointerCapture(event.pointerId);
+    dragRef.current = {
+      handle: event.currentTarget,
+      pointerId: event.pointerId,
+      x: event.clientX,
+      width: paneRef.current?.getBoundingClientRect().width ?? width,
+      container: containerWidth(),
+    };
+  }, [stopResize, width]);
+
+  const moveResize = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
+    const drag = dragRef.current;
+    if (!drag || event.pointerId !== drag.pointerId) return;
+    if (!(event.buttons & 1)) {
+      stopResize();
+      return;
+    }
+    setWidth(clampTreePaneWidth(drag.width + event.clientX - drag.x, drag.container));
+  }, [setWidth, stopResize]);
+
+  const endResize = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
+    if (dragRef.current?.pointerId === event.pointerId) stopResize();
+  }, [stopResize]);
 
   const resetWidth = useCallback(() => setWidth(TREE_PANE_DEFAULT_WIDTH), [setWidth]);
 
@@ -46,5 +74,5 @@ export function useTreePaneResize() {
     }
   }, [resetWidth, setWidth, width]);
 
-  return { width, paneRef, startResize, resetWidth, onResizeKeyDown };
+  return { width, paneRef, startResize, moveResize, endResize, resetWidth, onResizeKeyDown };
 }

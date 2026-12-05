@@ -174,7 +174,7 @@ ${folder.isExpanded ? t('折叠 {name}', { name }) : t('展开 {name}', { name }
           <button
             type="button"
             onClick={() => ctx.onOpenProjectScripts?.(folder.path)}
-            className="icon-btn h-7 w-6 rounded-lg enabled:hover:text-accent"
+            className="icon-btn h-7 w-6 rounded-lg opacity-0 transition-opacity focus-visible:opacity-100 group-hover:opacity-100 enabled:hover:text-accent"
             title={t('项目脚本')}
             aria-label={t('项目脚本')}
           >

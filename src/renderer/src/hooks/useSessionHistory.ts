@@ -10,6 +10,7 @@ export function sameHistoryEntries(a: HistoryEntry[], b: HistoryEntry[]): boolea
       && item.updatedAt === other.updatedAt
       && item.title === other.title
       && item.cwd === other.cwd
+      && item.cwdMissing === other.cwdMissing
       && item.command === other.command
       && item.accountId === other.accountId
       && item.accountName === other.accountName;

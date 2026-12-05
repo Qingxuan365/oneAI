@@ -23,6 +23,17 @@ const GLASS_MATERIALS: { id: AppSettings['glassMaterial']; name: string; desc: s
   { id: 'solid', name: T('纯实色'), desc: T('关闭模糊与透明，高对比省资源') },
 ];
 
+const PREVIEW_BACKGROUNDS = [
+  { color: '', name: T('跟随主题') },
+  { color: '#ffffff', name: T('纸白') },
+  { color: '#f5f5f0', name: T('暖米白') },
+  { color: '#e8ebef', name: T('浅灰') },
+  { color: '#e7f0fa', name: T('雾蓝') },
+  { color: '#e7f2e7', name: T('浅绿') },
+  { color: '#24262b', name: T('炭灰') },
+  { color: '#18263b', name: T('深蓝') },
+];
+
 const RAIN_PRESETS: { value: number; label: string }[] = [
   { value: 0, label: T('已关闭') },
   { value: 25, label: T('细雨') },
@@ -43,6 +54,10 @@ const SNOW_PRESETS: { value: number; label: string }[] = [
 /** 设置 → 外观：语言、主题、界面缩放、玻璃材质、背景与天气氛围 */
 export function AppearanceTab({ settings, update, appearance }: SettingsTabProps & { appearance: AppearanceControls }) {
   const { lastRainIntensity, lastSnowIntensity, bgError, setBgError, bgSelecting, rainIntensity, snowIntensity, bgPreset, bgOpacity, bgBlur, setRainIntensity, setSnowIntensity, handleSelectBackgroundImage } = appearance;
+  const previewColor = (settings.previewBackgroundColor ?? '').toLowerCase();
+  const previewBackgrounds = PREVIEW_BACKGROUNDS.some(({ color }) => color === previewColor)
+    ? PREVIEW_BACKGROUNDS
+    : [...PREVIEW_BACKGROUNDS, { color: previewColor, name: t('已保存的颜色') }];
   return (
     <>
       <Section title={t('语言')} hint="Language">
@@ -90,6 +105,30 @@ export function AppearanceTab({ settings, update, appearance }: SettingsTabProps
             </div>
           </React.Fragment>
         ))}
+      </Section>
+
+      <Section title={t('文件预览背景色')}>
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4" role="group" aria-label={t('文件预览背景色')}>
+          {previewBackgrounds.map(({ color, name }) => {
+            const active = previewColor === color;
+            return (
+              <button
+                key={color}
+                type="button"
+                aria-pressed={active}
+                onClick={() => update({ previewBackgroundColor: color })}
+                className={`flex items-center justify-center gap-2 px-2 py-2 ${optionClass(active)}`}
+              >
+                <span
+                  aria-hidden="true"
+                  className="h-3.5 w-3.5 shrink-0 rounded-full border border-line-strong bg-canvas"
+                  style={color ? { backgroundColor: color } : undefined}
+                />
+                <span className="min-w-0 leading-tight">{t(name)}</span>
+              </button>
+            );
+          })}
+        </div>
       </Section>
 
       <Section title={t('玻璃材质')} hint={t('调节导航栏、弹窗与卡片的液态玻璃通透度')}>

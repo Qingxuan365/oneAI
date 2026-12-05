@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import { MarkdownPreview } from './MarkdownPreview';
+import type { getPreviewColors } from '../previewColors';
 import { t } from '../i18n';
 
 interface Props {
@@ -9,6 +10,7 @@ interface Props {
   disabled: boolean;
   name: string;
   baseUrl?: string;
+  previewColors?: ReturnType<typeof getPreviewColors>;
 }
 
 function synchronize(source: Element, target: Element) {
@@ -18,7 +20,7 @@ function synchronize(source: Element, target: Element) {
   target.scrollTop = source.scrollTop / sourceRange * targetRange;
 }
 
-export function SideBySideEditor({ content, onChange, textareaRef, disabled, name, baseUrl }: Props) {
+export function SideBySideEditor({ content, onChange, textareaRef, disabled, name, baseUrl, previewColors }: Props) {
   const [preview, setPreview] = useState(content);
   const previewRef = useRef<Element | null>(null);
   const unsubscribe = useRef<(() => void) | null>(null);
@@ -53,7 +55,7 @@ export function SideBySideEditor({ content, onChange, textareaRef, disabled, nam
       onScroll={(event) => { if (previewRef.current) updateScroll(event.currentTarget, previewRef.current); }}
       className="preview-code-size h-full min-w-0 resize-none bg-transparent p-3 font-mono leading-relaxed text-fg outline-none" />
     <div className="min-h-0 min-w-0">
-      <MarkdownPreview source={preview} name={name} baseUrl={baseUrl} onFrameLoad={connect} />
+      <MarkdownPreview source={preview} name={name} baseUrl={baseUrl} previewColors={previewColors} onFrameLoad={connect} />
     </div>
   </div>;
 }

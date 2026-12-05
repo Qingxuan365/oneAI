@@ -68,6 +68,7 @@ export interface SidebarProps {
   onToggleAllFolders?: (expand: boolean) => void;
   onClearStoppedTasks?: (folderPath: string) => void;
   onPinRecentFolder?: (folderPath: string) => void;
+  onRemoveRecentFolder?: (folderPath: string) => void;
   onAddFolder: () => void;
   onOpenDashboard?: () => void;
   onOpenHome?: () => void;
@@ -155,6 +156,7 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
   onToggleAllFolders,
   onClearStoppedTasks,
   onPinRecentFolder,
+  onRemoveRecentFolder,
   onAddFolder,
   onOpenDashboard,
   onOpenHome,
@@ -282,6 +284,7 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
       onClearStoppedTasks={onClearStoppedTasks}
       onRemoveFolder={onRemoveFolder}
       onPinRecentFolder={onPinRecentFolder}
+      onRemoveRecentFolder={onRemoveRecentFolder}
       onReviewTask={onReviewTask}
       onHandoffTask={onHandoffTask}
       onOpenPromptHistory={onOpenPromptHistory}

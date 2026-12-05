@@ -752,5 +752,19 @@ export async function listSessionHistory(accounts: HistoryAccountRef[] = []): Pr
     listAgySessions(),
     listOpencodeSessions(),
   ]);
-  return all.flat().sort((a, b) => b.updatedAt - a.updatedAt);
+  const entries = all.flat().sort((a, b) => b.updatedAt - a.updatedAt);
+  const missingByPath = new Map<string, Promise<boolean>>();
+  return Promise.all(entries.map(async (entry) => {
+    if (!path.isAbsolute(entry.cwd)) return entry;
+    const key = normalizePathKey(entry.cwd);
+    let missing = missingByPath.get(key);
+    if (!missing) {
+      missing = fs.promises.stat(entry.cwd).then(
+        (stat) => !stat.isDirectory(),
+        (error: NodeJS.ErrnoException) => error.code === 'ENOENT' || error.code === 'ENOTDIR',
+      );
+      missingByPath.set(key, missing);
+    }
+    return await missing ? { ...entry, cwdMissing: true } : entry;
+  }));
 }

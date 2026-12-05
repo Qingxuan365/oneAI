@@ -263,7 +263,7 @@ export const historySessionKey = (cliId: string, accountId: string | undefined, 
 export function groupRecent(history: HistoryEntry[], excludeKeys: ReadonlySet<string>, folderLimit = 8, perFolder = 5): RecentFolder[] {
   const byFolder = new Map<string, HistoryEntry[]>();
   for (const entry of history) {
-    if (!entry.cwd) continue;
+    if (!entry.cwd || entry.cwdMissing) continue;
     const key = folderKey(entry.cwd);
     if (excludeKeys.has(key)) continue;
     byFolder.set(key, [...(byFolder.get(key) ?? []), entry]);

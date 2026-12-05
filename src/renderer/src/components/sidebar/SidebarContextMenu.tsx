@@ -13,7 +13,7 @@ import { orderHandoffClis, orderReviewClis, prefetchedReviewStatus } from '../..
 import { CustomReviewModal } from './CustomReviewModal';
 import { FolderWorkflowItems } from './FolderWorkflowItems';
 
-type MenuCallbacks = Pick<SidebarProps, 'onNewTask' | 'onCustomNewTask' | 'onToggleCliPin' | 'onOpenFolder' | 'onClearStoppedTasks' | 'onRemoveFolder' | 'onPinRecentFolder' | 'onReviewTask' | 'onHandoffTask' | 'onOpenPromptHistory' | 'canOpenPromptHistory' | 'onRestartTask' | 'onCloseTask' | 'onWorktreeAction' | 'onRenameTask' | 'onToggleFolderPin' | 'workflowOf' | 'onSetFolderWorkflow'>;
+type MenuCallbacks = Pick<SidebarProps, 'onNewTask' | 'onCustomNewTask' | 'onToggleCliPin' | 'onOpenFolder' | 'onClearStoppedTasks' | 'onRemoveFolder' | 'onPinRecentFolder' | 'onRemoveRecentFolder' | 'onReviewTask' | 'onHandoffTask' | 'onOpenPromptHistory' | 'canOpenPromptHistory' | 'onRestartTask' | 'onCloseTask' | 'onWorktreeAction' | 'onRenameTask' | 'onToggleFolderPin' | 'workflowOf' | 'onSetFolderWorkflow'>;
 
 interface SidebarContextMenuProps extends MenuCallbacks {
   menuCtl: SidebarMenuController;
@@ -34,6 +34,7 @@ interface SidebarContextMenuProps extends MenuCallbacks {
 /** 侧栏右键菜单：新建任务（CLI 轮盘）、文件夹、最近任务文件夹与任务行四种，任务菜单带一键审核 / 交接子菜单 */
 export function SidebarContextMenu(props: SidebarContextMenuProps) {
   const { folders, tasks, isCollapsed, accounts, newTaskClis, folderPlusClis, pinnedCliSet, gitBranches, tasksOf, setEditing, onNewTask, onCustomNewTask, onToggleCliPin, onOpenFolder, onClearStoppedTasks, onRemoveFolder, onPinRecentFolder, onReviewTask, onHandoffTask, onOpenPromptHistory, canOpenPromptHistory, onRestartTask, onCloseTask, onWorktreeAction, onRenameTask, onToggleFolderPin, workflowOf, onSetFolderWorkflow } = props;
+  const { onRemoveRecentFolder } = props;
   const { menu, setMenu, menuRef, menuGhostRef, menuPos, taskSubmenu, setTaskSubmenu, reviewTriggerRef, handoffTriggerRef, taskSubmenuPanelRef, taskSubmenuGhostRef, taskSubmenuPos } = props.menuCtl;
   const menuTask = menu?.taskId ? tasks.find((task) => task.id === menu.taskId) : undefined;
   const menuSessionId = menuTask ? (props.summaries[menuTask.id]?.sessionId ?? menuTask.historyId) : undefined;
@@ -248,9 +249,9 @@ export function SidebarContextMenu(props: SidebarContextMenuProps) {
             </button>
           )}
           {onRemoveFolder && (
-            <button type="button" role="menuitem" className={`${menuItemClass} ctx-menu-item-danger text-danger`}
+            <button type="button" role="menuitem" className={menuItemClass}
               onClick={() => { setMenu(null); onRemoveFolder(menu.folderPath!); }}>
-              <X size={13} />{t('从侧栏移除文件夹')}
+              <X size={13} />{t('移除项目')}
             </button>
           )}
         </>
@@ -273,6 +274,12 @@ export function SidebarContextMenu(props: SidebarContextMenuProps) {
             onClick={() => { void window.electronAPI?.writeClipboardText?.(menu.folderPath!); setMenu(null); }}>
             <Copy size={13} />{t('复制路径')}
           </button>
+          {onRemoveRecentFolder && (
+            <button type="button" role="menuitem" className={menuItemClass}
+              onClick={() => { setMenu(null); onRemoveRecentFolder(menu.folderPath!); }}>
+              <X size={13} />{t('移除项目')}
+            </button>
+          )}
         </>
       )}
       {menu.kind === 'task' && menuTask && (

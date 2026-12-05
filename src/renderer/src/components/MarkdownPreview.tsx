@@ -3,6 +3,7 @@ import { Marked } from 'marked';
 import hljs from 'highlight.js/lib/common';
 import { t } from '../i18n';
 import { useMarkdownOutlineSpy } from '../hooks/useMarkdownOutlineSpy';
+import type { getPreviewColors } from '../previewColors';
 
 const MAX_HIGHLIGHT_BLOCK_CHARS = 100_000;
 
@@ -59,7 +60,7 @@ function buildOutline(doc: Document): string {
  * - 标题自动生成 id，目录里的 #锚点 可以用
  * 页面放在不允许脚本的沙箱 iframe 里，Markdown 里夹带的 <script>、事件属性都不会执行。
  */
-export function renderMarkdownDocument(source: string, baseUrl: string | undefined, theme: string): string {
+export function renderMarkdownDocument(source: string, baseUrl: string | undefined, theme: string, previewColors?: ReturnType<typeof getPreviewColors>): string {
   const raw = marked.parse(source, { async: false }) as string;
   const doc = new DOMParser().parseFromString(`<!doctype html><html><head></head><body>${raw}</body></html>`, 'text/html');
   const resolve = (value: string | null): string | null => {
@@ -89,9 +90,10 @@ export function renderMarkdownDocument(source: string, baseUrl: string | undefin
   }
   const outline = buildOutline(doc);
   const style = getComputedStyle(document.documentElement);
-  const color = (name: string) => `rgb(${style.getPropertyValue(name).trim() || '128 128 128'})`;
+  const color = (name: keyof NonNullable<typeof previewColors>['tokens']) =>
+    `rgb(${previewColors?.tokens[name] ?? (style.getPropertyValue(name).trim() || '128 128 128')})`;
   const css = `
-    :root { color-scheme: ${theme}; }
+    :root { color-scheme: ${previewColors?.scheme ?? theme}; }
     html, body { margin: 0; background: transparent; }
     body { padding: 20px 28px 48px; color: ${color('--color-fg')}; font: 14px/1.7 system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif; word-wrap: break-word; }
     h1, h2, h3, h4, h5, h6 { scroll-margin-top: 16px; }
@@ -140,6 +142,7 @@ interface MarkdownPreviewProps {
   source: string;
   baseUrl?: string;
   name: string;
+  previewColors?: ReturnType<typeof getPreviewColors>;
   onFrameLoad?: (frame: HTMLIFrameElement) => void;
 }
 
@@ -155,12 +158,12 @@ export function useThemeKey(): string {
   return key;
 }
 
-export const MarkdownPreview: React.FC<MarkdownPreviewProps> = ({ source, baseUrl, name, onFrameLoad }) => {
+export const MarkdownPreview: React.FC<MarkdownPreviewProps> = ({ source, baseUrl, name, previewColors, onFrameLoad }) => {
   const themeKey = useThemeKey();
   const frameRef = useRef<HTMLIFrameElement>(null);
   const html = useMemo(() => {
-    try { return renderMarkdownDocument(source, baseUrl, themeKey.endsWith('|light') ? 'light' : 'dark'); } catch { return null; }
-  }, [source, baseUrl, themeKey]);
+    try { return renderMarkdownDocument(source, baseUrl, themeKey.endsWith('|light') ? 'light' : 'dark', previewColors); } catch { return null; }
+  }, [source, baseUrl, themeKey, previewColors]);
   useMarkdownOutlineSpy(frameRef, html);
   if (html === null) return <p role="alert" className="p-4 text-ui text-fg-subtle">{t('这个文件无法预览：渲染时出错。')}</p>;
   return (

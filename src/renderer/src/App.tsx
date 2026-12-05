@@ -360,10 +360,23 @@ export const App: React.FC = () => {
 
   // 历史会话：「最近任务」由它按文件夹归类
   const { history, applyHistoryEntries } = useSessionHistory(settings.accounts, settings.language);
+  const [removedRecentProjects, setRemovedRecentProjects] = usePersistentState<string[]>(
+    'oneai_removed_recent_projects',
+    (raw) => {
+      const saved: unknown = JSON.parse(raw ?? '[]');
+      return Array.isArray(saved) ? saved.filter((key): key is string => typeof key === 'string') : [];
+    },
+    JSON.stringify,
+  );
+  const handleRemoveRecentFolder = useCallback((folderPath: string) => {
+    const key = folderKey(folderPath);
+    setRemovedRecentProjects((prev) => prev.includes(key) ? prev : [...prev, key]);
+  }, [setRemovedRecentProjects]);
   const recentFolders = useMemo(() => {
     const cliIds = new Set(visibleClis.map((cli) => cli.id));
-    return groupRecent(history.filter((entry) => cliIds.has(entry.cliId)), new Set(folders.map((folder) => folderKey(folder.path))));
-  }, [history, visibleClis, folders]);
+    const excluded = new Set([...removedRecentProjects, ...folders.map((folder) => folderKey(folder.path))]);
+    return groupRecent(history.filter((entry) => cliIds.has(entry.cliId)), excluded);
+  }, [history, visibleClis, folders, removedRecentProjects]);
 
   // Git 分支徽标：当前项目目录、当前任务实际目录、侧栏文件夹与最近任务的文件夹
   const { gitBranches, applyGitBranch, refreshGitBranches } = useGitBranches([workspacePath, activeTaskCwd, ...folders.map((folder) => folder.path), ...recentFolders.map((recent) => recent.path)]);
@@ -637,19 +650,8 @@ export const App: React.FC = () => {
   }, [notify]);
 
   // 从侧栏移除文件夹：结束该文件夹里的全部终端并删除这些任务，历史会话不受影响
-  const handleRemoveFolder = useCallback(async (folderPath: string) => {
+  const handleRemoveFolder = useCallback((folderPath: string) => {
     const doomed = tasksInFolder(tasksRef.current, folderPath);
-    const alive = doomed.filter((task) => isTaskAlive(task.status)).length;
-    const worktreeCount = doomed.filter((task) => task.worktree).length;
-    const worktreeNote = worktreeCount > 0 ? t('其中 {n} 个任务关联独立工作树，移除后工作树目录与分支会保留在磁盘上。', { n: worktreeCount }) : '';
-    if (!await askConfirm({
-      title: t('从侧栏移除文件夹'),
-      message: doomed.length === 0
-        ? t('把“{name}”从侧栏移除？', { name: folderName(folderPath) })
-        : `${t('“{name}”里的 {n} 个任务会被移除{alive}。文件夹本身和 CLI 的历史会话不受影响。', { name: folderName(folderPath), n: doomed.length, alive: alive > 0 ? t('，其中 {n} 个终端进程会被终止', { n: alive }) : '' })}${worktreeNote}`,
-      confirmLabel: t('移除'),
-      danger: true,
-    })) return;
     const doomedIds = new Set(doomed.map((task) => task.id));
     doomed.forEach((task) => window.electronAPI?.killSession(task.id));
     const remaining = orderedTasks(foldersRef.current, visibleTasksRef.current).filter((task) => !doomedIds.has(task.id));
@@ -660,7 +662,7 @@ export const App: React.FC = () => {
       setActiveTaskId(next?.id ?? null);
       if (next) setFolders((prev) => ensureFolder(prev, taskFolder(next), true));
     }
-  }, [askConfirm]);
+  }, []);
 
   // 创建子任务
   const handleCreateTask = useCallback(async (groupId: string, title: string, command: string, cwd: string, historyId?: string, accountId?: string, useWorktree = false, folderOverride?: string, inheritWorktree?: TaskWorktree): Promise<{ success: boolean; taskId?: string; error?: string }> => {
@@ -1213,7 +1215,6 @@ export const App: React.FC = () => {
     });
   }, [notify]);
 
-  const handleRemoveFolderVoid = useCallback((dir: string) => { void handleRemoveFolder(dir); }, [handleRemoveFolder]);
   const handleAddFolderVoid = useCallback(() => { void handleAddFolder(); }, [handleAddFolder]);
   const handleOpenSearch = useCallback(() => terminalViewportRef.current?.openSearch(), []);
   const handleClearScreen = useCallback(() => terminalViewportRef.current?.clearActiveTerminal(), []);
@@ -1416,7 +1417,10 @@ export const App: React.FC = () => {
   const workspaceBranch = gitBranches[folderKey(workspacePath)];
   const emptyState = useMemo(() => {
     if (hasActiveTask) return undefined;
-    const recentForEmpty = [...history].filter((entry) => visibleClis.some((cli) => cli.id === entry.cliId)).sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 3);
+    const recentForEmpty = history
+      .filter((entry) => entry.cwd && !entry.cwdMissing && visibleClis.some((cli) => cli.id === entry.cliId))
+      .sort((a, b) => b.updatedAt - a.updatedAt)
+      .slice(0, 3);
     return (
       <HomeStart
         folderName={folderName(workspacePath)}
@@ -1491,6 +1495,7 @@ ${entry.cwd}`,
         onToggleAllFolders={handleToggleAllFolders}
         onClearStoppedTasks={handleClearStoppedTasks}
         onPinRecentFolder={handlePinRecentFolder}
+        onRemoveRecentFolder={handleRemoveRecentFolder}
         clis={visibleClis}
         pinnedCliIds={settings.pinnedCliIds}
         onToggleCliPin={handleToggleCliPin}
@@ -1532,7 +1537,7 @@ ${entry.cwd}`,
         onReorderTask={reorderTask}
         onRestartTask={handleRestartTask}
         onOpenFolder={handleOpenDirectory}
-        onRemoveFolder={handleRemoveFolderVoid}
+        onRemoveFolder={handleRemoveFolder}
         onResumeHistory={handleResumeHistoryVoid}
         onOpenHistory={handleOpenHistory}
         unreadTaskIds={unreadTaskIds}
@@ -1614,6 +1619,7 @@ ${entry.cwd}`,
                 reviewTargets={reviewTargetsFor(filePreview.cwd)}
                 openedAt={filePreview.openedAt}
                 minimap={settings.previewMinimap}
+                previewBackgroundColor={settings.previewBackgroundColor}
                 width={previewWidth}
                 onResize={setPreviewWidth}
                 onResetWidth={handleResetPreviewWidth}
@@ -1756,6 +1762,7 @@ ${entry.cwd}`,
         <Suspense fallback={null}>
           <ProjectTreeDrawer
             minimap={settings.previewMinimap}
+            previewBackgroundColor={settings.previewBackgroundColor}
             onDirtyChange={(dirty) => { fileTreeDirtyRef.current = dirty; }}
             isOpen={isFileTreeOpen}
             onClose={handleCloseFileTree}

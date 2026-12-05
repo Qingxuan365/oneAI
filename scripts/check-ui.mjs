@@ -1040,14 +1040,15 @@ app.whenReady().then(async () => {
       item('Claude Code').click(); await tick();
       check('choosing a CLI creates a task in that folder', window.events.includes('quick:D:/GitHub/OneAI:claude') && !document.querySelector('[role="menu"]'));
       rightClick(folderRows()[0].firstElementChild); await tick();
-      check('folder menu offers new task and folder actions', ['Codex', '自定义命令与目录', '在资源管理器中打开', '复制路径', '从侧栏移除文件夹'].every(t => menuText().includes(t)));
+      check('folder menu offers new task and folder actions', ['Codex', '自定义命令与目录', '在资源管理器中打开', '复制路径', '移除项目'].every(t => menuText().includes(t)));
       item('自定义').click(); await tick();
       check('folder menu opens custom create for that folder', window.events.includes('custom:D:/GitHub/OneAI') && !document.querySelector('[role="menu"]'));
       rightClick(folderRows()[0].firstElementChild); await tick();
       item('在资源管理器中打开').click(); await tick();
       check('folder menu opens the folder', window.events.includes('open:D:/GitHub/OneAI'));
       rightClick(folderRows()[1].firstElementChild); await tick();
-      item('从侧栏移除文件夹').click(); await tick();
+      check('folder removal uses the standard menu style', !item('移除项目').classList.contains('ctx-menu-item-danger'));
+      item('移除项目').click(); await tick();
       check('folder menu removes the clicked folder', window.events.includes('remove:D:/sports'));
       const placeholder = [...folderRows()[2].querySelectorAll('button')].find(b => b.textContent.trim() === '新建任务');
       check('an empty folder offers a create placeholder', Boolean(placeholder));
@@ -5118,6 +5119,65 @@ app.whenReady().then(async () => {
       check('the image grid can open the original in file preview', window.events.includes('grid-open:images/one.png'));
       return results;
     })()\`));
+    // Real Chromium input is needed here: synthetic DOM events bypass iframe hit testing.
+    const resizeStart = await win.webContents.executeJavaScript(\`
+      (async () => {
+        window.clearRoot();
+        localStorage.setItem('oneai_tree_pane_width', '320');
+        window.electronAPI.listDirectory = async (rootPath) => ({ ok: true, entries: [
+          { name: 'notes.md', fullPath: rootPath + '/notes.md', relPath: 'notes.md', isDir: false },
+        ] });
+        window.electronAPI.readPreviewFile = async (_, file) => ({ kind: 'text', path: file, size: 24, content: '# Markdown preview' });
+        window.drawFileTree();
+        const waitFor = async (selector) => {
+          for (let i = 0; i < 50; i++) {
+            const element = document.querySelector(selector);
+            if (element) return element;
+            await new Promise(resolve => setTimeout(resolve, 20));
+          }
+          throw new Error('Missing resize fixture: ' + selector);
+        };
+        (await waitFor('[aria-label="最大化目录树"]')).click();
+        (await waitFor('[data-tree-path="notes.md"] button[role="treeitem"]')).click();
+        const frame = await waitFor('iframe[data-markdown-preview]');
+        const handle = await waitFor('[data-tree-pane-resizer]');
+        const x = Math.round(handle.getBoundingClientRect().left + 2);
+        const y = Math.ceil(frame.getBoundingClientRect().top + 80);
+        if (document.elementFromPoint(x, y) !== handle || document.elementFromPoint(x + 120, y) !== frame) {
+          throw new Error('Resize fixture did not place the pointer over the handle and preview');
+        }
+        return { x, y };
+      })()
+    \`);
+    const resizeMouse = (type, dx, button, buttons) => win.webContents.debugger.sendCommand('Input.dispatchMouseEvent', {
+      type, x: resizeStart.x + dx, y: resizeStart.y, button, buttons, clickCount: 1,
+    });
+    const treeWidth = () => win.webContents.executeJavaScript("document.querySelector('[data-tree-pane]').getBoundingClientRect().width");
+    const initialTreeWidth = await treeWidth();
+    await resizeMouse('mousePressed', 0, 'left', 1);
+    await resizeMouse('mouseMoved', 120, 'none', 1);
+    const expandedTreeWidth = await treeWidth();
+    result.push({ name: 'tree divider follows the pointer across the Markdown iframe', ok: expandedTreeWidth === initialTreeWidth + 120 });
+    await resizeMouse('mouseMoved', 240, 'none', 1);
+    result.push({ name: 'dragging beyond the project tree width cap stops at 500 px', ok: await treeWidth() === 500 });
+    await resizeMouse('mouseReleased', 240, 'left', 0);
+    await resizeMouse('mouseMoved', -40, 'none', 0);
+    const previewReceivesInput = await win.webContents.executeJavaScript(
+      'document.elementFromPoint(' + (resizeStart.x + 240) + ', ' + resizeStart.y + ')?.matches("iframe[data-markdown-preview]")',
+    );
+    result.push({ name: 'releasing over Markdown restores preview input and persists the new width', ok: previewReceivesInput && await treeWidth() === 500
+      && await win.webContents.executeJavaScript("localStorage.getItem('oneai_tree_pane_width')") === '500' });
+    const movedHandle = 500 - initialTreeWidth;
+    await resizeMouse('mousePressed', movedHandle, 'right', 2);
+    const dragActive = () => win.webContents.executeJavaScript("Boolean(document.querySelector('[data-tree-pane-resizer][data-resizing]'))");
+    result.push({ name: 'right-click does not start resizing', ok: !await dragActive() });
+    await resizeMouse('mouseReleased', movedHandle, 'right', 0);
+    await resizeMouse('mousePressed', movedHandle, 'left', 1);
+    const wasDragging = await dragActive();
+    await win.webContents.executeJavaScript("window.dispatchEvent(new Event('blur'))");
+    await resizeMouse('mouseMoved', 30, 'none', 1);
+    await resizeMouse('mouseReleased', 30, 'left', 0);
+    result.push({ name: 'losing window focus cancels resizing and removes the drag layer', ok: wasDragging && !await dragActive() && await treeWidth() === 500 });
     const uncaughtErrors = await win.webContents.executeJavaScript('window.uncaughtErrors');
     result.push({
       name: 'zero uncaught renderer errors across the entire UI check suite' + (uncaughtErrors.length ? ' [' + uncaughtErrors[0].split('\\n')[0] + ']' : ''),

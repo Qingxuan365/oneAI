@@ -7,6 +7,7 @@ import { MediaPreview } from './MediaPreview';
 import { ArchivePreview } from './ArchivePreview';
 import { PreviewErrorBoundary } from './PreviewErrorBoundary';
 import { MarkdownPreview } from './MarkdownPreview';
+import { getPreviewColors } from '../previewColors';
 import { DataTable } from './DataTable';
 import { DeckPreview, SheetPreview } from './OfficePreview';
 import { DocumentPreview } from './DocumentPreview';
@@ -50,6 +51,7 @@ interface FilePreviewPanelProps {
   openedAt?: number;
   /** 是否在右侧显示代码缩略图，由「设置 → 终端 → 文件预览」控制，默认显示 */
   minimap?: boolean;
+  previewBackgroundColor?: string;
   width: number;
   onResize: (width: number) => void;
   onResetWidth?: () => void;
@@ -184,7 +186,8 @@ function formatSize(size?: number): string {
 }
 
 /** 文件预览与 Markdown / TXT 源码编辑；保存校验由主进程执行。 */
-export const FilePreviewPanel: React.FC<FilePreviewPanelProps> = React.memo(({ cwd, filePath, line: requestedLine, onNavigate, openedAt, minimap = true, width, onResize, onResetWidth, onClose, embedded = false, onDirtyChange, onFileSaved, onSendPrompt, workflow, reviewTargets }) => {
+export const FilePreviewPanel: React.FC<FilePreviewPanelProps> = React.memo(({ cwd, filePath, line: requestedLine, onNavigate, openedAt, minimap = true, previewBackgroundColor = '', width, onResize, onResetWidth, onClose, embedded = false, onDirtyChange, onFileSaved, onSendPrompt, workflow, reviewTargets }) => {
+  const previewColors = useMemo(() => getPreviewColors(previewBackgroundColor), [previewBackgroundColor]);
   const [editing, setEditing] = useState(false);
   const [drafts, setDrafts] = useState<Record<string, { content: string; original: string }>>({});
   const [saving, setSaving] = useState(false);
@@ -456,7 +459,7 @@ export const FilePreviewPanel: React.FC<FilePreviewPanelProps> = React.memo(({ c
   if (comparing && result?.kind === 'text') {
     body = <WritingCompare key={draftKey} cwd={cwd} filePath={result.path || filePath} content={result.content} size={result.size} revision={reloadCount} />;
   } else if (showRendered && renderKind === 'markdown' && result?.kind === 'text') {
-    body = <MarkdownPreview key={reloadCount} source={draft?.content ?? result.content} baseUrl={pageUrl} name={name} />;
+    body = <MarkdownPreview key={reloadCount} source={draft?.content ?? result.content} baseUrl={pageUrl} name={name} previewColors={previewColors} />;
   } else if (showRendered && table) {
     const limits = [
       table.truncatedRows ? t('只显示前 {shown} 行。', { shown: MAX_TABLE_ROWS }) : '',
@@ -482,7 +485,7 @@ export const FilePreviewPanel: React.FC<FilePreviewPanelProps> = React.memo(({ c
       />
     );
   } else if (splitEditing && draft) {
-    body = <SideBySideEditor key={draftKey} textareaRef={textareaRef} disabled={saving} name={name} baseUrl={pageUrl}
+    body = <SideBySideEditor key={draftKey} textareaRef={textareaRef} disabled={saving} name={name} baseUrl={pageUrl} previewColors={previewColors}
       content={draft.content.replace(/\r\n/g, '\n')} onChange={changeDraft} />;
   } else if (editable && editing && draft) {
     body = <textarea ref={textareaRef} aria-label={t('编辑文件内容')} value={draft.content.replace(/\r\n/g, '\n')} disabled={saving}
@@ -615,8 +618,15 @@ export const FilePreviewPanel: React.FC<FilePreviewPanelProps> = React.memo(({ c
           }
         }
       }}
-      className={`${embedded ? 'bg-transparent' : 'hud-surface glass-surface border-l border-line/70'} relative flex h-full shrink-0 flex-col outline-none`}
-      style={embedded ? { width: '100%', minWidth: 0, flex: 1 } : { width, maxWidth: `calc(100% - ${MIN_TERMINAL_WIDTH}px)` }}
+      className={`${embedded ? 'bg-transparent' : 'hud-surface border-l border-line/70'} ${!embedded && !previewColors ? 'glass-surface' : ''} relative flex h-full shrink-0 flex-col outline-none`}
+      style={{
+        ...(embedded ? { width: '100%', minWidth: 0, flex: 1 } : { width, maxWidth: `calc(100% - ${MIN_TERMINAL_WIDTH}px)` }),
+        ...(previewColors && {
+          ...previewColors.tokens,
+          backgroundColor: previewBackgroundColor,
+          colorScheme: previewColors.scheme,
+        }),
+      }}
       aria-label={t('文件预览')}
     >
       {!embedded && <div
