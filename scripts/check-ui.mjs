@@ -1291,6 +1291,40 @@ app.whenReady().then(async () => {
       check('only the active task gets a terminal instance at startup', document.querySelectorAll('.xterm').length === 1);
       window.drawTermMany(20, 5); await tick();
       check('selecting another task creates its terminal and keeps the first one alive', document.querySelectorAll('.xterm').length === 2);
+      const originalSubscribe = window.electronAPI.onSessionData;
+      const originalWrite = window.TerminalCtor.prototype.write;
+      let emit;
+      let originalTerminal;
+      try {
+        window.clearRoot();
+        window.electronAPI.onSessionData = (callback) => { emit = callback; return () => {}; };
+        window.TerminalCtor.prototype.write = function(data, callback) {
+          if (typeof data === 'string' && data.includes('before-webgl-eviction')) originalTerminal = this;
+          return originalWrite.call(this, data, callback);
+        };
+        window.drawTermMany(5, 0); await tick();
+        const newline = String.fromCharCode(13, 10);
+        emit({ id: 'many-0', data: 'before-webgl-eviction' + newline + ('scrollback line' + newline).repeat(100) });
+        await tick(80);
+        const hasWebgl = () => Boolean(originalTerminal?.element?.querySelector('.xterm-screen canvas'));
+        const startedWithWebgl = hasWebgl();
+        for (let i = 1; i < 5; i++) {
+          window.drawTermMany(5, i); await tick(100);
+        }
+        check('WebGL is released from the fifth most recently used terminal', !hasWebgl());
+        emit({ id: 'many-0', data: 'after-webgl-eviction' + newline });
+        window.drawTermMany(5, 0); await tick();
+        const buffer = originalTerminal?.buffer.active;
+        const lines = Array.from({ length: buffer?.length ?? 0 }, (_, i) => buffer.getLine(i)?.translateToString(true));
+        check('switching back restores rendering and keeps both terminal messages',
+          (!startedWithWebgl || hasWebgl())
+          && lines.slice(0, buffer?.baseY ?? 0).some(line => line?.includes('before-webgl-eviction'))
+          && lines.some(line => line?.includes('after-webgl-eviction')));
+      } finally {
+        window.clearRoot();
+        window.electronAPI.onSessionData = originalSubscribe;
+        window.TerminalCtor.prototype.write = originalWrite;
+      }
       return checks;
     })()\`));
     // 提示词历史弹窗

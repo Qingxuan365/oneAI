@@ -87,7 +87,7 @@ interface TerminalViewportProps {
  */
 // 终端字体；设置页的字号预览也用它，保证预览与终端一致
 export const TERMINAL_FONT_FAMILY = 'Consolas, "Cascadia Code", "Fira Code", monospace';
-const MAX_WEBGL_TERMINALS = 8;
+const MAX_WEBGL_TERMINALS = 4;
 // 开启平滑滚动时的缓动时长；再长会让翻页有拖尾感
 const SMOOTH_SCROLL_MS = 120;
 // 隐藏终端的合并写入间隔与积压上限

@@ -163,7 +163,7 @@ d:/GitHub/OneAI/
 │           │   ├── HomeStart.tsx         # 没有活动任务时的启动页：头部全宽神经光场（HomeHeroBackdrop.tsx）与徽标轨道环、项目与分支、三张工作流新建卡片（HomeWorkflowCards.tsx）、带类型标记的继续上次、按 CLI 新建任务与快捷键
 │           │   ├── HomeHeroBackdrop.tsx  # 启动页头部全宽 Canvas 神经光场（单张离屏精灵图集、物理像素预算限制，随主题变色并在遮挡或无人观看时停帧）
 │           │   ├── WorkflowBadge.tsx     # 项目类型徽标（视频创作 / 写作；编程默认不显示）与工作流元信息，侧栏、主页与新建弹窗共用
-│           │   ├── TerminalViewport.tsx  # xterm.js 多实例保活容器；任务第一次被选中时才创建实例，WebGL 只保留最近显示的 8 个；搜索与排队提示词在 useTerminalSearch / useQueuedPrompts，配色、缓冲区与输入法定位在 terminal*.ts
+│           │   ├── TerminalViewport.tsx  # xterm.js 多实例保活容器；任务第一次被选中时才创建实例，只为最近显示的终端保留 WebGL；搜索与排队提示词在 useTerminalSearch / useQueuedPrompts，配色、缓冲区与输入法定位在 terminal*.ts
 │           │   ├── TerminalSearchBar.tsx # 终端关键字搜索栏
 │           │   ├── QueuedPromptGateBar.tsx # 一键交接：新任务等原会话写交接文件时，终端左上角的等待提示与「立即发送」
 │           │   ├── NewTaskModal.tsx      # 新建 Task 弹窗（该 CLI 配置了账号时可选账号）

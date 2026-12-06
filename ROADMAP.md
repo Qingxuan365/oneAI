@@ -10,6 +10,7 @@
 ## 2. 进度看板
 
 ### 已完成
+- [x] 2026-12-07 07:53 降低首页光场 Canvas 重绘频率，缩小终端 WebGL 缓存。两轮本机 Electron 离屏对照中，首页播放时进程 CPU 开销下降约 25%–28%，8 路模拟输出时 GPU 进程私有提交内存减少约 97–125 MiB，渲染进程 CPU 开销上升。生产构建、10 项定向界面回归及 Windows x64 安装包完整性检查通过，解包应用以独立配置启动成功，覆盖安装待验证。
 - [x] 2026-12-06 18:45 发布 OneAI 3.0.6：精修左侧导航栏（品牌区改为紧凑左对齐单行与左对齐问候语、底栏升级轻玻璃工具坞、空任务项目卡片收紧并去掉占位文案）；重构文件夹「+」CLI 径向轮盘选单（抽出 `radialPalette.ts` 纯几何与配色模块，新增无缝分瓣圆环、CLI 品牌色外缘弧、中心能量槽与激光束连接及最短角追踪）。验证：`tsc`、`check:i18n`（1674 键零缺失）、`check:main`（93/93）、`check:ui`（1049/1049）与 `build:win`（已签名 `OneAI-Setup-3.0.6.exe`）通过。[功能说明](D:/GitHub/OneAI/docs/features.zh-CN.md)
 - [x] 2026-12-06 15:52 发布 OneAI 3.0.5：升级左侧导航栏 AI 指挥台科技感视觉（覆盖全部明暗、护眼与编辑器主题并保持 macOS 圆角填充选中态）；会话面板卡片模型名后补充推理等级；Antigravity CLI 已知模型支持上下文窗口推断与 `Ctx` 百分比进度条；Codex 交互式启动默认注入 `--no-alt-screen` 复用原生回滚与滚动动画；修复普通终端（`.xterm-viewport` 原生 `scroll`）与备用屏（捕获阶段 `wheel` 与 `PageUp/PageDown`）上翻后缺失回到底部按钮的问题；Claude Code 备用屏一键回顶自动迭代 `Ctrl+Home` 直达虚拟列表真实顶部，一键回底同步首帧重绘播放缓动滑入与触底回弹动画。验证：`tsc`、`check:i18n`、`check:main`、`check:ui` 与 `build:win`（`OneAI-Setup-3.0.5.exe`）通过。[功能说明](D:/GitHub/OneAI/docs/features.zh-CN.md)
 - [x] 2026-11-25 09:54 接入基于 GitHub Releases 的软件更新提示与应用内自动更新（`electron-updater`、`updater.ts`、`UpdateModal.tsx`、`Sidebar.tsx`、`SettingsModal.tsx`）：启动约 6 秒后静默检查新版本，侧栏版本号旁与折叠态底部显示提示徽标，弹窗支持查看更新说明、应用内下载进度、立即重启覆盖安装（运行中终端先确认）与忽略此版本；「设置 → 关于」提供手动检查与自动检查开关；便携版、开发模式或线上缺少 `latest.yml` 时自动降级为 Releases API 检查并跳转浏览器下载。[功能说明](D:/GitHub/OneAI/docs/features.zh-CN.md)

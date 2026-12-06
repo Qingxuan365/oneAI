@@ -8,7 +8,8 @@ import {
   type RgbTriplet,
 } from '../homeHeroBackdrop';
 
-const FRAME_MS = 1000 / 30;
+// 光场是缓慢变化的装饰背景，降低 Canvas 重绘频率，动效速度仍按实际经过时间计算。
+const FRAME_MS = 1000 / 15;
 /** 能量共振波周期（秒） */
 const WAVE_PERIOD = 5.4;
 const MAX_HERO_DPR = 2;
