@@ -123,6 +123,7 @@ d:/GitHub/OneAI/
 │           ├── i18n.ts                   # 渲染进程多语言：t() / T() / setLanguage，文案以中文原文为键
 │           ├── customClis.ts             # 自定义 CLI：id 生成、转 CliDef、读取过滤与保存前校验
 │           ├── sidebarModel.ts           # 侧栏纯逻辑：任务按文件夹分组与序号、进线路径、宽度限制、更新徽标文案与审核 / 交接 Agent 排序
+│           ├── radialPalette.ts          # 文件夹「+」径向轮盘纯几何与配色计算：自适应环径、扇区与弧线路径、CLI 品牌色、激光坐标与最短角追踪
 │           ├── terminalSession.ts        # xterm 实例结构与 PTY 写入（记录用户活动），TerminalViewport 与其 hooks 共用
 │           ├── terminalBuffer.ts         # 终端缓冲区文字与链接范围、ConPTY 数据净化、xterm 安全销毁
 │           ├── screenshotTargets.ts      # 截图可发送到的其他任务：存活状态、排除当前任务、按侧栏文件夹分组
@@ -151,7 +152,7 @@ d:/GitHub/OneAI/
 │           ├── guideContent.ts           # 设置 → 说明的功能介绍（按章节，文案经 T() 登记、只显示当前语言）与关键词过滤；新增功能时在这里补一条
 │           ├── runningOverview.ts        # 「运行中」总览纯逻辑：存活任务按侧栏顺序列出、终端快照裁剪（末尾 14 行、合并空行）与比较
 │           ├── components/
-│           │   ├── Sidebar.tsx           # 左侧导航（参照 macOS 侧栏）：品牌区（居中的图标与名称、等宽版本号与更新徽标、按工作时段切换的提示语（HomeGreeting.tsx））、一行三张入口卡片（数据面板、会话面板（打开「运行中」总览）、主页）、「待我处理」分区（sidebar/AttentionTasks.tsx，待查看与等待输入的任务）、「项目」分区（标题右侧有历史与新建项目）、文件夹树（Git 分支、项目类型标记、任务）与「最近任务」分区，底栏放设置与截图两个按钮；头部、文件夹段、任务行、折叠窄条、最近任务、项目类型菜单（FolderWorkflowItems.tsx）与右键菜单在 sidebar/
+│           │   ├── Sidebar.tsx           # 左侧导航（参照 macOS 侧栏）：品牌区（左对齐图标、名称、等宽版本号与更新徽标、按工作时段切换的提示语（HomeGreeting.tsx））、一行三张入口卡片（数据面板、会话面板（打开「运行中」总览）、主页）、「待我处理」分区（sidebar/AttentionTasks.tsx，待查看与等待输入的任务）、「项目」分区（标题右侧有历史与新建项目）、文件夹树（Git 分支、项目类型标记、任务）与「最近任务」分区，底栏以轻玻璃工具坞放截图与设置两个按钮；头部、文件夹段、任务行、折叠窄条、最近任务、项目类型菜单（FolderWorkflowItems.tsx）与右键菜单在 sidebar/
 │           │   ├── RunningOverview.tsx   # 「运行中」总览：盖在终端区上、一行两张卡片（状态、项目与分支、终端屏幕快照、最近消息与模型），点击进入终端、Esc 返回；快照由 useRunningOverview 在打开且窗口可见时每秒读取
 │           │   ├── ScreenshotOverlay.tsx # 区域截图遮罩：框选（遮罩与边框只画在选区外）、工具条（长截图 / 复制 / 保存 / 发送到当前任务或其他任务），长截图时滚轮穿透到下方内容并边滚边拼接
 │           │   ├── ScreenshotTaskMenu.tsx # 截图工具条「发送到其他任务」菜单：按文件夹分组列出其他运行中的任务
@@ -167,7 +168,7 @@ d:/GitHub/OneAI/
 │           │   ├── QueuedPromptGateBar.tsx # 一键交接：新任务等原会话写交接文件时，终端左上角的等待提示与「立即发送」
 │           │   ├── NewTaskModal.tsx      # 新建 Task 弹窗（该 CLI 配置了账号时可选账号）
 │           │   ├── NewProjectModal.tsx   # 新建项目 / 打开已有文件夹弹窗：项目类型三选一（ProjectTypePicker.tsx）、视频 / 写作起始模板与可选 Remotion 脚手架、实时校验名称与目标路径、最近上级目录、可选 Git 仓库与起始文件、创建后直接启动 CLI
-│           │   ├── CliRadialPalette.tsx  # 文件夹「+」按钮的 CLI 径向轮盘选单（支持置顶、多账号与自定义新建）
+│           │   ├── CliRadialPalette.tsx  # 文件夹「+」按钮的 CLI 径向轮盘选单（无缝分瓣圆环、CLI 品牌色外缘弧、中心能量槽与激光束连接、支持置顶、多账号与自定义新建；几何计算在 radialPalette.ts）
 │           │   ├── PreviewMinimap.tsx    # 文件预览右侧的代码缩略图（canvas 绘制，滑块可点击 / 拖动；由设置 previewMinimap 控制）
 │           │   ├── MediaPreview.tsx      # 文件预览里的视频 / 音频播放与时长、分辨率信息，同名字幕叠加（useSubtitleTrack）与「发送时间点」
 │           │   ├── SubtitleCueList.tsx   # 媒体预览下方的字幕列表：当前句高亮、点击跳转

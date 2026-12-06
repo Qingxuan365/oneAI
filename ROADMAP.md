@@ -10,6 +10,7 @@
 ## 2. 进度看板
 
 ### 已完成
+- [x] 2026-12-06 18:45 发布 OneAI 3.0.6：精修左侧导航栏（品牌区改为紧凑左对齐单行与左对齐问候语、底栏升级轻玻璃工具坞、空任务项目卡片收紧并去掉占位文案）；重构文件夹「+」CLI 径向轮盘选单（抽出 `radialPalette.ts` 纯几何与配色模块，新增无缝分瓣圆环、CLI 品牌色外缘弧、中心能量槽与激光束连接及最短角追踪）。验证：`tsc`、`check:i18n`（1674 键零缺失）、`check:main`（93/93）、`check:ui`（1049/1049）与 `build:win`（已签名 `OneAI-Setup-3.0.6.exe`）通过。[功能说明](D:/GitHub/OneAI/docs/features.zh-CN.md)
 - [x] 2026-12-06 15:52 发布 OneAI 3.0.5：升级左侧导航栏 AI 指挥台科技感视觉（覆盖全部明暗、护眼与编辑器主题并保持 macOS 圆角填充选中态）；会话面板卡片模型名后补充推理等级；Antigravity CLI 已知模型支持上下文窗口推断与 `Ctx` 百分比进度条；Codex 交互式启动默认注入 `--no-alt-screen` 复用原生回滚与滚动动画；修复普通终端（`.xterm-viewport` 原生 `scroll`）与备用屏（捕获阶段 `wheel` 与 `PageUp/PageDown`）上翻后缺失回到底部按钮的问题；Claude Code 备用屏一键回顶自动迭代 `Ctrl+Home` 直达虚拟列表真实顶部，一键回底同步首帧重绘播放缓动滑入与触底回弹动画。验证：`tsc`、`check:i18n`、`check:main`、`check:ui` 与 `build:win`（`OneAI-Setup-3.0.5.exe`）通过。[功能说明](D:/GitHub/OneAI/docs/features.zh-CN.md)
 - [x] 2026-11-25 09:54 接入基于 GitHub Releases 的软件更新提示与应用内自动更新（`electron-updater`、`updater.ts`、`UpdateModal.tsx`、`Sidebar.tsx`、`SettingsModal.tsx`）：启动约 6 秒后静默检查新版本，侧栏版本号旁与折叠态底部显示提示徽标，弹窗支持查看更新说明、应用内下载进度、立即重启覆盖安装（运行中终端先确认）与忽略此版本；「设置 → 关于」提供手动检查与自动检查开关；便携版、开发模式或线上缺少 `latest.yml` 时自动降级为 Releases API 检查并跳转浏览器下载。[功能说明](D:/GitHub/OneAI/docs/features.zh-CN.md)
 - [x] 2026-11-24 00:38 额度、会话用量、系统资源与时钟从顶栏移到终端下方的两行状态栏（`StatusBar.tsx`），所有 CLI 展示一致；上行为任务运行状态、5h / 7d / Ctx 进度条（按已用比例填充，绿 / 黄 / 红）、模型与时钟，下行为 Tokens / Cache / Cost 与 CPU / GPU / Mem / Net；顶栏只保留导航与操作，时钟动态降级逻辑改为状态栏容器查询；新增「设置 → 时间 → 显示状态栏」开关。[功能说明](D:/GitHub/OneAI/docs/features.zh-CN.md)
@@ -82,6 +83,7 @@
 
 ## 4. 最近验证
 
+- **2026-12-06 18:45** `v3.0.6` 发布前验证：`npx tsc --noEmit`、`check:i18n`（1674 键零缺失）、`check:main`（93/93，含 `radialPalette.ts` 几何与激光束单测）、`check:ui`（1049/1049，零未捕获渲染错误）与 `build:win` 通过。安装包 `release/OneAI-Setup-3.0.6.exe` 为 86,575,806 字节（已签名，北京时间 18:44 生成），SHA-512 与 `latest.yml` 一致，`.blockmap` 为 90,034 字节；未执行旧版覆盖升级实测，侧栏与径向轮盘桌面实际观感待手工验收。
 - **2026-12-06 06:22** v3.0.3 发布前验证。主进程 91 项、多语言 1675 键、界面复跑 1035 项及独立网络检查工具 2 项通过。Windows x64 安装包 SHA-512 与自动更新清单一致，解包后可启动并关闭。安装包未签名，旧版覆盖升级未实测。
 - **2026-12-05 19:20** `v3.0.2` 发布前验证。`check:main`（91/91）、`check:i18n`（1669 键零缺失）、`check:ui`（1029/1029）和 Windows x64 打包通过。已核对侧栏和「CLI 更新」页的 Electron 截图。安装包为 86,564,789 字节，SHA-512 与 `latest.yml` 一致。安装包未签名，旧版覆盖升级未实测。
 - **2026-12-05 13:55** `v3.0.1` 发布验证。`check:main`（91/91）、`check:i18n`（1676 键零缺失）、`check:ui` 和 `build:win` 通过。Windows x64 安装包为 86,699,108 字节，NSIS 完整性检查通过，SHA-512 与 `latest.yml` 一致。安装包未签名，旧版覆盖升级未实测。
@@ -105,10 +107,9 @@
 - **2026-11-29 21:22** 稀疏蜿蜒玻璃雨痕：`node scripts/check-rain.mjs` 通过路径双向弯曲、稀疏度上限、途中停住／淡出／重生及原有雷电生命周期回归；`npm run check:ui` 完整通过且零未捕获渲染错误；`npm run build:win` 通过（含 TypeScript 与 Vite），安装包 `release/OneAI-Setup-2.3.8.exe` 为 85,757,887 字节，21:21 生成。已检查 `.tmp/rain-flow/preview.png` 静态截图，动态观感待用户验收；未安装、未提交、未发布。
 - **2026-11-29 21:13** 参考图雨痕修正：`node scripts/check-rain.mjs` 通过深浅主题 × 1% / 35% / 100% 场景，新增无椭圆水珠头、左下长尾形态断言；`npm run check:ui` 通过且无未捕获渲染错误；`npm run build:win` 通过（含 TypeScript 与 Vite），安装包 `release/OneAI-Setup-2.3.8.exe` 为 85,755,857 字节，生成时间 21:12。已检查固定随机种子的真实 Canvas 静态截图（`.tmp/rain-reference/preview.png`），动态观感待用户验收；未安装、未提交、未发布。
 - **2026-11-29 21:06** 玻璃雨珠与雷电位置：`npm run check:ui` 完整界面回归通过，退出码 0，全程无未捕获渲染错误。
-- **2026-11-29 21:05** 玻璃雨珠与雷电位置：`npm run build:win` 通过（含 TypeScript 与 Vite），生成 `release/OneAI-Setup-2.3.8.exe`，85,755,758 字节，生成时间 21:05。未安装、未发布。
-- **2026-11-29 21:03** 玻璃雨珠与雷电位置：`node scripts/check-rain.mjs` 通过 6 组主题／强度场景，覆盖相邻雷电区域变化、静态帧、尺寸变化、关闭与清理。实际动态观感待验收。
 ## 5. 最近完成
 
+- **2026-12-06 18:45** OneAI 升至 3.0.6。重构文件夹「+」CLI 径向轮盘选单（`radialPalette.ts` + `CliRadialPalette.tsx`，无缝分瓣圆环、CLI 品牌色外缘弧、中心能量槽与激光束连接）；精修侧栏左对齐品牌头、轻玻璃工具坞底栏与空项目卡片收紧。已生成已签名安装包 `OneAI-Setup-3.0.6.exe`（86,575,806 字节）、`latest.yml` 与 `.blockmap`。
 - **2026-12-06 12:19** OneAI 升至 3.0.4。启动页标题区新增跟随全部主题配色的全宽「AI 神经空间光场」Canvas 动态背景（单张离屏精灵图集、物理像素预算限制）与徽标呼吸光晕，支持「减少动态效果」，并在无人观看或被数据面板、运行中总览及弹窗遮挡时自动停帧；补齐 `check:main`（92/92）与 `check:ui`（零未捕获渲染错误）测试并完成离屏视觉截图验收，打包生成签名版 `OneAI-Setup-3.0.4.exe`（86,570,970 字节）、`latest.yml` 与 `.blockmap`。
 - **2026-12-06 06:22** OneAI 升至 3.0.3。首页与侧栏最近任务跳过工作目录不存在的会话。侧栏支持直接移除项目、在最近任务中隐藏项目。文件预览新增背景色预设，目录树分隔线可跨嵌入预览持续拖动。独立网络检查工具源码纳入 tools/。
 - **2026-12-05 19:20** OneAI 升至 3.0.2。项目脚本入口移至侧栏，CLI 检测、版本和更新操作集中到设置页，侧栏任务补充模型推理等级。更新主页标题区与离线休息提醒语音，时钟采用系统本地时间，编辑器主题保留六款。
@@ -131,4 +132,3 @@
 - **2026-11-29 21:22** 前景玻璃水痕改为从随机位置出现、沿固定弯曲路径变速下滑，行进一段距离后停住并在 1.4 秒内淡出；整体雨滴密度约减半，玻璃水痕最多 12 条。同步中英文功能说明，雨效专项回归、完整界面回归与 Windows 安装包构建通过，已检查静态截图，动态观感待用户验收。[WorkspaceRain.tsx](D:/GitHub/OneAI/src/renderer/src/components/WorkspaceRain.tsx) 。
 - **2026-11-29 11:57** OneAI 版本升至 2.3.8，纳入自定义 CLI 状态栏额度；提交并推送至 `main` 与 `v2.3.8`，上传安装包、`latest.yml` 与 `.blockmap` 至 GitHub Release v2.3.8。独立网络工具 `tools/` 未纳入本次发布。
 - **2026-11-28 22:30** 自定义 CLI 新增「会话格式」（claude / codex / kimi，设置 → CLI）：适用于这些 CLI 的包装命令，任务行第二行即可显示最近一条用户消息；额度、历史会话与用量统计仍只对内置 CLI 提供。[customClis.ts](D:/GitHub/OneAI/src/renderer/src/customClis.ts)、[taskSummary.ts](D:/GitHub/OneAI/src/renderer/src/taskSummary.ts)、[CliSettings.tsx](D:/GitHub/OneAI/src/renderer/src/components/CliSettings.tsx)
-- **2026-11-28 22:18** OneAI 版本升至 2.3.7，纳入白噪音（雨声 / 风声 / 棕噪音）、自定义 CLI 会话格式与雪片形态下雪效果；提交并推送至 `main` 与 `v2.3.7`，上传安装包、`latest.yml` 与 `.blockmap` 至 GitHub Release v2.3.7。独立网络工具 `tools/` 未纳入本次发布。

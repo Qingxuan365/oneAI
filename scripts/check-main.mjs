@@ -158,6 +158,7 @@ try {
         import { listGitConflicts, readGitConflictDiff } from './src/main/git-conflicts';
         import { setBoundedMap } from './src/main/fs-utils';
         import { folderKey, quoteTerminalPath, extractPathMatches } from './src/shared/paths';
+        import { advanceShortestAngle, buildArcPath, buildRoundedSectorPath, computeLaserSegment, computeRadialWheelGeometry, resolveCliBrandRgb } from './src/renderer/src/radialPalette';
         import { buildReleaseUrl, canUseAutoUpdater, compareSemver, extractVersionFromReleaseUrl, normalizeReleaseNotes, selectLocalizedReleaseNotes } from './src/main/updater';
         import { detectInstalledClis, isNodeVersionAtLeast, listKnownClis, mergePathStrings, parseNodeVersion } from './src/main/cli-detect';
         import { buildInstallQueue, cleanInstallLogChunk, CliInstallerService, selectInstallableClis } from './src/main/cli-installer';
@@ -4872,6 +4873,38 @@ try {
           assert.ok(bigText.length >= 1024 * 1024);
           assert.ok(bigFixed.length > bigText.length);
           assert.ok(elapsedMs < 200, \`1 MB fixTypography took \${elapsedMs.toFixed(1)} ms (>= 200 ms)\`);
+        });
+
+        test('radial palette geometry, brand colors, laser coordinates, and shortest-angle tracking', () => {
+          const g5 = computeRadialWheelGeometry(5);
+          assert.ok(g5.rHub < g5.rIn, 'hub should sit inside rIn to leave a visible laser channel');
+          assert.equal(g5.hubDiameter, g5.rHub * 2);
+          assert.ok(g5.channelGap >= 10, 'channelGap should give enough clearance for the laser beam');
+          const g14 = computeRadialWheelGeometry(14);
+          assert.ok(g14.rMid > g5.rMid && g14.channelGap >= 10);
+
+          const single = buildRoundedSectorPath(g5.cx, g5.cy, g5.rIn, g5.rOut, 0, 1, 0, 0);
+          assert.ok(single.d.includes('Z'));
+          const sector0 = buildRoundedSectorPath(g5.cx, g5.cy, g5.rIn, g5.rOut, 0, 5, 0, 0);
+          assert.ok(Math.abs(sector0.midAngle - (-Math.PI / 2)) < 1e-6);
+          assert.ok(buildArcPath(0, 0, g5.rHub, -0.5, 0.5).startsWith('M '));
+          assert.ok(buildArcPath(0, 0, g5.rHub, 0, Math.PI * 2).includes('A '));
+
+          assert.equal(resolveCliBrandRgb('claude'), '217 119 87');
+          assert.equal(resolveCliBrandRgb('codex'), '16 163 127');
+          assert.equal(resolveCliBrandRgb('custom-my-cli', 'terminal'), '52 211 153');
+          assert.equal(resolveCliBrandRgb('custom-unknown', 'unknown'), null);
+
+          const laser = computeLaserSegment(g5, -Math.PI / 2, 3.5);
+          assert.equal(laser.rEnd, g5.rHub);
+          assert.ok(laser.length >= 16, 'laser beam should be long enough to cross the channel clearly');
+          assert.ok(Math.abs(laser.hitX - g5.cx) < 1e-6);
+          assert.ok(Math.abs(laser.hitY - (g5.cy - g5.rHub)) < 1e-6);
+
+          assert.equal(advanceShortestAngle(null, -90), -90);
+          assert.equal(advanceShortestAngle(170, -170), 190);
+          assert.equal(advanceShortestAngle(-170, 170), -190);
+          assert.equal(advanceShortestAngle(0, 72), 72);
         });
       `,
     },

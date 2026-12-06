@@ -1064,7 +1064,12 @@ app.whenReady().then(async () => {
       item('移除项目').click(); await tick();
       check('folder menu removes the clicked folder', window.events.includes('remove:D:/sports'));
       const placeholder = [...folderRows()[2].querySelectorAll('button')].find(b => b.textContent.trim() === '新建任务');
-      check('an empty folder offers a create placeholder', Boolean(placeholder));
+      check('an empty folder offers a create placeholder and uses compact single-line header without task meta',
+        Boolean(placeholder)
+        && folderRows()[2].dataset.empty === 'true'
+        && !folderRows()[2].querySelector('[data-folder-meta]')
+        && Boolean(folderRows()[0].querySelector('[data-folder-meta]'))
+        && folderRows()[2].querySelector('[data-folder-name]').getBoundingClientRect().height < folderRows()[0].querySelector('[data-folder-name]').getBoundingClientRect().height);
       placeholder.click(); await tick();
       check('the placeholder opens the CLI menu', menuText().includes('Claude Code'));
       document.body.click(); await tick();
@@ -2682,6 +2687,26 @@ app.whenReady().then(async () => {
             && getComputedStyle(sectors[0]).animationName === 'radial-sector-in'
             && (sectors.length < 2 || parseFloat(getComputedStyle(sectors[1]).animationDelay) > parseFloat(getComputedStyle(sectors[0]).animationDelay))
             && getComputedStyle(slots[0]).animationName === 'radial-slot-in')));
+        const arcs = [...palette.querySelectorAll('[data-radial-arc]')];
+        sectors[0].dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+        await wait(40);
+        const laserLayer = palette.querySelector('[data-radial-laser]');
+        const firstSectorActive = sectors[0].getAttribute('data-active') === 'true';
+        const firstLaserActive = laserLayer?.getAttribute('data-active') === 'true' && Boolean(laserLayer?.querySelector('[data-radial-laser-beam]'));
+        const hubActiveOnHover = hub.getAttribute('data-active') === 'true';
+        if (sectors.length > 1) {
+          sectors[1].dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+          await wait(40);
+        }
+        const rotatesOnSwitch = sectors.length < 2 || palette.querySelector('[data-radial-laser]')?.getAttribute('data-animate-rotate') === 'true';
+        palette.dispatchEvent(new MouseEvent('mouseout', { bubbles: true, relatedTarget: document.body }));
+        await wait(20);
+        check('radial palette paints per-CLI brand arcs and connects hovered sector to the center hub with a laser beam',
+          arcs.length === sectors.length
+          && firstSectorActive
+          && firstLaserActive
+          && hubActiveOnHover
+          && rotatesOnSwitch);
         plusBtn.click(); await wait(10);
         const paletteGhost = document.querySelector('.radial-palette-exit[data-exit-ghost]');
         check('closing the radial palette collapses a ghost without replaying the entry animation',
@@ -4049,15 +4074,16 @@ app.whenReady().then(async () => {
       const sidebarHeader = document.querySelector('[data-sidebar-header]');
       const brandName = sidebarHeader?.querySelector('[data-sidebar-brand-title] > span');
       const brandVersion = sidebarHeader?.querySelector('[data-sidebar-version]');
-      check('sidebar brand area centers icon and app name, puts the mono version below, and draws no state arc',
+      check('sidebar brand area left-aligns icon, app name and inline mono version with greeting below, and draws no state arc',
         brandName?.textContent === 'OneAI' && /^v[0-9]+[.][0-9]+[.][0-9]+$/.test(brandVersion?.textContent ?? '')
-        && brandVersion.getBoundingClientRect().top >= brandName.getBoundingClientRect().bottom - 1
-        && Math.abs((brandName.getBoundingClientRect().left + brandName.getBoundingClientRect().right) / 2 - (sidebarHeader.getBoundingClientRect().left + sidebarHeader.getBoundingClientRect().right) / 2) < 40
+        && Math.abs((brandVersion.getBoundingClientRect().top + brandVersion.getBoundingClientRect().bottom) / 2 - (brandName.getBoundingClientRect().top + brandName.getBoundingClientRect().bottom) / 2) < 8
+        && brandVersion.getBoundingClientRect().left >= brandName.getBoundingClientRect().right - 1
+        && brandName.getBoundingClientRect().left - sidebarHeader.getBoundingClientRect().left < 80
         && getComputedStyle(brandVersion).fontFamily.toLowerCase().includes('mono')
         && !sidebarHeader.querySelector('[data-sidebar-arc]')
         && !sidebarHeader.querySelector('[data-sidebar-settings]')
         && Boolean(sidebarHeader.querySelector('[data-home-greeting]'))
-        && sidebarHeader.querySelector('[data-home-greeting]').getBoundingClientRect().top >= brandVersion.getBoundingClientRect().bottom - 1
+        && sidebarHeader.querySelector('[data-home-greeting]').getBoundingClientRect().top >= brandName.getBoundingClientRect().bottom - 1
         && !document.querySelector('aside').textContent.includes('All agents in one.'));
       window.drawSidebar(false, false, null, false, [], { greetingMessages: { morning: '自定义早安', noon: '自定义午安', afternoon: '自定义下午', evening: '自定义晚安' } }); await wait(40);
       check('sidebar brand area shows the custom period greeting under the version', (sidebarHeader.isConnected ? sidebarHeader : document.querySelector('[data-sidebar-header]')).querySelector('[data-home-greeting]')?.textContent.startsWith('自定义'));

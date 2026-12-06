@@ -45,9 +45,10 @@ export function FolderSection({ folder, folderTasks, ctx }: FolderSectionProps) 
     return [...map.entries()].sort((a, b) => a[0] - b[0]);
   })();
 
+  const hasTasks = folderTasks.length > 0;
   return (
-    <div key={key} data-folder-row data-folder-key={key} data-current={hasActiveChild ? 'true' : undefined} data-running={runningCount > 0 ? 'true' : undefined}
-      className={`folder-card relative rounded-popover p-1 transition-opacity ${draggedFolder === key ? 'opacity-50' : ''} ${draggedTask && draggedTask.folder !== key ? 'opacity-55' : ''}`}
+    <div key={key} data-folder-row data-folder-key={key} data-current={hasActiveChild ? 'true' : undefined} data-running={runningCount > 0 ? 'true' : undefined} data-empty={hasTasks ? undefined : 'true'}
+      className={`folder-card relative rounded-popover transition-opacity ${hasTasks ? 'p-1' : 'px-1 py-0.5'} ${draggedFolder === key ? 'opacity-50' : ''} ${draggedTask && draggedTask.folder !== key ? 'opacity-55' : ''}`}
       onDragOver={(e) => {
         if (draggedTask && draggedTask.folder !== key) {
           e.preventDefault();
@@ -103,7 +104,7 @@ export function FolderSection({ folder, folderTasks, ctx }: FolderSectionProps) 
             const neighbor = folders[index + (e.key === 'ArrowUp' ? -1 : 1)];
             if (neighbor) onReorderFolder(folder.path, neighbor.path);
           }}
-          className={`flex h-12 shrink-0 cursor-grab items-center justify-center rounded-sm text-fg-faint transition-colors hover:text-accent focus-visible:text-accent active:cursor-grabbing ${compactBranches ? 'w-3.5' : 'w-5'}`}
+          className={`flex shrink-0 cursor-grab items-center justify-center rounded-sm text-fg-faint transition-colors hover:text-accent focus-visible:text-accent active:cursor-grabbing ${hasTasks ? 'h-12' : 'h-9'} ${compactBranches ? 'w-3.5' : 'w-5'}`}
           title={t('拖动排序 {name}；或按 Alt + 上下方向键', { name })}
           aria-label={t('排序 {name}，按 Alt 加上下方向键移动', { name })}
         ><GripVertical size={14} /></button>
@@ -116,11 +117,11 @@ export function FolderSection({ folder, folderTasks, ctx }: FolderSectionProps) 
           title={folder.isExpanded ? t('折叠 {name}', { name }) : t('展开 {name}', { name })}
           aria-label={folder.isExpanded ? t('折叠 {name}', { name }) : t('展开 {name}', { name })}
           // 箭头与文件夹图标块合成一个展开按钮；点名称同样展开 / 折叠
-          className="mr-1 flex h-10 shrink-0 items-center gap-1 rounded-lg pr-0.5 text-fg-faint transition-colors hover:text-fg"
+          className={`mr-1 flex shrink-0 items-center gap-1 rounded-lg pr-0.5 text-fg-faint transition-colors hover:text-fg ${hasTasks ? 'h-10' : 'h-8'}`}
         >
           <ChevronRight size={12} className={`shrink-0 transition-transform duration-200 ${folder.isExpanded ? 'rotate-90' : ''}`} aria-hidden="true" />
           <span className="folder-card-icon" aria-hidden="true">
-            {folder.isExpanded ? <FolderOpen size={15} /> : <Folder size={15} />}
+            {folder.isExpanded ? <FolderOpen size={hasTasks ? 15 : 14} /> : <Folder size={hasTasks ? 15 : 14} />}
           </span>
         </button>
         <button
@@ -129,31 +130,33 @@ export function FolderSection({ folder, folderTasks, ctx }: FolderSectionProps) 
           onClick={() => onToggleFolder(folder.path)}
           title={`${folder.path}
 ${folder.isExpanded ? t('折叠 {name}', { name }) : t('展开 {name}', { name })}`}
-          className="flex h-12 min-w-0 flex-1 flex-col justify-center gap-0.5 rounded-sm text-left"
+          className={`flex min-w-0 flex-1 rounded-sm text-left ${hasTasks ? 'h-12 flex-col justify-center gap-0.5' : 'h-9 items-center'}`}
         >
           <span className="flex w-full min-w-0 items-center gap-2 overflow-hidden">
             <span data-folder-title className="min-w-[min(3.5rem,100%)] truncate font-semibold text-fg">{name}</span>
             {workflowOf && <WorkflowBadge workflow={workflowOf(folder.path)} />}
             <BranchBadge branch={gitBranches[key]} compact={compactBranches} />
           </span>
-          {/* 第二行：任务数与运行中 / 启动失败 / 待查看（折叠时）的计数，一眼看出项目状态 */}
-          <span data-folder-meta className="flex min-w-0 items-center gap-1.5 overflow-hidden whitespace-nowrap text-subhead font-normal text-fg-faint"
-            title={unreadCount > 0 ? t('{n} 个任务，{u} 个待查看', { n: folderTasks.length, u: unreadCount }) : t('{n} 个任务', { n: folderTasks.length })}>
-            <span className="tabular-nums">{folderTasks.length > 0 ? t('{n} 个任务', { n: folderTasks.length }) : t('暂无任务')}</span>
-            {runningCount > 0 && (
-              <span className="flex items-center gap-1 tabular-nums" title={t('含运行中任务')}>
-                <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-success" aria-hidden="true" />{t('{n} 个运行中', { n: runningCount })}
-              </span>
-            )}
-            {errorCount > 0 && (
-              <span className="flex items-center gap-1 tabular-nums text-danger" title={t('含启动失败任务')}>
-                <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-danger" aria-hidden="true" />{t('{n} 个启动失败', { n: errorCount })}
-              </span>
-            )}
-            {unreadCount > 0 && !folder.isExpanded && (
-              <span className="font-medium tabular-nums text-accent">{t('{n} 个待查看', { n: unreadCount })}</span>
-            )}
-          </span>
+          {/* 第二行：有任务时展示任务数与运行中 / 启动失败 / 待查看（折叠时）计数；无任务时收为单行 */}
+          {hasTasks && (
+            <span data-folder-meta className="flex min-w-0 items-center gap-1.5 overflow-hidden whitespace-nowrap text-subhead font-normal text-fg-faint"
+              title={unreadCount > 0 ? t('{n} 个任务，{u} 个待查看', { n: folderTasks.length, u: unreadCount }) : t('{n} 个任务', { n: folderTasks.length })}>
+              <span className="tabular-nums">{t('{n} 个任务', { n: folderTasks.length })}</span>
+              {runningCount > 0 && (
+                <span className="flex items-center gap-1 tabular-nums" title={t('含运行中任务')}>
+                  <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-success" aria-hidden="true" />{t('{n} 个运行中', { n: runningCount })}
+                </span>
+              )}
+              {errorCount > 0 && (
+                <span className="flex items-center gap-1 tabular-nums text-danger" title={t('含启动失败任务')}>
+                  <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-danger" aria-hidden="true" />{t('{n} 个启动失败', { n: errorCount })}
+                </span>
+              )}
+              {unreadCount > 0 && !folder.isExpanded && (
+                <span className="font-medium tabular-nums text-accent">{t('{n} 个待查看', { n: unreadCount })}</span>
+              )}
+            </span>
+          )}
         </button>
 
         {/* 置顶：未置顶时悬停或键盘聚焦才显示；已置顶时常显实心图钉，再点取消置顶 */}

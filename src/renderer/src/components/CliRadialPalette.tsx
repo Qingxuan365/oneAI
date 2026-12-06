@@ -1,10 +1,22 @@
-import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Pin, SlidersHorizontal, User } from 'lucide-react';
 import { Account, CliDef } from '../types';
 import { folderName } from '../workspaceState';
 import { BrandIcon } from './BrandIcon';
 import { t } from '../i18n';
 import { createExitGhostRef } from '../exitGhost';
+import {
+  advanceShortestAngle,
+  buildArcPath,
+  buildRoundedSectorPath,
+  computeLaserSegment,
+  computeRadialWheelGeometry,
+  fmtCoord,
+  polarPoint,
+  resolveCliBrandRgb,
+} from '../radialPalette';
+
+export { buildRoundedSectorPath, computeRadialWheelGeometry } from '../radialPalette';
 
 interface CliRadialPaletteProps {
   /** 触发按钮的屏幕位置（用于计算圆盘初始锚点与可视区避让） */
@@ -20,150 +32,16 @@ interface CliRadialPaletteProps {
   onClose: () => void;
 }
 
-interface WheelGeometry {
-  size: number;
-  cx: number;
-  cy: number;
-  rIn: number;
-  rOut: number;
-  rMid: number;
-  hubDiameter: number;
-  iconSize: number;
-  gapPx: number;
-  cornerRadius: number;
+interface LaserVisualState {
+  angleDeg: number;
+  length: number;
+  rgb: string | null;
+  animateRotate: boolean;
+  pulseKey: number;
 }
 
-const WHEEL_PADDING = 14;
-const PIN_BUTTON_SIZE = 18;
-
-/** 按已安装 CLI 数量自适应计算环形尺寸，保证任意数量下扇形块等角均分且互不重叠 */
-export function computeRadialWheelGeometry(count: number): WheelGeometry {
-  const n = Math.max(1, count);
-  const ringThickness = n >= 11 ? 46 : 50;
-  const minArcPerSlot = n >= 11 ? 46 : 52;
-  const minMidRadius = n <= 2 ? 84 : Math.ceil((minArcPerSlot * n) / (2 * Math.PI));
-  const rMid = Math.max(86, Math.min(132, minMidRadius));
-  const rIn = Math.max(58, Math.round(rMid - ringThickness / 2));
-  const rOut = Math.round(rMid + ringThickness / 2);
-  const size = (rOut + WHEEL_PADDING) * 2;
-  // 中心圆与扇区内缘贴合，整个圆盘之间不留空隙
-  const hubDiameter = rIn * 2;
-  return {
-    size,
-    cx: size / 2,
-    cy: size / 2,
-    rIn,
-    rOut,
-    rMid,
-    hubDiameter,
-    iconSize: n >= 11 ? 19 : 21,
-    // 扇区无缝拼成整块圆盘，只靠描边分隔
-    gapPx: 0,
-    cornerRadius: 0,
-  };
-}
-
-function polar(cx: number, cy: number, r: number, angle: number): [number, number] {
-  return [cx + r * Math.cos(angle), cy + r * Math.sin(angle)];
-}
-
-function fmt(n: number): string {
-  return n.toFixed(2);
-}
-
-/**
- * 生成等宽缝隙 + 四角圆角的环形扇区 SVG 路径（中空分瓣圆盘单片）。
- * 两侧径向边以 `asin(halfGap / r)` 偏移，保证缝隙从内环到外环严格平行。
- */
-export function buildRoundedSectorPath(
-  cx: number,
-  cy: number,
-  rIn: number,
-  rOut: number,
-  index: number,
-  total: number,
-  gapPx: number,
-  cornerRadius: number,
-): { d: string; midAngle: number } {
-  const n = Math.max(1, total);
-  const step = (2 * Math.PI) / n;
-  const midAngle = -Math.PI / 2 + step * index;
-
-  if (n === 1) {
-    // 单个 CLI 时绘制完整圆环（外圈顺时针 + 内圈逆时针）
-    const d = [
-      `M ${fmt(cx)} ${fmt(cy - rOut)}`,
-      `A ${fmt(rOut)} ${fmt(rOut)} 0 1 1 ${fmt(cx)} ${fmt(cy + rOut)}`,
-      `A ${fmt(rOut)} ${fmt(rOut)} 0 1 1 ${fmt(cx)} ${fmt(cy - rOut)}`,
-      `M ${fmt(cx)} ${fmt(cy - rIn)}`,
-      `A ${fmt(rIn)} ${fmt(rIn)} 0 1 0 ${fmt(cx)} ${fmt(cy + rIn)}`,
-      `A ${fmt(rIn)} ${fmt(rIn)} 0 1 0 ${fmt(cx)} ${fmt(cy - rIn)}`,
-      'Z',
-    ].join(' ');
-    return { d, midAngle };
-  }
-
-  const startSpoke = midAngle - step / 2;
-  const endSpoke = midAngle + step / 2;
-  const halfGap = gapPx / 2;
-
-  const leftAngleAt = (r: number) => startSpoke + Math.asin(Math.min(0.92, halfGap / r));
-  const rightAngleAt = (r: number) => endSpoke - Math.asin(Math.min(0.92, halfGap / r));
-
-  const aOutStart = leftAngleAt(rOut);
-  const aOutEnd = rightAngleAt(rOut);
-  const aInStart = leftAngleAt(rIn);
-  const aInEnd = rightAngleAt(rIn);
-
-  const innerSpan = Math.max(0.02, aInEnd - aInStart);
-  const outerSpan = Math.max(0.02, aOutEnd - aOutStart);
-  const cr = cornerRadius <= 0 ? 0 : Math.max(
-    1.5,
-    Math.min(
-      cornerRadius,
-      (rOut - rIn) * 0.34,
-      (innerSpan * rIn) * 0.38,
-      (outerSpan * rOut) * 0.38,
-    ),
-  );
-
-  const dOut = cr / rOut;
-  const dIn = cr / rIn;
-  const outerArcStart = aOutStart + dOut;
-  const outerArcEnd = aOutEnd - dOut;
-  const innerArcStart = aInStart + dIn;
-  const innerArcEnd = aInEnd - dIn;
-  const largeArcOuter = outerArcEnd - outerArcStart > Math.PI ? 1 : 0;
-  const largeArcInner = innerArcEnd - innerArcStart > Math.PI ? 1 : 0;
-
-  const [pLeftInEdgeX, pLeftInEdgeY] = polar(cx, cy, rIn + cr, leftAngleAt(rIn + cr));
-  const [pLeftOutEdgeX, pLeftOutEdgeY] = polar(cx, cy, rOut - cr, leftAngleAt(rOut - cr));
-  const [cLeftOutX, cLeftOutY] = polar(cx, cy, rOut, aOutStart);
-  const [pOutStartX, pOutStartY] = polar(cx, cy, rOut, outerArcStart);
-  const [pOutEndX, pOutEndY] = polar(cx, cy, rOut, outerArcEnd);
-  const [cRightOutX, cRightOutY] = polar(cx, cy, rOut, aOutEnd);
-  const [pRightOutEdgeX, pRightOutEdgeY] = polar(cx, cy, rOut - cr, rightAngleAt(rOut - cr));
-  const [pRightInEdgeX, pRightInEdgeY] = polar(cx, cy, rIn + cr, rightAngleAt(rIn + cr));
-  const [cRightInX, cRightInY] = polar(cx, cy, rIn, aInEnd);
-  const [pInEndX, pInEndY] = polar(cx, cy, rIn, innerArcEnd);
-  const [pInStartX, pInStartY] = polar(cx, cy, rIn, innerArcStart);
-  const [cLeftInX, cLeftInY] = polar(cx, cy, rIn, aInStart);
-
-  const d = [
-    `M ${fmt(pLeftInEdgeX)} ${fmt(pLeftInEdgeY)}`,
-    `L ${fmt(pLeftOutEdgeX)} ${fmt(pLeftOutEdgeY)}`,
-    `Q ${fmt(cLeftOutX)} ${fmt(cLeftOutY)} ${fmt(pOutStartX)} ${fmt(pOutStartY)}`,
-    `A ${fmt(rOut)} ${fmt(rOut)} 0 ${largeArcOuter} 1 ${fmt(pOutEndX)} ${fmt(pOutEndY)}`,
-    `Q ${fmt(cRightOutX)} ${fmt(cRightOutY)} ${fmt(pRightOutEdgeX)} ${fmt(pRightOutEdgeY)}`,
-    `L ${fmt(pRightInEdgeX)} ${fmt(pRightInEdgeY)}`,
-    `Q ${fmt(cRightInX)} ${fmt(cRightInY)} ${fmt(pInEndX)} ${fmt(pInEndY)}`,
-    `A ${fmt(rIn)} ${fmt(rIn)} 0 ${largeArcInner} 0 ${fmt(pInStartX)} ${fmt(pInStartY)}`,
-    `Q ${fmt(cLeftInX)} ${fmt(cLeftInY)} ${fmt(pLeftInEdgeX)} ${fmt(pLeftInEdgeY)}`,
-    'Z',
-  ].join(' ');
-
-  return { d, midAngle };
-}
+const PIN_BUTTON_SIZE = 16;
+const SECTOR_POP_PX = 3.5;
 
 export const CliRadialPalette: React.FC<CliRadialPaletteProps> = ({
   anchorRect,
@@ -182,6 +60,7 @@ export const CliRadialPalette: React.FC<CliRadialPaletteProps> = ({
   const menuGhostRef = useMemo(() => createExitGhostRef<HTMLDivElement>('radial-palette-exit', ['radial-palette-enter'], (node) => { menuRef.current = node; }), []);
   const [activeCliId, setActiveCliId] = useState<string | null>(null);
   const [accountCliId, setAccountCliId] = useState<string | null>(null);
+  const [laserState, setLaserState] = useState<LaserVisualState | null>(null);
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
 
   const geom = useMemo(() => computeRadialWheelGeometry(clis.length), [clis.length]);
@@ -189,7 +68,7 @@ export const CliRadialPalette: React.FC<CliRadialPaletteProps> = ({
   const sectors = useMemo(
     () =>
       clis.map((cli, index) => {
-        const { d, midAngle } = buildRoundedSectorPath(
+        const { d, midAngle, startAngle, endAngle } = buildRoundedSectorPath(
           geom.cx,
           geom.cy,
           geom.rIn,
@@ -199,25 +78,67 @@ export const CliRadialPalette: React.FC<CliRadialPaletteProps> = ({
           geom.gapPx,
           geom.cornerRadius,
         );
-        const [ix, iy] = polar(geom.cx, geom.cy, geom.rMid, midAngle);
-        const [pinX, pinY] = polar(geom.cx, geom.cy, geom.rOut - 8, midAngle + Math.min(0.24, Math.PI / Math.max(clis.length * 2.1, 4)));
+        const [ix, iy] = polarPoint(geom.cx, geom.cy, geom.rMid, midAngle);
+        const pinAngleOffset = clis.length <= 1 ? 0.34 : Math.min(0.36, (Math.PI / clis.length) * 0.62);
+        const [pinX, pinY] = polarPoint(geom.cx, geom.cy, geom.rOut - 15, midAngle + pinAngleOffset);
+        const arcPad = clis.length <= 1 ? 0 : Math.min(0.08, ((endAngle - startAngle) * 0.12));
+        const outerArcD = buildArcPath(
+          geom.cx,
+          geom.cy,
+          geom.rOut - 2.4,
+          startAngle + arcPad,
+          endAngle - arcPad,
+        );
+        const brandRgb = resolveCliBrandRgb(cli.id, cli.icon);
         return {
           cli,
           d,
+          outerArcD,
+          brandRgb,
           midAngle,
           ix,
           iy,
           pinX,
           pinY,
-          popX: Math.cos(midAngle) * 3.5,
-          popY: Math.sin(midAngle) * 3.5,
+          popX: Math.cos(midAngle) * SECTOR_POP_PX,
+          popY: Math.sin(midAngle) * SECTOR_POP_PX,
         };
       }),
     [clis, geom],
   );
 
+  // 中心圆外缘受激弧路径（局部坐标系以圆心为原点，正 X 轴对准命中点，随激光旋转层同步转向）
+  const hubImpactArcD = useMemo(
+    () => buildArcPath(0, 0, geom.rHub + 1.2, -0.5, 0.5),
+    [geom.rHub],
+  );
+
+  const activateSector = useCallback((cliId: string | null, syncAccounts = true) => {
+    setActiveCliId(cliId);
+    if (syncAccounts) {
+      setAccountCliId(cliId && accountsForCli(cliId).length > 0 ? cliId : null);
+    }
+    if (!cliId) return;
+    const target = sectors.find((item) => item.cli.id === cliId);
+    if (!target) return;
+    const segment = computeLaserSegment(geom, target.midAngle, SECTOR_POP_PX);
+    setLaserState((prev) => {
+      const wasActive = activeCliId !== null && prev !== null;
+      const sameTarget = activeCliId === cliId && prev !== null;
+      if (sameTarget) return prev;
+      return {
+        angleDeg: wasActive ? advanceShortestAngle(prev.angleDeg, segment.angleDeg) : segment.angleDeg,
+        length: segment.length,
+        rgb: target.brandRgb,
+        animateRotate: wasActive,
+        pulseKey: (prev?.pulseKey ?? 0) + 1,
+      };
+    });
+  }, [accountsForCli, activeCliId, geom, sectors]);
+
   // 若某个 CLI 有多账号且当前悬停/聚焦在其上，展示紧贴圆盘下方的紧凑账号选择条
-  const hoveredCli = useMemo(() => clis.find((item) => item.id === activeCliId) ?? null, [clis, activeCliId]);
+  const activeSector = useMemo(() => sectors.find((item) => item.cli.id === activeCliId) ?? null, [sectors, activeCliId]);
+  const hoveredCli = activeSector?.cli ?? null;
   const shownAccountCli = useMemo(() => {
     const id = accountCliId ?? activeCliId;
     if (!id) return null;
@@ -285,6 +206,8 @@ export const CliRadialPalette: React.FC<CliRadialPaletteProps> = ({
 
   const finalPos = pos ?? fallbackPos;
   const folderShortName = folderName(folderPath);
+  const hasActive = activeSector !== null;
+  const activeBrandRgb = activeSector?.brandRgb ?? null;
 
   return (
     <div
@@ -292,19 +215,22 @@ export const CliRadialPalette: React.FC<CliRadialPaletteProps> = ({
       role="menu"
       aria-label={t('在 {name} 中新建任务', { name: folderShortName })}
       data-cli-radial-palette
+      data-has-active={hasActive ? 'true' : undefined}
       tabIndex={-1}
-      style={{ left: finalPos.left, top: finalPos.top, width: geom.size }}
+      style={{
+        left: finalPos.left,
+        top: finalPos.top,
+        width: geom.size,
+        ...(activeBrandRgb ? { '--active-rgb': activeBrandRgb } : {}),
+      } as React.CSSProperties}
       className="radial-palette-enter pointer-events-none fixed z-50 select-none overflow-visible outline-none"
       onClick={(e) => e.stopPropagation()}
       onContextMenu={(e) => e.preventDefault()}
       onKeyDown={handleKeyDown}
-      onMouseLeave={() => {
-        setActiveCliId(null);
-        setAccountCliId(null);
-      }}
+      onMouseLeave={() => activateSector(null)}
     >
       <div className="relative" style={{ width: geom.size, height: geom.size }}>
-        {/* 中空圆角分瓣色环底盘：中性磨砂底色，悬停/聚焦时主题强调色高亮并微幅外扩 */}
+        {/* 品牌色分层圆环底盘：各 CLI 扇区带低饱和品牌色与外缘彩弧，内侧凹槽为激光束留出清晰通道 */}
         <svg
           width={geom.size}
           height={geom.size}
@@ -320,9 +246,9 @@ export const CliRadialPalette: React.FC<CliRadialPaletteProps> = ({
             fill="transparent"
             className="pointer-events-auto"
           />
-          {/* 不透明灰色整盘底：扇区弹出或描边之间都不会透出底部内容 */}
+          {/* 不透明整盘底：扇区弹出或描边之间都不会透出底部内容 */}
           <circle cx={geom.cx} cy={geom.cy} r={geom.rOut} className="radial-palette-disc" />
-          {sectors.map(({ cli, d, popX, popY }, index) => {
+          {sectors.map(({ cli, d, popX, popY, brandRgb }, index) => {
             const isActive = activeCliId === cli.id;
             const isPinned = pinnedCliSet.has(cli.id);
             return (
@@ -333,14 +259,12 @@ export const CliRadialPalette: React.FC<CliRadialPaletteProps> = ({
                 data-active={isActive ? 'true' : undefined}
                 data-pinned={isPinned ? 'true' : undefined}
                 style={{
-                  transform: isActive ? `translate(${fmt(popX)}px, ${fmt(popY)}px)` : 'translate(0px, 0px)',
+                  transform: isActive ? `translate(${fmtCoord(popX)}px, ${fmtCoord(popY)}px)` : 'translate(0px, 0px)',
                   '--i': index,
+                  ...(brandRgb ? { '--sector-rgb': brandRgb } : {}),
                 } as React.CSSProperties}
                 className="radial-palette-sector pointer-events-auto cursor-pointer"
-                onMouseEnter={() => {
-                  setActiveCliId(cli.id);
-                  setAccountCliId(accountsForCli(cli.id).length > 0 ? cli.id : null);
-                }}
+                onMouseEnter={() => activateSector(cli.id)}
                 onClick={() => {
                   onSelectCli(cli.id);
                   onClose();
@@ -348,7 +272,99 @@ export const CliRadialPalette: React.FC<CliRadialPaletteProps> = ({
               />
             );
           })}
+          {/* 外缘品牌光谱弧：打破单调灰环，悬停时该扇区外弧点亮增粗 */}
+          {sectors.map(({ cli, outerArcD, popX, popY, brandRgb }, index) => {
+            const isActive = activeCliId === cli.id;
+            return (
+              <path
+                key={`arc-${cli.id}`}
+                d={outerArcD}
+                data-radial-arc={cli.id}
+                data-active={isActive ? 'true' : undefined}
+                fill="none"
+                strokeLinecap="round"
+                style={{
+                  transform: isActive ? `translate(${fmtCoord(popX)}px, ${fmtCoord(popY)}px)` : 'translate(0px, 0px)',
+                  '--i': index,
+                  ...(brandRgb ? { '--sector-rgb': brandRgb } : {}),
+                } as React.CSSProperties}
+                className="radial-palette-arc pointer-events-none"
+              />
+            );
+          })}
+          {/* 内环能量槽：位于扇区内缘与中心圆之间，形成深邃的激光飞行通道 */}
+          <circle cx={geom.cx} cy={geom.cy} r={geom.rIn} className="radial-palette-channel" />
+          <circle
+            cx={geom.cx}
+            cy={geom.cy}
+            r={geom.rHub + geom.channelGap / 2}
+            fill="none"
+            className="radial-palette-channel-ring"
+            data-active={hasActive ? 'true' : undefined}
+          />
         </svg>
+
+        {/* 悬停激光连接系统：以圆心为极坐标原点旋转追踪，从扇区图标内缘射入中心圆边界 */}
+        {laserState && (
+          <div
+            aria-hidden="true"
+            data-radial-laser
+            data-active={hasActive ? 'true' : undefined}
+            data-animate-rotate={laserState.animateRotate ? 'true' : undefined}
+            style={{
+              left: geom.cx,
+              top: geom.cy,
+              transform: `rotate(${fmtCoord(laserState.angleDeg)}deg)`,
+              ...(laserState.rgb ? { '--laser-rgb': laserState.rgb } : {}),
+            } as React.CSSProperties}
+            className="radial-laser-layer pointer-events-none absolute z-[4]"
+          >
+            {/* 命中点两侧贴合中心圆外缘的受激能量弧 */}
+            <svg
+              width="2"
+              height="2"
+              viewBox="-1 -1 2 2"
+              className="radial-laser-hub-arc-svg pointer-events-none absolute left-0 top-0 overflow-visible"
+            >
+              <path
+                d={hubImpactArcD}
+                fill="none"
+                strokeLinecap="round"
+                className="radial-laser-hub-arc"
+              />
+            </svg>
+            {/* 激光光束三层本体（宽柔光晕 + 饱和主束 + 亮芯 + 高速能量光粒） */}
+            <div
+              key={laserState.pulseKey}
+              data-radial-laser-beam
+              style={{
+                left: geom.rHub,
+                width: laserState.length,
+                '--laser-len': `${fmtCoord(laserState.length)}px`,
+              } as React.CSSProperties}
+              className="radial-laser-track absolute top-0"
+            >
+              <span className="radial-laser-glow" />
+              <span className="radial-laser-beam" />
+              <span className="radial-laser-core" />
+              <span className="radial-laser-lane">
+                <span className="radial-laser-pulse" />
+              </span>
+            </div>
+            {/* 命中中心圆外缘的能量焊点与扩散涟漪 */}
+            <span
+              key={`hit-${laserState.pulseKey}`}
+              style={{ left: geom.rHub }}
+              className="radial-laser-impact"
+            />
+            <span
+              key={`rip-${laserState.pulseKey}`}
+              style={{ left: geom.rHub }}
+              className="radial-laser-ripple"
+            />
+          </div>
+        )}
+
         <span
           aria-hidden="true"
           className="radial-palette-scan pointer-events-none absolute rounded-full"
@@ -356,7 +372,7 @@ export const CliRadialPalette: React.FC<CliRadialPaletteProps> = ({
         />
 
         {/* 每个扇形块中心的 CLI 图标按钮与外缘置顶角标 */}
-        {sectors.map(({ cli, ix, iy, pinX, pinY, popX, popY }, index) => {
+        {sectors.map(({ cli, ix, iy, pinX, pinY, popX, popY, brandRgb }, index) => {
           const isActive = activeCliId === cli.id;
           const isPinned = pinnedCliSet.has(cli.id);
           const cliAccounts = accountsForCli(cli.id);
@@ -368,26 +384,22 @@ export const CliRadialPalette: React.FC<CliRadialPaletteProps> = ({
                 type="button"
                 role="menuitem"
                 data-cli-menu-item={cli.id}
+                data-active={isActive ? 'true' : undefined}
                 title={cli.name}
                 style={{
                   left: ix - slotSize / 2,
                   top: iy - slotSize / 2,
                   width: slotSize,
                   height: slotSize,
-                  transform: isActive ? `translate(${fmt(popX)}px, ${fmt(popY)}px) scale(1.08)` : 'translate(0px, 0px) scale(1)',
+                  transform: isActive ? `translate(${fmtCoord(popX)}px, ${fmtCoord(popY)}px) scale(1.12)` : 'translate(0px, 0px) scale(1)',
                   '--i': index,
-                  '--fx': `${fmt(geom.cx - ix)}px`,
-                  '--fy': `${fmt(geom.cy - iy)}px`,
+                  '--fx': `${fmtCoord(geom.cx - ix)}px`,
+                  '--fy': `${fmtCoord(geom.cy - iy)}px`,
+                  ...(brandRgb ? { '--sector-rgb': brandRgb } : {}),
                 } as React.CSSProperties}
-                className="cli-menu-neon-item radial-palette-slot pointer-events-auto absolute flex items-center justify-center rounded-full text-fg outline-none transition-transform duration-150"
-                onMouseEnter={() => {
-                  setActiveCliId(cli.id);
-                  setAccountCliId(hasAccounts ? cli.id : null);
-                }}
-                onFocus={() => {
-                  setActiveCliId(cli.id);
-                  setAccountCliId(hasAccounts ? cli.id : null);
-                }}
+                className="cli-menu-neon-item radial-palette-slot pointer-events-auto absolute z-[5] flex items-center justify-center rounded-full text-fg outline-none transition-transform duration-150"
+                onMouseEnter={() => activateSector(cli.id)}
+                onFocus={() => activateSector(cli.id)}
                 onClick={() => {
                   onSelectCli(cli.id);
                   onClose();
@@ -411,22 +423,20 @@ export const CliRadialPalette: React.FC<CliRadialPaletteProps> = ({
                   aria-checked={isPinned}
                   aria-label={t('置顶 {name}', { name: cli.name })}
                   title={isPinned ? t('取消置顶 {name}', { name: cli.name }) : t('置顶 {name}', { name: cli.name })}
+                  data-pinned={isPinned ? 'true' : undefined}
+                  data-sector-active={isActive ? 'true' : undefined}
                   style={{
                     left: pinX - PIN_BUTTON_SIZE / 2,
                     top: pinY - PIN_BUTTON_SIZE / 2,
                     width: PIN_BUTTON_SIZE,
                     height: PIN_BUTTON_SIZE,
-                    transform: isActive ? `translate(${fmt(popX)}px, ${fmt(popY)}px)` : 'translate(0px, 0px)',
-                  }}
-                  className={`radial-palette-pin pointer-events-auto absolute flex items-center justify-center rounded-full border transition-all duration-150 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent ${
-                    isPinned
-                      ? 'border-accent/60 bg-elevated text-accent opacity-100 shadow-sm'
-                      : isActive
-                        ? 'border-line-strong/80 bg-elevated text-fg-faint opacity-100 hover:border-accent/60 hover:text-accent'
-                        : 'border-line-strong/70 bg-elevated text-fg-faint opacity-0 hover:opacity-100'
-                  }`}
-                  onMouseEnter={() => setActiveCliId(cli.id)}
-                  onFocus={() => setActiveCliId(cli.id)}
+                    transform: isActive ? `translate(${fmtCoord(popX)}px, ${fmtCoord(popY)}px)` : 'translate(0px, 0px)',
+                    '--i': index,
+                    ...(brandRgb ? { '--sector-rgb': brandRgb } : {}),
+                  } as React.CSSProperties}
+                  className="radial-palette-pin pointer-events-auto absolute z-[6] flex items-center justify-center rounded-full border outline-none transition-all duration-150"
+                  onMouseEnter={() => activateSector(cli.id, false)}
+                  onFocus={() => activateSector(cli.id, false)}
                   onClick={(e) => {
                     e.stopPropagation();
                     const button = e.currentTarget;
@@ -443,28 +453,29 @@ export const CliRadialPalette: React.FC<CliRadialPaletteProps> = ({
           );
         })}
 
-        {/* 圆环中心圆盘：悬停时显示当前 CLI 名称；常态显示文件夹简称与自定义新建入口 */}
+        {/* 圆环中心圆盘：悬停时受激光激发显示当前 CLI；常态显示文件夹简称与自定义新建入口 */}
         <div
+          data-active={hasActive ? 'true' : undefined}
           style={{
             left: geom.cx - geom.hubDiameter / 2,
             top: geom.cy - geom.hubDiameter / 2,
             width: geom.hubDiameter,
             height: geom.hubDiameter,
-          }}
-          className="radial-palette-hub bg-elevated pointer-events-auto absolute flex flex-col items-center justify-center rounded-full border border-line-strong/75 px-2 text-center"
-          onMouseEnter={() => {
-            setActiveCliId(null);
-            setAccountCliId(null);
-          }}
+            ...(activeBrandRgb ? { '--hub-rgb': activeBrandRgb } : {}),
+          } as React.CSSProperties}
+          className="radial-palette-hub bg-elevated pointer-events-auto absolute z-[3] flex flex-col items-center justify-center rounded-full border border-line-strong/75 px-2 text-center"
+          onMouseEnter={() => activateSector(null)}
         >
           {hoveredCli ? (
-            <div className="pointer-events-none flex w-full flex-col items-center justify-center gap-1 px-1">
-              <BrandIcon icon={hoveredCli.icon} size={18} />
+            <div key={hoveredCli.id} className="radial-hub-active-content pointer-events-none flex w-full flex-col items-center justify-center gap-1 px-1">
+              <span className="radial-hub-icon-halo flex h-7 w-7 items-center justify-center rounded-full">
+                <BrandIcon icon={hoveredCli.icon} size={18} />
+              </span>
               <span className="max-w-full truncate text-xs font-medium leading-tight text-fg" data-radial-center-label>
                 {hoveredCli.name}
               </span>
               {pinnedCliSet.has(hoveredCli.id) && (
-                <Pin size={9} className="fill-current text-accent" aria-hidden="true" />
+                <Pin size={9} className="radial-hub-pin fill-current" aria-hidden="true" />
               )}
             </div>
           ) : (
@@ -498,7 +509,7 @@ export const CliRadialPalette: React.FC<CliRadialPaletteProps> = ({
         <div
           className="radial-palette-accounts bg-elevated pointer-events-auto mt-1.5 flex flex-wrap items-center justify-center gap-1 rounded-xl border border-line-strong/80 px-2 py-1.5 shadow-lg"
           onMouseEnter={() => {
-            setActiveCliId(shownAccountCli.id);
+            activateSector(shownAccountCli.id, false);
             setAccountCliId(shownAccountCli.id);
           }}
         >

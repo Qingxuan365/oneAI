@@ -18,7 +18,7 @@ export const HomeGreeting: React.FC<HomeGreetingProps> = ({ workStartTime, workE
   const Icon = slot.icon === 'day' ? Sun : slot.icon === 'evening' ? Moon : BedDouble;
   const iconTone = slot.icon === 'day' ? 'text-warning' : slot.icon === 'evening' ? 'text-fg-muted' : 'text-accent';
   return (
-    <p className="flex min-w-0 items-center justify-center gap-1.5 text-xs text-fg-subtle" aria-live="polite">
+    <p className="flex min-w-0 items-center justify-start gap-1.5 text-xs text-fg-subtle" aria-live="polite">
       <Icon size={13} className={`shrink-0 ${iconTone}`} aria-hidden="true" />
       <span data-home-greeting className="min-w-0 truncate">{text}</span>
     </p>

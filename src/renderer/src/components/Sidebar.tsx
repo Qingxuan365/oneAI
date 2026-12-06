@@ -505,7 +505,7 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
           </div>
         )}
 
-        {!projectsCollapsed && <div className="space-y-2.5">
+        {!projectsCollapsed && <div className="space-y-2">
           {folders.map((folder) => (
             <FolderSection
               key={folderKey(folder.path)}
@@ -528,18 +528,21 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
       </div>
 
       {showMusicPlayer && <MusicPlayer key="music-player" directory={musicDirectory} streams={musicStreams} />}
-      {/* 底栏：左侧区域截图、右侧设置，两个不带底框的工具栏按钮平分宽度 */}
-      <div data-sidebar-footer className="flex shrink-0 items-center gap-1 px-2.5 pb-2.5 pt-1">
-        {onStartScreenshot && (
-          <button type="button" onClick={onStartScreenshot} data-sidebar-screenshot className="sidebar-footer-btn" title={t('区域截图')}>
-            <Scissors size={15} className="shrink-0 text-accent" aria-hidden="true" />
-            <span className="min-w-0 truncate">{t('截图')}</span>
+      {/* 底栏：轻玻璃工具坞，左侧区域截图、右侧设置，收口侧栏底部重心 */}
+      <div data-sidebar-footer className="shrink-0 px-2.5 pb-2.5 pt-2">
+        <div className="sidebar-footer-dock flex items-center gap-1 rounded-xl p-1">
+          {onStartScreenshot && (
+            <button type="button" onClick={onStartScreenshot} data-sidebar-screenshot className="sidebar-footer-btn" title={t('区域截图')}>
+              <Scissors size={15} className="shrink-0 text-accent" aria-hidden="true" />
+              <span className="min-w-0 truncate">{t('截图')}</span>
+            </button>
+          )}
+          {onStartScreenshot && <span className="sidebar-footer-divider" aria-hidden="true" />}
+          <button type="button" onClick={onOpenSettings} data-sidebar-settings className="sidebar-footer-btn" title={t('设置 (Ctrl+,)')}>
+            <Settings size={15} className="shrink-0 text-accent" aria-hidden="true" />
+            <span className="min-w-0 truncate">{t('设置')}</span>
           </button>
-        )}
-        <button type="button" onClick={onOpenSettings} data-sidebar-settings className="sidebar-footer-btn" title={t('设置 (Ctrl+,)')}>
-          <Settings size={15} className="shrink-0 text-accent" aria-hidden="true" />
-          <span className="min-w-0 truncate">{t('设置')}</span>
-        </button>
+        </div>
       </div>
       {contextMenu}
       {onResizeWidth && (

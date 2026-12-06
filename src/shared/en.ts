@@ -1357,7 +1357,6 @@ export const EN: Record<string, string> = {
   '{n} 个运行中': '{n} running',
   '{n} 个待查看': '{n} to review',
   '{n} 个启动失败': '{n} failed to start',
-  '暂无任务': 'No tasks yet',
   '进入「{name}」的终端': 'Open the terminal of "{name}"',
   '终端暂无输出': 'No terminal output yet',
   '该终端还没打开过，进入后显示画面': 'Not opened yet. Open it to see its screen',
