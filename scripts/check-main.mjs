@@ -95,9 +95,10 @@ try {
         fs.mkdirSync(path.join(fixtureRoot, 'music'), { recursive: true });
         fs.mkdirSync(path.join(fixtureRoot, 'userData'), { recursive: true });
 
-        import { PtyManager, PtyOutputBatcher } from './src/main/pty-manager';
+        import { PtyManager, PtyOutputBatcher, withCodexInlineMode } from './src/main/pty-manager';
         import { findActiveShellRoots, terminalShellReader } from './src/main/terminal-shell-activity';
-        import { computeSessionUsage, parseAgyUsage, parseAgyUsageGroups, parseTomlStrings, readCodexRateWindows } from './src/main/quota-service';
+        import { computeSessionUsage, inferAgyContextWindow, parseAgyUsage, parseAgyUsageGroups, parseTomlStrings, readCodexRateWindows } from './src/main/quota-service';
+        import { altScrollKeysFor } from './src/renderer/src/terminalScrollTop';
         import { estimateModelCostUsd } from './src/main/model-pricing';
         import { buildDashboardStats, readDiskCache, scheduleSaveDiskCache } from './src/main/usage-stats';
         import { computeDashboardView, dashboardFilterOptions, reconcileDashboardFilter } from './src/renderer/src/dashboardMetrics';
@@ -484,6 +485,24 @@ try {
           assert.equal(spawned.at(-1)!.file, 'wsl.exe');
           await mgr.createSession({ id: 'task-comment', command: 'mycli --fast # trailing comment', cwd: workDir, shell: true });
           assert.match(spawned.at(-1)!.args.at(-1)!, /mycli --fast # trailing comment\\nif \\(\\$null -ne \\$LASTEXITCODE\\)/);
+
+          // Codex interactive launches get --no-alt-screen so OneAI scrollback / back-to-top work natively
+          assert.equal(withCodexInlineMode('codex'), 'codex --no-alt-screen');
+          assert.equal(withCodexInlineMode('codex resume abc-123'), 'codex --no-alt-screen resume abc-123');
+          assert.equal(withCodexInlineMode('codex --model gpt-5.4'), 'codex --no-alt-screen --model gpt-5.4');
+          assert.equal(withCodexInlineMode('codex --no-alt-screen'), 'codex --no-alt-screen');
+          assert.equal(withCodexInlineMode('codex -c tui.alternate_screen=always'), 'codex -c tui.alternate_screen=always');
+          assert.equal(withCodexInlineMode('codex login'), 'codex login');
+          assert.equal(withCodexInlineMode('codex update'), 'codex update');
+          assert.equal(withCodexInlineMode('codex exec "hi"'), 'codex exec "hi"');
+          assert.equal(withCodexInlineMode('claude'), 'claude');
+
+          const codexRes = await mgr.createSession({ id: 'task-codex', command: 'codex', cwd: workDir });
+          assert.equal(codexRes.success, true);
+          assert.ok(spawned.at(-1)!.args.at(-1)!.includes('\\ncodex --no-alt-screen\\n'));
+          const codexResumeRes = await mgr.createSession({ id: 'task-codex-resume', command: 'codex resume sess-1', cwd: workDir });
+          assert.equal(codexResumeRes.success, true);
+          assert.ok(spawned.at(-1)!.args.at(-1)!.includes('\\ncodex --no-alt-screen resume sess-1\\n'));
           mgr.destroyAll();
         });
 
@@ -2089,6 +2108,36 @@ try {
           assert.equal(agyUsage.ctxTokens, 195_000);
           assert.equal(agyUsage.ctxPercent, undefined);
           assert.equal(agyUsage.cacheHitPercent, 95);
+
+          // inferAgyContextWindow maps known Antigravity models to public windows and keeps Auto/unknown undefined
+          assert.equal(inferAgyContextWindow('gemini-4-neon-high'), 1_048_576);
+          assert.equal(inferAgyContextWindow('Gemini 4 Carbon (Medium)'), 1_048_576);
+          assert.equal(inferAgyContextWindow('Orchestrator (Neon)'), 1_048_576);
+          assert.equal(inferAgyContextWindow('gemini-2.5-pro'), 1_048_576);
+          assert.equal(inferAgyContextWindow('Claude Opus 5.5 (High)'), 200_000);
+          assert.equal(inferAgyContextWindow('claude-sonnet-4-6-1m'), 1_000_000);
+          assert.equal(inferAgyContextWindow('GPT-5 (High)'), 400_000);
+          assert.equal(inferAgyContextWindow('GPT-4.1'), 1_000_000);
+          assert.equal(inferAgyContextWindow('GPT-OSS 120B (Medium)'), 131_072);
+          assert.equal(inferAgyContextWindow('Auto'), undefined);
+          assert.equal(inferAgyContextWindow('unknown-custom-model'), undefined);
+
+          const agyWithWindow = computeSessionUsage({
+            input: 2_251,
+            output: 323,
+            cacheRead: 186_255,
+            lastCtxTokens: 188_506,
+            ctxWindow: inferAgyContextWindow('gemini-4-neon-high'),
+          });
+          assert.equal(agyWithWindow.ctxWindow, 1_048_576);
+          assert.equal(agyWithWindow.ctxPercent, 18);
+
+          // Alternate screen top/bottom key mappings for supported full-screen CLIs
+          assert.deepEqual(altScrollKeysFor('claude'), { top: '\\x1b[1;5H', bottom: '\\x1b[1;5F' });
+          assert.deepEqual(altScrollKeysFor('opencode'), { top: '\\x07', bottom: '\\x1b\\x07' });
+          assert.equal(altScrollKeysFor('codex'), null);
+          assert.equal(altScrollKeysFor('kimi'), null);
+          assert.equal(altScrollKeysFor(undefined), null);
         });
 
         test('Codex quota uses window duration and keeps missing or expired balances unknown', () => {

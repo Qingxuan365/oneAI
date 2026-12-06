@@ -610,27 +610,90 @@ html, body, #root {
     @apply rounded-xl border border-accent/65 bg-accent/15 text-xs font-medium text-accent transition-all duration-150;
     box-shadow: 0 2px 10px -4px rgb(var(--color-accent) / 0.35), inset 0 1px 0 var(--glass-spec-top);
   }
-  /* 侧栏分区标题（macOS 侧栏 section header）：11px 半粗灰字，不画分隔线，不加底色、随列表滚动 */
+  /* 侧栏分区标题（macOS 侧栏 + AI 指挥台微轨线）：13px 半粗，文字与操作区之间由渐变数据轨线衔接 */
   .sidebar-section-head {
-    @apply flex items-center gap-1.5 px-2 pb-1 pt-3 text-ui font-semibold text-fg-faint;
+    @apply flex items-center gap-1.5 px-2 pb-1.5 pt-3 text-ui font-semibold text-fg-faint;
   }
-  /* 侧栏顶部一行两张入口卡片（数据面板、主页）：常态是浅底加细边框的圆角卡片，悬停加深，当前页用选中色 */
+  .sidebar-section-rule {
+    flex: 1;
+    min-width: 0;
+    height: 1px;
+    background: linear-gradient(
+      90deg,
+      rgb(var(--color-accent) / 0.4) 0%,
+      rgb(var(--color-line-strong) / 0.42) 55%,
+      transparent 100%
+    );
+  }
+  /* 侧栏顶部入口卡片（数据面板、会话面板、主页）：玻璃微光底 + 顶部镜面边 + 底部微光指示条 */
   .sidebar-nav-card {
-    @apply flex h-9 min-w-0 items-center justify-center gap-1.5 rounded-lg border border-line/70 bg-muted/40 px-2 text-ui text-fg-muted transition-colors hover:border-line-strong hover:bg-hover/80 hover:text-fg;
+    @apply relative flex h-9 min-w-0 items-center justify-center gap-1.5 rounded-lg border border-line/75 px-2 text-ui text-fg-muted transition-[background,border-color,color,box-shadow] duration-150;
+    background: linear-gradient(180deg, rgb(var(--color-fg) / 0.055), rgb(var(--color-fg) / 0.018));
+    box-shadow:
+      inset 0 1px 0 var(--glass-spec-edge),
+      0 1px 2px rgb(0 0 0 / 0.1);
+  }
+  .sidebar-nav-card::after {
+    content: '';
+    position: absolute;
+    left: 22%;
+    right: 22%;
+    bottom: 0;
+    height: 1.5px;
+    border-radius: 9999px;
+    background: linear-gradient(90deg, transparent, rgb(var(--color-accent) / 0.85), rgb(var(--color-violet) / 0.65), transparent);
+    opacity: 0;
+    transition: opacity 160ms ease, left 180ms ease, right 180ms ease;
+    pointer-events: none;
+  }
+  .sidebar-nav-card:hover {
+    @apply border-accent/35 text-fg;
+    background: linear-gradient(180deg, rgb(var(--color-accent) / 0.1), rgb(var(--color-fg) / 0.025));
+    box-shadow:
+      inset 0 1px 0 var(--glass-spec-top),
+      0 4px 12px -8px rgb(var(--color-accent) / 0.45);
+  }
+  .sidebar-nav-card:hover::after {
+    opacity: 0.6;
+  }
+  .sidebar-nav-card[data-alive='true']:not(.sidebar-nav-card-active) {
+    border-color: rgb(var(--color-success) / 0.28);
+    background: linear-gradient(180deg, rgb(var(--color-success) / 0.085), rgb(var(--color-fg) / 0.018));
+  }
+  .sidebar-nav-card[data-alive='true']:not(.sidebar-nav-card-active)::after {
+    background: linear-gradient(90deg, transparent, rgb(var(--color-success) / 0.8), transparent);
+    opacity: 0.42;
   }
   .sidebar-nav-card-active {
-    @apply border-accent/40 bg-selected font-medium text-fg;
+    @apply border-accent/45 bg-selected font-medium text-fg;
+    background-image: linear-gradient(
+      145deg,
+      rgb(var(--color-accent) / 0.24) 0%,
+      transparent 55%,
+      rgb(var(--color-violet) / 0.16) 100%
+    );
+    box-shadow:
+      inset 0 1px 0 var(--glass-spec-top),
+      0 6px 16px -10px rgb(var(--color-accent) / 0.6);
   }
-  /* 侧栏底栏（设置、截图）：不带底框的工具栏按钮，平分宽度，悬停才出现底色 */
+  .sidebar-nav-card-active::after {
+    left: 16%;
+    right: 16%;
+    opacity: 1;
+  }
+  /* 侧栏底栏（设置、截图）：不带底框的工具栏按钮，平分宽度，悬停浮现科技玻璃底 */
   /* 终端右下角的回到顶部 / 底部按钮：28px 圆形图标，右边距 18px 与状态栏（px-[18px]）里的日期文字右对齐 */
   .terminal-gutter-btn {
     @apply absolute right-[18px] z-20 flex h-7 w-7 items-center justify-center rounded-full border border-line-strong bg-elevated/95 text-fg-muted shadow-md backdrop-blur transition-colors hover:border-accent hover:bg-control-hover hover:text-accent;
   }
   .sidebar-footer-btn {
-    @apply flex h-8 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-lg px-2 text-ui text-fg-muted transition-colors hover:bg-hover/80 hover:text-fg;
+    @apply flex h-8 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-lg border border-transparent px-2 text-ui text-fg-muted transition-[background,border-color,color,box-shadow] duration-150 hover:border-accent/25 hover:bg-accent/[0.08] hover:text-fg;
+  }
+  .sidebar-footer-btn:hover {
+    box-shadow: inset 0 1px 0 var(--glass-spec-edge);
   }
   .sidebar-section-btn {
-    @apply flex h-7 shrink-0 items-center justify-center rounded-md font-normal text-fg-subtle transition-colors hover:bg-hover/80 hover:text-fg;
+    @apply flex h-7 shrink-0 items-center justify-center rounded-md border border-transparent font-normal text-fg-subtle transition-[background-color,border-color,color] duration-150 hover:border-accent/25 hover:bg-accent/[0.09] hover:text-fg;
   }
   .task-neon-running {
     overflow: hidden;
@@ -2449,30 +2512,207 @@ input[type='range'].seek-input:disabled { cursor: not-allowed; }
   padding-top: 0.05rem;
 }
 .subtitle-cue-text { min-width: 0; white-space: pre-line; overflow-wrap: anywhere; }
-/* 侧栏项目卡片：淡面板底色 + 顶部高光 + 发丝描边 + 柔和投影；包含当前任务的卡片底色略亮、投影更深，像浮起一层。
- * 不用左侧色条与强描边，选中态仍由任务行的整块填色表达 */
+/*
+ * 侧栏 AI Agent 指挥台科技感层次：
+ * 1. 画布表面：顶部双色神经微光 + 极淡精密坐标点阵（上下边缘略显、中部内容区自然退隐，零常驻动画开销）；
+ * 2. 右侧边缘折射光脊：1px 渐隐 accent/violet 棱光；
+ * 3. 品牌微光底座、等宽芯片版本号胶囊、底栏微光分隔线与「待我处理」信号容器；
+ * 4. 全部使用语义色变量，自动适配 25 套深浅与护眼主题，且不设 transform / contain / filter，避免困住 fixed 浮层。
+ */
+#oneai-sidebar {
+  background-image:
+    radial-gradient(125% 18rem at 16% -2rem, rgb(var(--color-accent) / 0.13) 0%, transparent 62%),
+    radial-gradient(105% 15rem at 88% 2.5rem, rgb(var(--color-violet) / 0.095) 0%, transparent 60%),
+    radial-gradient(110% 14rem at 50% 106%, rgb(var(--color-accent) / 0.085) 0%, transparent 68%),
+    var(--glass-sheen);
+}
+#oneai-sidebar::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  background-image:
+    radial-gradient(circle at 1px 1px, rgb(var(--color-accent) / 0.13) 1px, transparent 0),
+    linear-gradient(180deg, rgb(var(--color-accent) / 0.06) 0%, transparent 26%, transparent 78%, rgb(var(--color-violet) / 0.045) 100%);
+  background-size: 18px 18px, 100% 100%;
+  -webkit-mask-image: linear-gradient(180deg, rgb(0 0 0 / 0.72) 0%, rgb(0 0 0 / 0.22) 26%, rgb(0 0 0 / 0.18) 68%, rgb(0 0 0 / 0.62) 100%);
+  mask-image: linear-gradient(180deg, rgb(0 0 0 / 0.72) 0%, rgb(0 0 0 / 0.22) 26%, rgb(0 0 0 / 0.18) 68%, rgb(0 0 0 / 0.62) 100%);
+}
+#oneai-sidebar::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  right: -1px;
+  bottom: 0;
+  width: 1px;
+  pointer-events: none;
+  z-index: 10;
+  background: linear-gradient(
+    180deg,
+    transparent 0%,
+    rgb(var(--color-accent) / 0.42) 16%,
+    rgb(var(--color-violet) / 0.26) 48%,
+    rgb(var(--color-accent) / 0.22) 82%,
+    transparent 100%
+  );
+}
+#oneai-sidebar > :is([data-sidebar-header], .sidebar-nav-cards, [data-sidebar-scroll], [data-music-player], [data-sidebar-footer], [data-sidebar-rail]) {
+  position: relative;
+  z-index: 1;
+}
+:root[data-theme-mode='light'] #oneai-sidebar {
+  background-image:
+    radial-gradient(125% 18rem at 16% -2rem, rgb(var(--color-accent) / 0.09) 0%, transparent 62%),
+    radial-gradient(105% 15rem at 88% 2.5rem, rgb(var(--color-violet) / 0.065) 0%, transparent 60%),
+    radial-gradient(110% 14rem at 50% 106%, rgb(var(--color-accent) / 0.06) 0%, transparent 68%),
+    var(--glass-sheen);
+}
+:root[data-theme-mode='light'] #oneai-sidebar::before {
+  background-image:
+    radial-gradient(circle at 1px 1px, rgb(var(--color-accent) / 0.12) 1px, transparent 0),
+    linear-gradient(180deg, rgb(var(--color-accent) / 0.04) 0%, transparent 26%, transparent 78%, rgb(var(--color-violet) / 0.03) 100%);
+}
+
+/* 侧栏品牌徽标微光底座、标题渐变与等宽芯片版本号 */
+.sidebar-brand-emblem {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px;
+  border-radius: 0.625rem;
+  box-shadow:
+    0 0 18px -3px rgb(var(--color-accent) / 0.42),
+    0 0 0 1px rgb(var(--color-accent) / 0.22);
+}
+.sidebar-brand-emblem::before {
+  content: '';
+  position: absolute;
+  inset: -6px;
+  border-radius: 9999px;
+  background: radial-gradient(circle, rgb(var(--color-accent) / 0.24) 0%, rgb(var(--color-violet) / 0.12) 48%, transparent 72%);
+  pointer-events: none;
+  z-index: -1;
+}
+.sidebar-brand-name {
+  background: linear-gradient(180deg, rgb(var(--color-fg)) 15%, rgb(var(--color-fg) / 0.76) 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+:root[data-theme-mode='light'] .sidebar-brand-name {
+  background: none;
+  -webkit-text-fill-color: currentColor;
+}
+.sidebar-version-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.0625rem 0.45rem;
+  border-radius: 9999px;
+  border: 1px solid rgb(var(--color-accent) / 0.22);
+  background: rgb(var(--color-accent) / 0.075);
+  box-shadow: inset 0 1px 0 var(--glass-spec-edge);
+}
+.sidebar-version-dot {
+  width: 0.3125rem;
+  height: 0.3125rem;
+  border-radius: 9999px;
+  background: rgb(var(--color-accent));
+  box-shadow: 0 0 6px rgb(var(--color-accent) / 0.75);
+}
+
+/* 侧栏「会话面板」在线数微光徽标 */
+.sidebar-running-pill {
+  box-shadow: 0 0 8px rgb(var(--color-success) / 0.55);
+}
+
+/* 侧栏「待我处理」信号容器 */
+.sidebar-attention-box {
+  border-radius: 0.75rem;
+  border: 1px solid rgb(var(--color-warning) / 0.22);
+  background: linear-gradient(180deg, rgb(var(--color-warning) / 0.075), rgb(var(--color-fg) / 0.015));
+  box-shadow: inset 0 1px 0 var(--glass-spec-edge);
+  padding: 0.25rem;
+}
+
+/* 侧栏底栏上方极细微光分隔线 */
+[data-sidebar-footer] {
+  position: relative;
+}
+[data-sidebar-footer]::before {
+  content: '';
+  position: absolute;
+  left: 0.75rem;
+  right: 0.75rem;
+  top: 0;
+  height: 1px;
+  pointer-events: none;
+  background: linear-gradient(90deg, transparent, rgb(var(--color-accent) / 0.28) 35%, rgb(var(--color-violet) / 0.22) 65%, transparent);
+}
+
+/* 侧栏项目卡片：AI Agent 节点玻璃卡（微光渐变面 + 顶部高光丝线 + 发丝描边 + 柔和景深）；
+ * 包含当前任务的卡片浮现顶部棱光丝线与柔和蓝紫氛围透光，不加粗边框与左侧硬色条 */
 .folder-card {
-  background: linear-gradient(180deg, rgb(var(--color-fg) / 0.045), rgb(var(--color-fg) / 0.018));
+  background: linear-gradient(180deg, rgb(var(--color-fg) / 0.052), rgb(var(--color-fg) / 0.016));
   box-shadow:
     inset 0 1px 0 var(--glass-spec-edge),
-    inset 0 0 0 1px rgb(var(--color-line) / 0.55),
-    0 1px 2px rgb(0 0 0 / 0.08);
+    inset 0 0 0 1px rgb(var(--color-line) / 0.62),
+    0 2px 6px -2px rgb(0 0 0 / 0.14);
   transition: background 0.2s ease, box-shadow 0.2s ease, opacity 0.15s ease;
 }
+.folder-card::before {
+  content: '';
+  position: absolute;
+  left: 14%;
+  right: 14%;
+  top: 0;
+  height: 1px;
+  border-radius: 9999px;
+  pointer-events: none;
+  opacity: 0;
+  background: linear-gradient(90deg, transparent, rgb(var(--color-accent) / 0.85) 38%, rgb(var(--color-violet) / 0.6) 68%, transparent);
+  transition: opacity 0.22s ease;
+}
 .folder-card:hover {
+  background: linear-gradient(180deg, rgb(var(--color-accent) / 0.065), rgb(var(--color-fg) / 0.02));
   box-shadow:
-    inset 0 1px 0 var(--glass-spec-edge),
-    inset 0 0 0 1px rgb(var(--color-line) / 0.8),
-    0 2px 6px -2px rgb(0 0 0 / 0.14);
+    inset 0 1px 0 var(--glass-spec-top),
+    inset 0 0 0 1px rgb(var(--color-accent) / 0.26),
+    0 6px 16px -10px rgb(var(--color-accent) / 0.35),
+    0 2px 6px -2px rgb(0 0 0 / 0.16);
+}
+.folder-card:hover::before {
+  opacity: 0.45;
 }
 .folder-card[data-current='true'] {
-  background: linear-gradient(180deg, rgb(var(--color-accent) / 0.08), rgb(var(--color-fg) / 0.02) 70%);
+  background:
+    radial-gradient(110% 85% at 12% 0%, rgb(var(--color-accent) / 0.13) 0%, transparent 62%),
+    radial-gradient(90% 80% at 92% 100%, rgb(var(--color-violet) / 0.08) 0%, transparent 65%),
+    linear-gradient(180deg, rgb(var(--color-fg) / 0.055), rgb(var(--color-fg) / 0.018));
   box-shadow:
-    inset 0 1px 0 var(--glass-spec-edge),
-    inset 0 0 0 1px rgb(var(--color-accent) / 0.16),
-    0 8px 20px -12px rgb(0 0 0 / 0.5);
+    inset 0 1px 0 var(--glass-spec-top),
+    inset 0 0 0 1px rgb(var(--color-accent) / 0.28),
+    0 10px 24px -14px rgb(0 0 0 / 0.55),
+    0 0 22px -14px rgb(var(--color-accent) / 0.55);
 }
-/* 文件夹图标块：圆角小方块，强调色淡底；参考线从它的中心向下延伸 */
+.folder-card[data-current='true']::before {
+  opacity: 1;
+}
+.folder-card[data-running='true'] .folder-card-icon {
+  box-shadow:
+    inset 0 1px 0 var(--glass-spec-top),
+    inset 0 0 0 1px rgb(var(--color-accent) / 0.38),
+    0 0 12px -2px rgb(var(--color-accent) / 0.45);
+}
+:root[data-theme-mode='light'] .folder-card[data-current='true'] {
+  box-shadow:
+    inset 0 1px 0 var(--glass-spec-top),
+    inset 0 0 0 1px rgb(var(--color-accent) / 0.28),
+    0 8px 20px -12px rgb(15 23 42 / 0.16);
+}
+/* 文件夹图标块：芯片感圆角方块，强调色与蓝紫微渐变；参考线从中心向下延伸 */
 .folder-card-icon {
   display: grid;
   place-items: center;
@@ -2480,11 +2720,46 @@ input[type='range'].seek-input:disabled { cursor: not-allowed; }
   height: 1.75rem;
   border-radius: 0.5rem;
   color: rgb(var(--color-accent));
-  background: linear-gradient(180deg, rgb(var(--color-accent) / 0.18), rgb(var(--color-accent) / 0.09));
-  box-shadow: inset 0 1px 0 var(--glass-spec-edge), inset 0 0 0 1px rgb(var(--color-accent) / 0.12);
+  background: linear-gradient(145deg, rgb(var(--color-accent) / 0.22), rgb(var(--color-violet) / 0.11));
+  box-shadow:
+    inset 0 1px 0 var(--glass-spec-top),
+    inset 0 0 0 1px rgb(var(--color-accent) / 0.2);
+  transition: background 0.18s ease, box-shadow 0.18s ease;
 }
-.folder-card-tasks { margin-left: 2.25rem; }
-/* 任务行的 CLI 图标块：中性浅底，跨标题与摘要两行 */
+.folder-card[data-current='true'] .folder-card-icon {
+  background: linear-gradient(145deg, rgb(var(--color-accent) / 0.28), rgb(var(--color-violet) / 0.16));
+  box-shadow:
+    inset 0 1px 0 var(--glass-spec-top),
+    inset 0 0 0 1px rgb(var(--color-accent) / 0.32),
+    0 0 10px -3px rgb(var(--color-accent) / 0.45);
+}
+/* 文件夹任务树导轨：柔和渐隐的纵向科技导轨线 */
+.folder-card-tasks {
+  margin-left: 2.25rem;
+  border-left: 1px solid transparent;
+  border-image: linear-gradient(180deg, rgb(var(--color-accent) / 0.34), rgb(var(--color-line) / 0.55) 60%, transparent) 1;
+}
+.folder-card:not([data-current='true']) .folder-card-tasks {
+  border-image: linear-gradient(180deg, rgb(var(--color-line-strong) / 0.65), rgb(var(--color-line) / 0.35) 70%, transparent) 1;
+}
+/* 文件夹 Git 变更遥测行 */
+.folder-git-row {
+  background: rgb(var(--color-fg) / 0.025);
+  box-shadow: inset 0 0 0 1px rgb(var(--color-line) / 0.35);
+}
+
+/* 任务行：遵守 macOS 侧栏选中态规范，选中行保持纯净整块圆角填色（bg-selected），
+ * 科技感由内部芯片图标底座、状态微光、模型胶囊与外层项目卡片棱光共同承托 */
+.sidebar-task-row:not([data-hud-active='true']):hover {
+  background-color: rgb(var(--color-hover) / 0.78);
+}
+.sidebar-task-row.task-neon-running {
+  box-shadow:
+    0 0 0 1px rgb(var(--color-accent) / 0.36),
+    inset 0 1px 0 var(--glass-spec-top),
+    0 4px 14px -8px rgb(var(--color-accent) / 0.45);
+}
+/* 任务行的 CLI 图标块：微光芯片底座，跨标题与摘要两行 */
 .task-icon-tile {
   display: grid;
   flex-shrink: 0;
@@ -2492,10 +2767,53 @@ input[type='range'].seek-input:disabled { cursor: not-allowed; }
   width: 1.75rem;
   height: 1.75rem;
   border-radius: 0.5rem;
-  background: rgb(var(--color-fg) / 0.06);
-  box-shadow: inset 0 1px 0 var(--glass-spec-edge), inset 0 0 0 1px rgb(var(--color-line) / 0.5);
+  background: linear-gradient(145deg, rgb(var(--color-fg) / 0.09), rgb(var(--color-fg) / 0.03));
+  box-shadow:
+    inset 0 1px 0 var(--glass-spec-edge),
+    inset 0 0 0 1px rgb(var(--color-line) / 0.58);
+  transition: background 0.16s ease, box-shadow 0.16s ease;
 }
-[data-hud-active='true'] .task-icon-tile { background: rgb(var(--color-canvas) / 0.55); }
+[data-hud-active='true'] .task-icon-tile {
+  background: linear-gradient(145deg, rgb(var(--color-canvas) / 0.72), rgb(var(--color-canvas) / 0.42));
+  box-shadow:
+    inset 0 1px 0 var(--glass-spec-top),
+    inset 0 0 0 1px rgb(var(--color-accent) / 0.38),
+    0 0 10px -3px rgb(var(--color-accent) / 0.5);
+}
+/* 等待输入态 LED 柔和静态微光（不动 backgroundColor 与 animation，保证测试兼容且零 GPU 开销） */
+[data-task-status='waiting'] .sidebar-status-dot {
+  box-shadow: 0 0 6px rgb(var(--color-success) / 0.65);
+}
+/* 快捷键序号等宽微键帽 */
+.sidebar-order-key {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1rem;
+  height: 1rem;
+  padding: 0 0.22rem;
+  border-radius: 0.25rem;
+  background: rgb(var(--color-fg) / 0.06);
+  box-shadow: inset 0 0 0 1px rgb(var(--color-line) / 0.45);
+  line-height: 1;
+}
+[data-hud-active='true'] .sidebar-order-key {
+  background: rgb(var(--color-canvas) / 0.38);
+  box-shadow: inset 0 0 0 1px rgb(var(--color-accent) / 0.28);
+  color: rgb(var(--color-fg-muted));
+}
+/* 任务行模型标识微胶囊：紧凑不占宽，突出 AI 模型与推理等级 */
+.sidebar-model-tag {
+  padding: 0 0.22rem;
+  border-radius: 0.25rem;
+  background: rgb(var(--color-fg) / 0.055);
+  box-shadow: inset 0 0 0 1px rgb(var(--color-line) / 0.35);
+}
+[data-hud-active='true'] .sidebar-model-tag {
+  background: rgb(var(--color-canvas) / 0.34);
+  box-shadow: inset 0 0 0 1px rgb(var(--color-accent) / 0.25);
+  color: rgb(var(--color-fg-muted));
+}
 
 /* 「运行中」总览：盖在终端区上的实底层（不用 backdrop-filter，避免大面积模糊持续占用 GPU），下层终端照常保活 */
 .running-overview {
@@ -3284,15 +3602,44 @@ input[type='range'].seek-input:disabled { cursor: not-allowed; }
   85% { transform: translateY(-1px); }
   100% { transform: translateY(0); }
 }
+/* 备用屏 CLI 一步跳到底部时没有逐帧滚动过程，用缓动滑入 + 触底回弹补足向下滚动的过渡感 */
+@keyframes terminal-bottom-glide {
+  0% {
+    transform: translateY(84px);
+    opacity: 0.82;
+    animation-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  48% {
+    transform: translateY(-14px);
+    opacity: 1;
+    animation-timing-function: cubic-bezier(0.25, 1, 0.5, 1);
+  }
+  74% {
+    transform: translateY(3px);
+    animation-timing-function: ease-out;
+  }
+  88% {
+    transform: translateY(-1px);
+    animation-timing-function: ease-out;
+  }
+  100% {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
 .terminal-top-bounce {
   animation: terminal-top-bounce 420ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 .terminal-bottom-bounce {
   animation: terminal-bottom-bounce 420ms cubic-bezier(0.22, 1, 0.36, 1);
 }
+.terminal-bottom-glide {
+  animation: terminal-bottom-glide 520ms both;
+}
 @media (prefers-reduced-motion: reduce) {
   .terminal-top-bounce,
-  .terminal-bottom-bounce { animation: none; }
+  .terminal-bottom-bounce,
+  .terminal-bottom-glide { animation: none; }
 }
 
 /* ---------------------------------------------------------------

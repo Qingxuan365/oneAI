@@ -11,6 +11,32 @@ import { t } from './i18n';
 import { findActiveShellRoots, terminalShellReader } from './terminal-shell-activity';
 import { portsByRoot, readListeningPorts } from './task-ports';
 
+const CODEX_NON_TUI_SUBCOMMANDS = new Set([
+  'login', 'logout', 'exec', 'e', 'mcp', 'mcp-server', 'app-server',
+  'apply', 'a', 'sandbox', 'debug', 'completion', 'cloud', 'features',
+  'review', 'update', 'help', '--help', '-h', '--version', '-v',
+]);
+
+/**
+ * 为 Codex 交互式 TUI 会话补充 `--no-alt-screen`，使其在 OneAI 的普通滚屏区运行，
+ * 原生支持右下角回到顶部 / 回到底部、终端关键词搜索与选区复制。
+ * 非交互子命令（login / update / exec 等）以及用户已显式配置 alternate_screen 的命令原样保留。
+ */
+export function withCodexInlineMode(rawCommand: string): string {
+  const trimmed = rawCommand.trim();
+  const match = trimmed.match(/^(codex(?:\.exe|\.cmd)?)(?:\s+(.*))?$/i);
+  if (!match) return trimmed;
+  const [, bin, rest = ''] = match;
+  if (/(?:^|\s)--no-alt-screen(?:\s|$)/i.test(rest) || /\balternate_screen\s*=/i.test(rest)) {
+    return trimmed;
+  }
+  const firstToken = rest.trim().split(/\s+/)[0]?.toLowerCase() ?? '';
+  if (firstToken && CODEX_NON_TUI_SUBCOMMANDS.has(firstToken)) {
+    return trimmed;
+  }
+  return rest ? `${bin} --no-alt-screen ${rest}` : `${bin} --no-alt-screen`;
+}
+
 export interface CreateSessionOptions {
   id: string;
   command?: string;
@@ -326,7 +352,7 @@ export class PtyManager {
           args = ['-ExecutionPolicy', 'Bypass', '-Command', runAndExit('kimi')];
         } else if (lower === 'codex') {
           file = 'powershell.exe';
-          args = ['-ExecutionPolicy', 'Bypass', '-Command', runAndExit('codex')];
+          args = ['-ExecutionPolicy', 'Bypass', '-Command', runAndExit(withCodexInlineMode(rawCommand))];
         } else if (lower === 'claude') {
           file = 'powershell.exe';
           args = ['-ExecutionPolicy', 'Bypass', '-Command', runAndExit('claude')];
@@ -363,7 +389,7 @@ export class PtyManager {
         } else {
           // 其余带参或无参的 CLI 命令（兼容 .cmd / .ps1 垫片、带引号完整路径与自定义 CLI）统一交由 PowerShell 解析，退出后结束会话
           file = 'powershell.exe';
-          args = ['-ExecutionPolicy', 'Bypass', '-Command', runAndExit(rawCommand)];
+          args = ['-ExecutionPolicy', 'Bypass', '-Command', runAndExit(withCodexInlineMode(rawCommand))];
         }
       } else {
         file = rawCommand;

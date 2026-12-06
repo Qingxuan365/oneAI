@@ -12,7 +12,7 @@ import { t } from '../i18n';
 import { isTerminalProtocolReply, noteUserActivity } from '../taskStatus';
 import { extractPathMatches, PathMatchItem, quoteTerminalPath } from '../../../shared/paths';
 import { nextDraftState, resizePty, writePty, type QueuedPromptBlockReason, type TerminalInstance } from '../terminalSession';
-import { animateScrollToBottom, animateScrollToTop, hasContentAbove, playBottomBounce, playTopBounce } from '../terminalScrollTop';
+import { altScrollKeysFor, animateScrollToBottom, animateScrollToTop, hasContentAbove, playBottomGlide, playTopBounce } from '../terminalScrollTop';
 import { disposeTerminalSafely, getLogicalLine, matchToLinkRange, readScreenLines, readTerminalText, sanitizeTerminalData, type LogicalLine } from '../terminalBuffer';
 import { attachImeAnchor, findDrawnCursorAnchor, IME_ANCHOR_FINDERS } from '../terminalImeAnchor';
 import { resolveXtermTheme } from '../terminalThemes';
@@ -159,38 +159,129 @@ export const TerminalViewport = React.memo(forwardRef<TerminalViewportRef, Termi
     const buf = instance.term.buffer.active;
     const up = buf.type === 'normal' && buf.viewportY < buf.baseY;
     if (!up) instance.bottomMark = buf.baseY;
-    if (buf.type !== 'alternate' && instance.altAtTop) instance.altAtTop = false;
+    if (buf.type !== 'alternate') {
+      instance.cancelAltTopScroll?.();
+      if (instance.altScrollPos !== 'bottom') instance.altScrollPos = 'bottom';
+    }
     // 视口上方确实有内容（不只是清屏留下的空行）时才可一键回到顶部；内容不足一屏不显示
     const canTop = buf.type === 'normal' && buf.baseY > 0 && buf.viewportY > 0 && hasContentAbove(buf, buf.viewportY);
-    // Claude Code 全屏模式画在备用屏里、自己管理滚动，xterm 没有回滚区；改为发送 Ctrl+Home / Ctrl+End 往返顶底
-    const isClaudeAlt = buf.type === 'alternate' && tasksRef.current.find((task) => task.id === id)?.groupId === 'claude';
-    const altTop = isClaudeAlt && !instance.altAtTop;
-    const altBottom = isClaudeAlt && instance.altAtTop;
+    // 全屏备用屏 CLI 自己管理滚动、xterm 没有回滚区；已登记按键映射的 CLI（Claude Code / OpenCode）改为发送对应跳顶 / 跳底按键
+    const altKeys = buf.type === 'alternate' ? altScrollKeysFor(tasksRef.current.find((task) => task.id === id)?.groupId) : null;
+    const altTop = Boolean(altKeys) && instance.altScrollPos !== 'top';
+    const altBottom = Boolean(altKeys) && instance.altScrollPos !== 'bottom';
     const next = { up, fresh: up && buf.baseY > instance.bottomMark, canTop, altTop, altBottom };
     setScrollState((prev) => (prev.up === next.up && prev.fresh === next.fresh && prev.canTop === next.canTop && prev.altTop === next.altTop && prev.altBottom === next.altBottom ? prev : next));
   };
+  const readAltTopSignature = (term: Terminal) => {
+    const buf = term.buffer.active;
+    const rows = Math.min(8, term.rows);
+    let out = '';
+    for (let i = 0; i < rows; i++) {
+      out += (buf.getLine(buf.viewportY + i)?.translateToString(true) ?? '') + '\n';
+    }
+    return out;
+  };
   const scrollToTopInCli = () => {
     if (!activeTaskId) return;
-    void writePty(activeTaskId, '\x1b[1;5H');
-    const instance = instancesRef.current.get(activeTaskId);
-    if (instance) {
-      instance.altAtTop = true;
-      syncScrollState(activeTaskId);
-      instance.term.focus();
-      // CLI 自己重绘到对话开头，稍等再回弹
-      window.setTimeout(() => playTopBounce(instance.container), 120);
+    const taskId = activeTaskId;
+    const keys = altScrollKeysFor(tasksRef.current.find((task) => task.id === taskId)?.groupId);
+    if (!keys) return;
+    const instance = instancesRef.current.get(taskId);
+    if (!instance) {
+      void writePty(taskId, keys.top);
+      return;
     }
+    instance.cancelAltTopScroll?.();
+    instance.altScrollPos = 'top';
+    syncScrollState(taskId);
+    instance.term.focus();
+
+    // Claude Code 等虚拟滚动 TUI 按需分批加载更早历史：单次 Ctrl+Home 只会跳到当前已加载块的顶部。
+    // 每次发送后等待 160ms 比对屏幕顶部内容，只要仍在变化就自动补发下一次，直到画面稳定（真正到顶）再回弹。
+    const MAX_STEPS = 16;
+    const STEP_MS = 160;
+    let step = 0;
+    let timer: number | null = null;
+    let cancelled = false;
+    const cancel = () => {
+      cancelled = true;
+      if (timer !== null) {
+        window.clearTimeout(timer);
+        timer = null;
+      }
+      if (instance.cancelAltTopScroll === cancel) instance.cancelAltTopScroll = undefined;
+    };
+    instance.cancelAltTopScroll = cancel;
+
+    const sendNext = () => {
+      if (cancelled || instance.term.buffer.active.type !== 'alternate') {
+        cancel();
+        return;
+      }
+      const before = readAltTopSignature(instance.term);
+      step++;
+      void writePty(taskId, keys.top);
+      timer = window.setTimeout(() => {
+        timer = null;
+        if (cancelled || instance.term.buffer.active.type !== 'alternate') {
+          cancel();
+          return;
+        }
+        const after = readAltTopSignature(instance.term);
+        if (after !== before && step < MAX_STEPS) {
+          sendNext();
+          return;
+        }
+        cancel();
+        // 跑满上限仍在变化说明超长会话尚未触顶，恢复双按钮方便用户继续点击冲顶
+        if (after !== before && step >= MAX_STEPS) {
+          instance.altScrollPos = 'middle';
+          syncScrollState(taskId);
+        }
+        playTopBounce(instance.container);
+      }, STEP_MS);
+    };
+    sendNext();
   };
   const scrollToBottomInCli = () => {
     if (!activeTaskId) return;
-    void writePty(activeTaskId, '\x1b[1;5F');
+    const keys = altScrollKeysFor(tasksRef.current.find((task) => task.id === activeTaskId)?.groupId);
+    if (!keys) return;
     const instance = instancesRef.current.get(activeTaskId);
+    instance?.cancelAltTopScroll?.();
     if (instance) {
-      instance.altAtTop = false;
+      // 备用屏 CLI 收到 Ctrl+End 会直接切到底部：同步在首帧重绘时（兜底 70ms）启动缓动滑入 + 触底回弹，避免先硬切再抖动
+      let settled = false;
+      let timer: number | null = null;
+      let writeSub: { dispose(): void } | null = null;
+      const cleanup = () => {
+        if (timer !== null) {
+          window.clearTimeout(timer);
+          timer = null;
+        }
+        writeSub?.dispose();
+        writeSub = null;
+        if (instance.cancelAltTopScroll === cancel) instance.cancelAltTopScroll = undefined;
+      };
+      const cancel = () => {
+        settled = true;
+        cleanup();
+      };
+      const fire = () => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        playBottomGlide(instance.container);
+      };
+      instance.cancelAltTopScroll = cancel;
+      writeSub = instance.term.onWriteParsed(() => fire());
+      timer = window.setTimeout(fire, 70);
+    }
+    void writePty(activeTaskId, keys.bottom);
+    if (instance) {
+      instance.altScrollPos = 'bottom';
       syncScrollState(activeTaskId);
       instance.term.focus();
-      // CLI 自己重绘到对话末尾，稍等再回弹
-      window.setTimeout(() => playBottomBounce(instance.container), 120);
     }
   };
   const scrollToTop = () => {
@@ -503,7 +594,9 @@ export const TerminalViewport = React.memo(forwardRef<TerminalViewportRef, Termi
       if (!currentTaskIds.has(id)) {
         try {
           if (instance.flushTimer) clearTimeout(instance.flushTimer);
+          instance.cancelAltTopScroll?.();
           instance.disposeImeAnchor?.();
+          instance.disposeScrollListeners?.();
           instance.searchAddon?.dispose();
           instance.webglAddon?.dispose();
           disposeTerminalSafely(instance.term);
@@ -722,11 +815,21 @@ export const TerminalViewport = React.memo(forwardRef<TerminalViewportRef, Termi
             instance.inputVersion++;
             instance.hasDraft = nextDraftState(instance.hasDraft, data);
             if (term.buffer.active.type === 'alternate') {
-              if (data === '\x1b[1;5H' && !instance.altAtTop) {
-                instance.altAtTop = true;
+              const altKeys = altScrollKeysFor(task.groupId);
+              if (altKeys && data === altKeys.top && instance.altScrollPos !== 'top') {
+                instance.altScrollPos = 'top';
                 syncScrollState(task.id);
-              } else if (instance.altAtTop && (data === '\x1b[1;5F' || !data.startsWith('\x1b'))) {
-                instance.altAtTop = false;
+              } else if (altKeys && (data === '\x1b[5~' || data === '\x1b[5;2~') && instance.altScrollPos === 'bottom') {
+                instance.cancelAltTopScroll?.();
+                instance.altScrollPos = 'middle';
+                syncScrollState(task.id);
+              } else if (altKeys && (data === '\x1b[6~' || data === '\x1b[6;2~') && instance.altScrollPos === 'top') {
+                instance.cancelAltTopScroll?.();
+                instance.altScrollPos = 'middle';
+                syncScrollState(task.id);
+              } else if (instance.altScrollPos !== 'bottom' && ((altKeys && data === altKeys.bottom) || !data.startsWith('\x1b'))) {
+                instance.cancelAltTopScroll?.();
+                instance.altScrollPos = 'bottom';
                 syncScrollState(task.id);
               }
             }
@@ -740,12 +843,36 @@ export const TerminalViewport = React.memo(forwardRef<TerminalViewportRef, Termi
           });
         });
 
-        // 上翻查看历史时显示「回到底部」，并提示期间是否有新输出
+        // 上翻查看历史时显示「回到底部」，并提示期间是否有新输出。
+        // 注意：@xterm/xterm 的 Viewport 处理鼠标滚轮和拖动滚动条时会传 suppressScrollEvent: true，不会触发 term.onScroll，
+        // 必须同时监听 .xterm-viewport 的原生 scroll 事件；监听注册在 term.open() 之后，会在 xterm 同步更新 viewportY 后立即执行。
+        // 备用屏下则通过 wheel 方向感知上翻 / 下翻进入 middle 状态，同时提供回到顶部与回到底部。
         term.onScroll(() => syncScrollState(task.id));
         term.onWriteParsed(() => {
           parseEpoch++;
           syncScrollState(task.id);
         });
+        const onViewportScroll = () => syncScrollState(task.id);
+        const viewportEl = term.element?.querySelector<HTMLElement>('.xterm-viewport') ?? null;
+        viewportEl?.addEventListener('scroll', onViewportScroll, { passive: true });
+        const onAltWheel = (e: WheelEvent) => {
+          if (e.deltaY === 0 || term.buffer.active.type !== 'alternate') return;
+          if (!altScrollKeysFor(task.groupId)) return;
+          instance.cancelAltTopScroll?.();
+          const nextPos = e.deltaY < 0
+            ? (instance.altScrollPos === 'bottom' ? 'middle' : instance.altScrollPos)
+            : (instance.altScrollPos === 'top' ? 'middle' : instance.altScrollPos);
+          if (nextPos !== instance.altScrollPos) {
+            instance.altScrollPos = nextPos;
+            syncScrollState(task.id);
+          }
+        };
+        // 必须挂在捕获阶段（capture: true）：Claude Code 等备用屏 CLI 开启鼠标追踪时，xterm.js 会拦截子元素 .xterm 上的 wheel 并调用 e.stopPropagation()，冒泡阶段收不到事件
+        termContainer.addEventListener('wheel', onAltWheel, { capture: true, passive: true });
+        const disposeScrollListeners = () => {
+          viewportEl?.removeEventListener('scroll', onViewportScroll);
+          termContainer.removeEventListener('wheel', onAltWheel, { capture: true });
+        };
 
         // 监听终端尺寸变更并同步 PTY
         term.onResize(({ cols, rows }) => {
@@ -954,12 +1081,13 @@ export const TerminalViewport = React.memo(forwardRef<TerminalViewportRef, Termi
           searchAddon,
           webglAddon: undefined,
           disposeImeAnchor,
+          disposeScrollListeners,
           container: termContainer,
           pendingData: '',
           flushTimer: null,
           lastFlushAt: 0,
           bottomMark: 0,
-          altAtTop: false,
+          altScrollPos: 'bottom',
           snapshotLoaded: false,
           lastSeq: 0,
           earlyChunks: [],
@@ -1227,7 +1355,9 @@ export const TerminalViewport = React.memo(forwardRef<TerminalViewportRef, Termi
             clearTimeout(instance.flushTimer);
             instance.flushTimer = null;
           }
+          instance.cancelAltTopScroll?.();
           instance.disposeImeAnchor?.();
+          instance.disposeScrollListeners?.();
           instance.searchAddon?.dispose();
           instance.webglAddon?.dispose();
           disposeTerminalSafely(instance.term);
@@ -1306,6 +1436,7 @@ export const TerminalViewport = React.memo(forwardRef<TerminalViewportRef, Termi
         <button
           type="button"
           data-terminal-scroll-top
+          onMouseDown={(e) => e.preventDefault()}
           onClick={scrollState.canTop ? scrollToTop : scrollToTopInCli}
           title={t('回到顶部')}
           aria-label={t('回到顶部')}
@@ -1318,6 +1449,7 @@ export const TerminalViewport = React.memo(forwardRef<TerminalViewportRef, Termi
         <button
           type="button"
           data-terminal-scroll-bottom
+          onMouseDown={(e) => e.preventDefault()}
           onClick={scrollState.up ? scrollToBottom : scrollToBottomInCli}
           title={scrollState.fresh ? t('有新输出，回到底部') : t('回到底部')}
           aria-label={scrollState.fresh ? t('有新输出，回到底部') : t('回到底部')}

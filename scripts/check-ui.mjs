@@ -239,7 +239,7 @@ await build({
       flushSync(() => root.render(<div className="workbench-ui relative flex h-screen w-[1100px]">
         <RunningOverview tasks={tasks} cliOf={(task) => cliMap.get(task.groupId)} activeTaskId="r1" unreadTaskIds={new Set(['r2'])}
           snapshots={{ r1: ['> npm test', '', 'all 75 passed'], r2: [] }}
-          gitBranches={{ [keyOf('D:/GitHub/OneAI')]: 'main' }} taskModels={{ r1: { model: 'gpt-6-codex', effort: 'high' } }} summaries={{ r1: { text: 'run the tests' } }}
+          gitBranches={{ [keyOf('D:/GitHub/OneAI')]: 'main' }} taskModels={{ r1: { model: 'gpt-6-codex', effort: 'high' }, r2: { model: 'claude-sonnet-4-6' } }} summaries={{ r1: { text: 'run the tests' } }}
           onSelectTask={(id) => window.events.push('select:' + id)} onClose={() => window.events.push('close-running')} />
       </div>));
     };
@@ -2428,6 +2428,27 @@ app.whenReady().then(async () => {
       check('clicking back-to-bottom scrolls to the bottom: the bottom button hides', !jump());
       check('the bottom rebound class is removed once the animation ends', !document.querySelector('.term-host .terminal-bottom-bounce'));
 
+      // 真实滚轮 / 拖动 .xterm-viewport 滚动条（xterm 内部传 suppressScrollEvent: true，不触发 term.onScroll）也必须同步按钮
+      {
+        const vp = document.querySelector('.term-host .xterm-viewport');
+        await pollUntil(() => vp.scrollHeight > vp.clientHeight && vp.scrollTop > 0, 2000);
+        // 隐藏窗口无合成器帧不会自动派发 scroll 消费 syncScrollArea 置位的 _ignoreNextScrollEvent，手动连发两次模拟真实浏览器滚动
+        const scrollViewportTo = (y) => {
+          vp.scrollTop = y;
+          vp.dispatchEvent(new Event('scroll'));
+          vp.scrollTop = y;
+          vp.dispatchEvent(new Event('scroll'));
+        };
+        scrollViewportTo(Math.max(1, Math.floor(vp.scrollHeight / 3)));
+        await pollUntil(() => Boolean(jump()) && Boolean(toTop()), 800);
+        check('dragging or wheel-scrolling .xterm-viewport upward while idle shows both back-to-top and back-to-bottom',
+          Boolean(toTop()) && jump()?.getAttribute('aria-label') === '回到底部');
+        scrollViewportTo(vp.scrollHeight);
+        await pollUntil(() => !jump(), 800);
+        check('scrolling .xterm-viewport back to the bottom hides back-to-bottom while keeping back-to-top',
+          Boolean(toTop()) && !jump());
+      }
+
       // 清屏留下的空行进入回滚区、实际内容不足一屏：不显示回到顶部
       window.clearRoot();
       window.drawTerm('blank-a'); await wait(300);
@@ -2455,12 +2476,64 @@ app.whenReady().then(async () => {
       jump().click(); await wait(100);
       check('clicking back-to-bottom on the alternate screen sends Ctrl+End and restores back-to-top',
         altSent.includes(String.fromCharCode(27) + '[1;5F') && !jump() && Boolean(toTop()));
+      const altBottomGliding = () => Boolean(document.querySelector('.term-host .terminal-bottom-glide'));
+      check('clicking back-to-bottom on the alternate screen plays the eased glide-and-rebound animation',
+        await pollUntil(altBottomGliding, 400));
+      await pollUntil(() => !altBottomGliding(), 1200);
+      check('the alternate-screen bottom glide class is removed once the animation ends', !altBottomGliding());
       toTop().click(); await wait(100);
       textarea().focus();
       textarea().value = 'a';
       textarea().dispatchEvent(new InputEvent('input', { data: 'a', inputType: 'insertText', bubbles: true }));
       await wait(100);
       check('typing in the alternate screen resets back-to-bottom to back-to-top', !jump() && Boolean(toTop()));
+      // 备用屏开启 SGR 鼠标追踪时 xterm 会在 .xterm 上调用 stopPropagation()；在内部 .xterm-screen 派发滚轮仍须被捕获阶段感知
+      emitScroll({ id: 'alt-claude', data: String.fromCharCode(27) + '[?1000h' + String.fromCharCode(27) + '[?1006h' }); await wait(80);
+      document.querySelector('.term-host .xterm-screen').dispatchEvent(new WheelEvent('wheel', { deltaY: -120, bubbles: true, cancelable: true }));
+      await wait(80);
+      check('wheel-scrolling up in Claude alternate screen shows both back-to-top and back-to-bottom',
+        Boolean(toTop()) && Boolean(jump()));
+      jump().click(); await wait(100);
+      check('clicking back-to-bottom after wheel-scroll in alternate screen returns to bottom state',
+        Boolean(toTop()) && !jump());
+      toTop().click(); await wait(100);
+      document.querySelector('.term-host .xterm-screen').dispatchEvent(new WheelEvent('wheel', { deltaY: 120, bubbles: true, cancelable: true }));
+      await wait(80);
+      check('wheel-scrolling down from top in Claude alternate screen shows both buttons',
+        Boolean(toTop()) && Boolean(jump()));
+      // 模拟 Claude Code 虚拟滚动分批加载：前两次收到 Ctrl+Home 时顶部内容继续变化，自动补发直到画面稳定不再变化
+      {
+        const pages = ['batch-2-older', 'batch-1-top'];
+        let topSends = 0;
+        const prevWrite = window.electronAPI.writeSession;
+        window.electronAPI.writeSession = async (id, data) => {
+          altSent.push(data);
+          if (data === String.fromCharCode(27) + '[1;5H') {
+            topSends++;
+            const nextPage = pages.shift();
+            if (nextPage) emitScroll({ id, data: String.fromCharCode(27) + '[H' + String.fromCharCode(27) + '[2J' + nextPage + CRLF });
+          }
+          return true;
+        };
+        toTop().click();
+        await pollUntil(() => topSends >= 3, 1200);
+        await wait(240);
+        check('back-to-top in Claude alternate screen repeats Ctrl+Home while lazy history keeps shifting and stops once stable',
+          topSends === 3 && !toTop() && Boolean(jump()));
+        window.electronAPI.writeSession = prevWrite;
+      }
+      // OpenCode 全屏模式（备用屏）：发送官方默认 messages_first (Ctrl+G) / messages_last (Ctrl+Alt+G)
+      window.clearRoot();
+      altSent.length = 0;
+      window.drawTerm('alt-opencode', 'opencode'); await wait(300);
+      emitScroll({ id: 'alt-opencode', data: String.fromCharCode(27) + '[?1049h' + 'opencode tui' + CRLF }); await wait(150);
+      check('OpenCode task on the alternate screen shows a back-to-top button', Boolean(toTop()));
+      toTop().click(); await wait(100);
+      check('clicking back-to-top in OpenCode sends Ctrl+G and toggles to back-to-bottom',
+        altSent.includes(String.fromCharCode(7)) && !toTop() && Boolean(jump()));
+      jump().click(); await wait(100);
+      check('clicking back-to-bottom in OpenCode sends Ctrl+Alt+G and restores back-to-top',
+        altSent.includes(String.fromCharCode(27, 7)) && !jump() && Boolean(toTop()));
       window.clearRoot();
       window.drawTerm('scroll-a'); await wait(300);
 
@@ -4049,10 +4122,14 @@ app.whenReady().then(async () => {
           box(cards[0]).top - box(document.querySelector('[data-running-grid]')).top >= 4);
         check('the overview takes keyboard focus so typing does not reach the covered terminal', document.activeElement === overview);
         const screen = (id) => document.querySelector('[data-running-card="' + id + '"] [data-running-snapshot]');
-        check('a card shows the terminal screen snapshot, project, branch, model and latest message',
+        check('a card shows the terminal screen snapshot, project, branch, model, reasoning effort and latest message',
           screen('r1').textContent.split(String.fromCharCode(10)).join('|') === '> npm test||all 75 passed' && getComputedStyle(screen('r1').firstElementChild).whiteSpace === 'pre'
           && cards[0].textContent.includes('OneAI') && cards[0].querySelector('[data-git-branch]')?.textContent === 'main'
-          && cards[0].textContent.includes('gpt-6-codex') && cards[0].textContent.includes('run the tests') && cards[0].dataset.current === 'true');
+          && cards[0].querySelector('[data-running-model]')?.textContent?.includes('gpt-6-codex')
+          && cards[0].querySelector('[data-running-effort]')?.textContent === '· high'
+          && cards[0].textContent.includes('run the tests') && cards[0].dataset.current === 'true'
+          && cards[1].querySelector('[data-running-model]')?.textContent === 'claude-sonnet-4-6'
+          && !cards[1].querySelector('[data-running-effort]'));
         check('a terminal without output and a never-opened terminal show distinct placeholders, and unread tasks are marked',
           screen('r2').textContent === '终端暂无输出' && screen('r3').textContent === '该终端还没打开过，进入后显示画面'
           && cards[1].textContent.includes('待查看') && !cards[0].textContent.includes('待查看'));

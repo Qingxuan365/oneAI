@@ -10,6 +10,7 @@
 ## 2. 进度看板
 
 ### 已完成
+- [x] 2026-12-06 15:52 发布 OneAI 3.0.5：升级左侧导航栏 AI 指挥台科技感视觉（覆盖全部明暗、护眼与编辑器主题并保持 macOS 圆角填充选中态）；会话面板卡片模型名后补充推理等级；Antigravity CLI 已知模型支持上下文窗口推断与 `Ctx` 百分比进度条；Codex 交互式启动默认注入 `--no-alt-screen` 复用原生回滚与滚动动画；修复普通终端（`.xterm-viewport` 原生 `scroll`）与备用屏（捕获阶段 `wheel` 与 `PageUp/PageDown`）上翻后缺失回到底部按钮的问题；Claude Code 备用屏一键回顶自动迭代 `Ctrl+Home` 直达虚拟列表真实顶部，一键回底同步首帧重绘播放缓动滑入与触底回弹动画。验证：`tsc`、`check:i18n`、`check:main`、`check:ui` 与 `build:win`（`OneAI-Setup-3.0.5.exe`）通过。[功能说明](D:/GitHub/OneAI/docs/features.zh-CN.md)
 - [x] 2026-11-25 09:54 接入基于 GitHub Releases 的软件更新提示与应用内自动更新（`electron-updater`、`updater.ts`、`UpdateModal.tsx`、`Sidebar.tsx`、`SettingsModal.tsx`）：启动约 6 秒后静默检查新版本，侧栏版本号旁与折叠态底部显示提示徽标，弹窗支持查看更新说明、应用内下载进度、立即重启覆盖安装（运行中终端先确认）与忽略此版本；「设置 → 关于」提供手动检查与自动检查开关；便携版、开发模式或线上缺少 `latest.yml` 时自动降级为 Releases API 检查并跳转浏览器下载。[功能说明](D:/GitHub/OneAI/docs/features.zh-CN.md)
 - [x] 2026-11-24 00:38 额度、会话用量、系统资源与时钟从顶栏移到终端下方的两行状态栏（`StatusBar.tsx`），所有 CLI 展示一致；上行为任务运行状态、5h / 7d / Ctx 进度条（按已用比例填充，绿 / 黄 / 红）、模型与时钟，下行为 Tokens / Cache / Cost 与 CPU / GPU / Mem / Net；顶栏只保留导航与操作，时钟动态降级逻辑改为状态栏容器查询；新增「设置 → 时间 → 显示状态栏」开关。[功能说明](D:/GitHub/OneAI/docs/features.zh-CN.md)
 - [x] 2026-11-23 19:41 OneAI 2.2.6 加入繁体中文。首次启动和设置可选择「繁體中文」，系统按中文文字系统或地区预选，切换即时更新界面和中文农历。版本同时包含 Dashboard、顶栏与侧栏修复。[功能说明](D:/GitHub/OneAI/docs/features.zh-CN.md)

@@ -43,8 +43,9 @@ export function AttentionTasks({ tasks, unreadTaskIds, waitingSince, cliOf, onSe
       <div className="sidebar-section-head">
         <BellDot size={13} className="shrink-0 text-warning" aria-hidden="true" />
         <span className="min-w-0 truncate">{t('待我处理')}<span className="ml-1.5 font-normal tabular-nums">{tasks.length}</span></span>
+        <span className="sidebar-section-rule" aria-hidden="true" />
       </div>
-      <div className="space-y-0.5">
+      <div className="sidebar-attention-box space-y-0.5">
         {shown.map((task) => {
           const cli = cliOf(task);
           const unread = unreadTaskIds?.has(task.id) ?? false;

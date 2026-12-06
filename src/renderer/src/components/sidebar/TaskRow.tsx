@@ -135,7 +135,8 @@ export function TaskRow({ task, folderId, folderTasks, ctx }: TaskRowProps) {
         setTaskDropTargetId(null);
       }}
       data-hud-active={isActive ? 'true' : undefined}
-      className={`hud-item group/task relative flex items-center rounded-lg text-ui transition-all duration-150 ${
+      data-task-status={task.status}
+      className={`sidebar-task-row hud-item group/task relative flex items-center rounded-lg text-ui transition-all duration-150 ${
         isActive
           ? 'bg-selected font-medium text-fg'
           : isUnread
@@ -176,7 +177,7 @@ export function TaskRow({ task, folderId, folderTasks, ctx }: TaskRowProps) {
         <span className="sr-only">{t('，')}{cli?.name ?? task.groupId}</span>
         {/* 任务状态：圆点 + 文字，紧跟在标题后 */}
         <span className={`flex shrink-0 items-center gap-1 text-2xs font-normal ${task.status === 'error' ? 'text-danger' : 'text-fg-faint'}`} title={statusMeta.hint}>
-          <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${statusMeta.dot}`} aria-hidden="true" />
+          <span className={`sidebar-status-dot h-1.5 w-1.5 shrink-0 rounded-full ${statusMeta.dot}`} aria-hidden="true" />
           {statusMeta.label}
         </span>
         <span className="ml-auto flex shrink-0 items-center gap-1.5 pl-1">
@@ -192,7 +193,7 @@ export function TaskRow({ task, folderId, folderTasks, ctx }: TaskRowProps) {
             </span>
           )}
           {(taskOrder.get(task.id) ?? 99) <= 9 && (
-            <span className="font-mono text-2xs font-normal text-fg-faint" title={t('Ctrl+{n} 切换到此任务', { n: taskOrder.get(task.id) ?? '' })} aria-hidden="true">{taskOrder.get(task.id)}</span>
+            <span className="sidebar-order-key font-mono text-2xs font-normal text-fg-faint" title={t('Ctrl+{n} 切换到此任务', { n: taskOrder.get(task.id) ?? '' })} aria-hidden="true">{taskOrder.get(task.id)}</span>
           )}
         </span>
         </div>
@@ -200,7 +201,7 @@ export function TaskRow({ task, folderId, folderTasks, ctx }: TaskRowProps) {
           <span className="flex w-full min-w-0 items-center gap-2 text-xs font-normal text-fg-faint">
             <span data-task-summary className="min-w-0 flex-1 truncate" title={summaryLine.trim() ? summaryLine : undefined}>{summaryLine}</span>
             {model && (
-              <span data-task-model className={`flex min-w-0 shrink items-center gap-1 font-mono text-2xs text-fg-subtle ${effort ? 'max-w-[clamp(55%,4.75rem,80%)]' : 'max-w-[45%]'}`}
+              <span data-task-model className={`sidebar-model-tag flex min-w-0 shrink items-center gap-0.5 font-mono text-2xs text-fg-subtle ${effort ? 'max-w-[clamp(55%,4.75rem,80%)]' : 'max-w-[45%]'}`}
                 title={effort ? t('{model} · 推理思考等级: {effort}', { model, effort }) : t('当前模型：{model}', { model })}>
                 <span className="min-w-0 truncate">{model}</span>
                 {effort && <span className="max-w-[65%] shrink-0 truncate text-fg-faint">· {effort}</span>}

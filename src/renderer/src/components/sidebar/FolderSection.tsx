@@ -46,7 +46,7 @@ export function FolderSection({ folder, folderTasks, ctx }: FolderSectionProps) 
   })();
 
   return (
-    <div key={key} data-folder-row data-folder-key={key} data-current={hasActiveChild ? 'true' : undefined}
+    <div key={key} data-folder-row data-folder-key={key} data-current={hasActiveChild ? 'true' : undefined} data-running={runningCount > 0 ? 'true' : undefined}
       className={`folder-card relative rounded-popover p-1 transition-opacity ${draggedFolder === key ? 'opacity-50' : ''} ${draggedTask && draggedTask.folder !== key ? 'opacity-55' : ''}`}
       onDragOver={(e) => {
         if (draggedTask && draggedTask.folder !== key) {
@@ -231,7 +231,7 @@ ${folder.isExpanded ? t('折叠 {name}', { name }) : t('展开 {name}', { name }
 
       {/* 二级：该文件夹里的任务 */}
       {folder.isExpanded && (
-        <div className="folder-card-tasks relative mb-0.5 mt-1 space-y-1.5 border-l border-line/70 pl-1.5">
+        <div className="folder-card-tasks relative mb-0.5 mt-1 space-y-1.5 pl-1.5">
           {gitBranches[key] != null && gitChanges[key] !== undefined && (() => {
             const change = gitChanges[key];
             const showLineStats = change.insertions !== undefined && change.deletions !== undefined
@@ -240,10 +240,10 @@ ${folder.isExpanded ? t('折叠 {name}', { name }) : t('展开 {name}', { name }
               ? t('{count} 个修改文件，新增 {added} 行，删除 {deleted} 行', { count: change.count, added: change.insertions!, deleted: change.deletions! })
               : t('{count} 个修改文件', { count: change.count });
             return (
-              <div data-folder-git-changes title={statsTitle} className="flex h-7 min-w-0 items-center gap-2 rounded-lg px-2 text-xs text-fg-subtle">
-                <FileDiff size={13} className="shrink-0" aria-hidden="true" />
+              <div data-folder-git-changes title={statsTitle} className="folder-git-row flex h-7 min-w-0 items-center gap-2 rounded-lg px-2 text-xs text-fg-subtle">
+                <FileDiff size={13} className="shrink-0 text-accent/80" aria-hidden="true" />
                 <span className="truncate">{t('修改文件')}</span>
-                <span className="ml-auto flex shrink-0 items-center gap-1.5 text-2xs tabular-nums">
+                <span className="ml-auto flex shrink-0 items-center gap-1.5 font-mono text-2xs tabular-nums">
                   {showLineStats && (
                     <>
                       <span data-folder-git-insertions className="text-success">+{change.insertions}</span>

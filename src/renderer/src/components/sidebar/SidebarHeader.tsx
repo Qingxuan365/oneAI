@@ -25,11 +25,16 @@ export function SidebarHeader({ updateState, updateBadge, onOpenUpdate, greeting
     <div data-sidebar-header className="window-drag shrink-0 px-3 pb-3 pt-5 text-center">
 
       <div data-sidebar-brand-title className="flex items-center justify-center gap-2.5">
-        <AppLogo size={28} />
-        <span className="text-[24px] font-semibold leading-none tracking-tight text-fg">OneAI</span>
+        <div className="sidebar-brand-emblem" aria-hidden="true">
+          <AppLogo size={28} />
+        </div>
+        <span className="sidebar-brand-name text-[24px] font-semibold leading-none tracking-tight text-fg">OneAI</span>
       </div>
       <div className="mt-2 flex items-center justify-center gap-1.5">
-        <span data-sidebar-version className="font-mono text-subhead tabular-nums text-fg-faint">v{version}</span>
+        <span className="sidebar-version-pill">
+          <span className="sidebar-version-dot" aria-hidden="true" />
+          <span data-sidebar-version className="font-mono text-subhead tabular-nums text-fg-faint">v{version}</span>
+        </span>
         {showUpdateBadge && onOpenUpdate && (
           <button
             type="button"

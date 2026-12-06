@@ -30,12 +30,13 @@ interface CardProps {
   isUnread: boolean;
   branch?: string | null;
   model?: string;
+  effort?: string;
   summary?: string | null;
   onSelectTask: (taskId: string) => void;
 }
 
 /** 单个运行中任务：标题与状态、项目与分支、终端屏幕快照、最近消息与模型；点击进入该任务的终端 */
-const RunningCard = memo(function RunningCard({ task, cli, lines, isActive, isUnread, branch, model, summary, onSelectTask }: CardProps) {
+const RunningCard = memo(function RunningCard({ task, cli, lines, isActive, isUnread, branch, model, effort, summary, onSelectTask }: CardProps) {
   const meta = TASK_STATUS_META[task.status];
   const folder = taskFolder(task);
   return (
@@ -75,7 +76,16 @@ const RunningCard = memo(function RunningCard({ task, cli, lines, isActive, isUn
 
       <span className="flex w-full min-w-0 items-center gap-3 px-3.5 pb-2.5 pt-2 text-2xs text-fg-faint">
         <span className="min-w-0 flex-1 truncate">{summary || t('暂无消息')}</span>
-        {model && <span className="max-w-[40%] min-w-0 shrink truncate font-mono">{model}</span>}
+        {model && (
+          <span
+            data-running-model
+            className={`flex min-w-0 shrink items-center gap-1 font-mono text-fg-subtle ${effort ? 'max-w-[55%]' : 'max-w-[40%]'}`}
+            title={effort ? t('{model} · 推理思考等级: {effort}', { model, effort }) : t('当前模型：{model}', { model })}
+          >
+            <span className="min-w-0 truncate">{model}</span>
+            {effort && <span data-running-effort className="max-w-[45%] shrink-0 truncate text-fg-faint">· {effort}</span>}
+          </span>
+        )}
         <span className="running-card-enter shrink-0 text-accent" aria-hidden="true">{t('进入')} ↵</span>
       </span>
     </button>
@@ -145,6 +155,7 @@ export const RunningOverview: React.FC<RunningOverviewProps> = ({
               isUnread={unreadTaskIds?.has(task.id) ?? false}
               branch={gitBranches?.[folderKey(taskFolder(task))]}
               model={taskModels?.[task.id]?.model}
+              effort={taskModels?.[task.id]?.effort}
               summary={summaries?.[task.id]?.text}
               onSelectTask={onSelectTask}
             />

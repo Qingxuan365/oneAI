@@ -11,7 +11,7 @@ import type { SidebarTreeContext } from './treeContext';
 export function CollapsedTaskStrip({ ctx, tasksOf }: { ctx: SidebarTreeContext; tasksOf: (folderPath: string) => TaskSession[] }) {
   const { folders, isDashboardActive, activeTaskId, unreadTaskIds, taskOrder, gitBranches, cliOf, accountOf, menu, setMenu, menuTriggerRef, openNewMenu, onSelectTask, onCloseTask, onRevealFolder } = ctx;
   return (
-    <div className="flex w-full flex-1 flex-col items-center gap-1 overflow-y-auto py-2">
+    <div data-sidebar-rail className="flex w-full flex-1 flex-col items-center gap-1 overflow-y-auto py-2">
       {folders.map((folder) => {
         const key = folderKey(folder.path);
         const name = folderName(folder.path);

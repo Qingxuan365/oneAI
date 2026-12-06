@@ -307,6 +307,7 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
     <button
       type="button"
       data-running-nav
+      data-alive={aliveCount > 0 ? 'true' : undefined}
       onClick={onOpenRunning}
       aria-current={isRunningActive ? 'page' : undefined}
       aria-label={runningLabel}
@@ -318,8 +319,8 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
       <MonitorPlay size={isCollapsed ? 16 : 15} className={isCollapsed ? undefined : 'shrink-0 text-accent'} aria-hidden="true" />
       {!isCollapsed && <span data-running-label className={`min-w-0 truncate ${aliveCount > 0 ? 'text-success' : ''}`}>{t('会话面板')}</span>}
       {aliveCount > 0 && (isCollapsed
-        ? <span data-running-count className="absolute right-0.5 top-0.5 min-w-[0.875rem] rounded-full bg-success/90 px-0.5 text-center text-[9px] font-semibold leading-[0.875rem] text-canvas tabular-nums" aria-hidden="true">{aliveCount}</span>
-        : <span data-running-count className="absolute right-1 top-1 min-w-[1rem] rounded-full bg-success px-[3px] text-center text-[9.5px] font-semibold leading-4 text-canvas tabular-nums" aria-hidden="true">{aliveCount}</span>)}
+        ? <span data-running-count className="sidebar-running-pill absolute right-0.5 top-0.5 min-w-[0.875rem] rounded-full bg-success/90 px-0.5 text-center text-[9px] font-semibold leading-[0.875rem] text-canvas tabular-nums" aria-hidden="true">{aliveCount}</span>
+        : <span data-running-count className="sidebar-running-pill absolute right-1 top-1 min-w-[1rem] rounded-full bg-success px-[3px] text-center text-[9.5px] font-semibold leading-4 text-canvas tabular-nums" aria-hidden="true">{aliveCount}</span>)}
     </button>
   );
   const homeButton = onOpenHome && (
@@ -344,12 +345,14 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
   if (isCollapsed) {
     return (
       <aside ref={asideRef} id="oneai-sidebar" aria-label={t('任务列表（已折叠）')} className="glass-surface flex h-full w-12 shrink-0 select-none flex-col items-center border-r border-line/70">
-        <div className="window-drag flex h-11 w-full shrink-0 items-center justify-center">
-          <AppLogo size={20} />
+        <div data-sidebar-rail className="window-drag flex h-11 w-full shrink-0 items-center justify-center">
+          <div className="sidebar-brand-emblem" aria-hidden="true">
+            <AppLogo size={20} />
+          </div>
         </div>
 
         {(onOpenDashboard || onOpenHome || onOpenRunning) && (
-          <div className="flex w-full shrink-0 flex-col items-center gap-1 pb-1.5">
+          <div data-sidebar-rail className="flex w-full shrink-0 flex-col items-center gap-1 pb-1.5">
             {onOpenDashboard && <button
               type="button"
               data-dashboard-nav
@@ -371,7 +374,7 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
         <CollapsedTaskStrip ctx={treeCtx} tasksOf={tasksOf} />
 
 
-        <div className="flex w-full shrink-0 flex-col items-center gap-1 py-2">
+        <div data-sidebar-rail className="flex w-full shrink-0 flex-col items-center gap-1 py-2">
           {updateBadge.show && onOpenUpdate && (
             <button
               type="button"
@@ -432,7 +435,7 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
       </div>
 
       {/* 文件夹与任务树 */}
-      <div className="flex-1 overflow-y-auto px-2 pb-3">
+      <div data-sidebar-scroll className="flex-1 overflow-y-auto px-2 pb-3">
         <AttentionTasks tasks={attention} unreadTaskIds={unreadTaskIds} waitingSince={attentionSince} cliOf={cliOf} onSelectTask={onSelectTask} />
         {/* 「项目」分区标题：项目数、全部展开 / 折叠、历史会话与新建项目 */}
         <div data-sidebar-projects className="sidebar-section-head pr-0">
@@ -448,7 +451,8 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
             <ChevronRight size={13} className={`shrink-0 transition-transform ${projectsCollapsed ? '' : 'rotate-90'}`} aria-hidden="true" />
             <span data-sidebar-projects-title className="min-w-0 truncate">{t('项目（{n}）', { n: folders.length })}</span>
           </button>
-          <span className="ml-auto flex shrink-0 items-center gap-0.5">
+          <span className="sidebar-section-rule" aria-hidden="true" />
+          <span className="flex shrink-0 items-center gap-0.5">
             {folders.length > 0 && onToggleAllFolders && !projectsCollapsed && (
               <button
                 type="button"

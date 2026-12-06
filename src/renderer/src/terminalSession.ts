@@ -27,12 +27,15 @@ export function nextDraftState(prev: boolean, data: string): boolean {
   return /[^\x00-\x1f\x7f]/.test(data) ? true : prev;
 }
 
+export type AltScrollPos = 'bottom' | 'middle' | 'top';
+
 export interface TerminalInstance {
   term: Terminal;
   fitAddon: FitAddon;
   searchAddon: SearchAddon;
   webglAddon?: WebglAddon;
   disposeImeAnchor?: () => void;
+  disposeScrollListeners?: () => void;
   container: HTMLDivElement;
   pendingData: string;
   flushTimer: NodeJS.Timeout | null;
@@ -40,8 +43,10 @@ export interface TerminalInstance {
   flush: () => void;
   /** 滚动到底部时记录的 baseY，用来判断上翻期间是否有新输出 */
   bottomMark: number;
-  /** 备用屏（Claude Code 全屏模式）下是否已切到顶部；为 true 时右下角按钮切换为「回到底部」 */
-  altAtTop: boolean;
+  /** 备用屏（Claude Code / OpenCode 全屏模式）下的滚动位置状态：bottom 仅显回到顶部，middle 双按钮，top 仅显回到底部 */
+  altScrollPos: AltScrollPos;
+  /** 取消备用屏自动连续跳顶的定时器（用户滚轮、点回到底部、输入或关闭时立刻中止） */
+  cancelAltTopScroll?: () => void;
   snapshotLoaded: boolean;
   lastSeq: number;
   earlyChunks: Array<{ data: string; seq?: number }>;

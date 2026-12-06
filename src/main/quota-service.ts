@@ -80,6 +80,26 @@ export interface SessionTokenUsage {
 
 const cleanNonNeg = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : 0);
 
+/**
+ * 根据 Antigravity 模型名推断公开上下文窗口上限（tokens），用于计算 Ctx 占用百分比与进度条。
+ * 未知模型或 Auto 返回 undefined，前端降级为仅显示已用 token 数，不猜测窗口大小。
+ */
+export function inferAgyContextWindow(model?: string): number | undefined {
+  const m = (model ?? '').trim().toLowerCase();
+  if (!m || m === 'auto') return undefined;
+  // Gemini 2.5 / 3 / 4 与 Orchestrator (Neon / Argon) 均为 1M（1,048,576）上下文窗口
+  if (/\bgemini[\s._-]*(?:2\.5|[34](?:\.\d+)?)\b/.test(m) || /\borchestrator\s*\((?:neon|argon)\)/.test(m)) {
+    return 1_048_576;
+  }
+  if (m.includes('claude')) {
+    return /(?:^|[\s._\-[,(])1m(?:$|[\s._\-\]),])/.test(m) ? 1_000_000 : 200_000;
+  }
+  if (m.includes('gpt-4.1') || m.includes('gpt 4.1')) return 1_000_000;
+  if (m.includes('gpt-5') || m.includes('gpt 5')) return 400_000;
+  if (m.includes('gpt-oss') || m.includes('gpt oss')) return 131_072;
+  return undefined;
+}
+
 /** 统一计算顶栏展示的会话累计 tokens（in / out / cache）、缓存命中率与上下文占用，各 CLI 共用 */
 export function computeSessionUsage(params: {
   input: number;
@@ -1360,28 +1380,30 @@ export class QuotaService {
     output: number;
     cacheRead: number;
     lastCtxTokens?: number;
+    lastModel?: string;
     hasData: boolean;
   } | null = null;
   private agySessionPending: Promise<SessionTokenUsage | undefined> | null = null;
 
-  private toAgySessionUsage(cache: NonNullable<QuotaService['agySessionCache']>): SessionTokenUsage | undefined {
+  private toAgySessionUsage(cache: NonNullable<QuotaService['agySessionCache']>, fallbackModel?: string): SessionTokenUsage | undefined {
     if (!cache.hasData) return undefined;
     return computeSessionUsage({
       input: cache.input,
       output: cache.output,
       cacheRead: cache.cacheRead,
       lastCtxTokens: cache.lastCtxTokens,
+      ctxWindow: inferAgyContextWindow(cache.lastModel || fallbackModel),
     });
   }
 
-  private readAgySessionUsage(): Promise<SessionTokenUsage | undefined> {
+  private readAgySessionUsage(fallbackModel?: string): Promise<SessionTokenUsage | undefined> {
     if (!this.agySessionPending) {
-      this.agySessionPending = this.loadAgySessionUsage().finally(() => { this.agySessionPending = null; });
+      this.agySessionPending = this.loadAgySessionUsage(fallbackModel).finally(() => { this.agySessionPending = null; });
     }
     return this.agySessionPending;
   }
 
-  private async loadAgySessionUsage(): Promise<SessionTokenUsage | undefined> {
+  private async loadAgySessionUsage(fallbackModel?: string): Promise<SessionTokenUsage | undefined> {
     try {
       const dirs = await fs.promises.readdir(AGY_BRAIN_DIR, { withFileTypes: true });
       const candidates = await Promise.all(dirs.filter((d) => d.isDirectory()).map(async (d) => {
@@ -1441,6 +1463,9 @@ export class QuotaService {
                   cache.output += out;
                   cache.cacheRead += cr;
                   cache.lastCtxTokens = inp + cr;
+                  if (typeof e.model === 'string' && e.model.trim()) {
+                    cache.lastModel = e.model.trim();
+                  }
                 }
               } catch {}
             }
@@ -1449,7 +1474,7 @@ export class QuotaService {
           await fd.close();
         }
       }
-      return this.toAgySessionUsage(cache);
+      return this.toAgySessionUsage(cache, fallbackModel);
     } catch {
       return undefined;
     }
@@ -1463,10 +1488,8 @@ export class QuotaService {
     const prev = this.quotasCache['agy'];
     const now = Date.now();
     const shouldRunUsage = forceUsage || this.activeCliId === 'agy';
-    const [agyInfo, freshUsage] = await Promise.all([
-      this.getAgyInfo(),
-      shouldRunUsage ? this.readAgySessionUsage() : Promise.resolve(undefined),
-    ]);
+    const agyInfo = await this.getAgyInfo();
+    const freshUsage = shouldRunUsage ? await this.readAgySessionUsage(agyInfo.rawModel) : undefined;
     const pickPrevUsage = (q?: QuotaData): SessionTokenUsage | undefined => {
       if (!q) return undefined;
       const u: SessionTokenUsage = {};

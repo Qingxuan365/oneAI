@@ -25,17 +25,18 @@ export function RecentTasks({ recentFolders, gitBranches, recent, menuTriggerRef
   if (recentFolders.length === 0) return null;
   return (
     <div data-recent-section>
-      <div className="sidebar-section-head justify-between pt-4">
+      <div className="sidebar-section-head pt-4">
         <button
           type="button"
           onClick={toggleRecentSection}
           title={recentCollapsed ? t('展开最近任务') : t('收起最近任务')}
           aria-label={recentCollapsed ? t('展开最近任务') : t('收起最近任务')}
-          className="flex items-center gap-1 rounded-md px-0.5 hover:text-fg"
+          className="flex shrink-0 items-center gap-1 rounded-md px-0.5 hover:text-fg"
         >
           <ChevronRight size={13} className={`shrink-0 transition-transform ${recentCollapsed ? '' : 'rotate-90'}`} aria-hidden="true" />
           <span>{t('最近任务')}<span className="ml-1.5 font-normal tabular-nums">{recentFolders.length}</span></span>
         </button>
+        <span className="sidebar-section-rule" aria-hidden="true" />
       </div>
       {!recentCollapsed && (
         <div className="space-y-0.5">
