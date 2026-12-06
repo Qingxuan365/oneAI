@@ -1415,6 +1415,18 @@ export const App: React.FC = () => {
     [installed, knownClis],
   );
   const workspaceBranch = gitBranches[folderKey(workspacePath)];
+  const isHomePaused = isDashboardOpen
+    || runningOverview.isOpen
+    || isSettingsOpen
+    || isNewTaskOpen
+    || isNewProjectOpen
+    || isUsageOpen
+    || isUpdateOpen
+    || isCliInstallerOpen
+    || !settings.onboardingDone
+    || Boolean(gitCommitRoot)
+    || Boolean(gitConflictRoot)
+    || screenshotOpen;
   const emptyState = useMemo(() => {
     if (hasActiveTask) return undefined;
     const recentForEmpty = history
@@ -1423,6 +1435,7 @@ export const App: React.FC = () => {
       .slice(0, 3);
     return (
       <HomeStart
+        paused={isHomePaused}
         folderName={folderName(workspacePath)}
         branch={workspaceBranch}
         recent={recentForEmpty.map((entry) => ({
@@ -1448,7 +1461,7 @@ ${entry.cwd}`,
         onInstallCli={hasMissingRecommendedCli ? handleOpenCliInstaller : undefined}
       />
     );
-  }, [hasActiveTask, history, visibleClis, workspacePath, workspaceBranch, hasMissingRecommendedCli, settings.language, handleOpenNewProject, handleOpenCliInstaller, handleResumeHistory, handleQuickNewTask, handleOpenNewTask, workflowOf]);
+  }, [hasActiveTask, isHomePaused, history, visibleClis, workspacePath, workspaceBranch, hasMissingRecommendedCli, settings.language, handleOpenNewProject, handleOpenCliInstaller, handleResumeHistory, handleQuickNewTask, handleOpenNewTask, workflowOf]);
 
   // 低频弹窗与 Dashboard 首次打开前不加载分包、不挂载；首次打开后保持挂载交由显隐控制，保留内部状态
   const everOpenedModalsRef = useRef({ newTask: false, newProject: false, history: false, usage: false, settings: false, fileTree: false, dashboard: false, update: false });

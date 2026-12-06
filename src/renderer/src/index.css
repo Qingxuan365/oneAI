@@ -1512,8 +1512,8 @@ input[type='range'].seek-input:disabled { cursor: not-allowed; }
 }
 
 /*
- * 启动页（HomeStart.tsx）：头部网络线路跟随主题配色，徽标外有两圈缓慢旋转的轨道线。
- * 动效只改 opacity / transform。
+ * 启动页（HomeStart.tsx）：头部全宽 AI 神经空间光场跟随主题配色，徽标外有两圈缓慢旋转的轨道线。
+ * 动效只改 opacity / transform，并尊重「减少动态效果」与无人观看暂停。
  */
 .home-start {
   position: relative;
@@ -1527,23 +1527,38 @@ input[type='range'].seek-input:disabled { cursor: not-allowed; }
   min-width: 100%;
 }
 
+.home-viewport {
+  container-type: inline-size;
+}
 .home-header {
   position: relative;
   isolation: isolate;
+  padding-top: 0.75rem;
+  padding-bottom: 0.6rem;
 }
-.home-header::before {
-  content: '';
+.home-hero-stage {
   position: absolute;
   z-index: -1;
-  inset: -1.75rem 0 auto;
-  height: 9rem;
+  left: 50%;
+  translate: -50% 0;
+  top: -8.5rem;
+  width: calc(100cqw + 3rem);
+  height: 27rem;
   pointer-events: none;
-  background: linear-gradient(90deg,
-    rgb(var(--color-accent) / 0.12),
-    rgb(var(--color-accent) / 0.44) 37%,
-    rgb(var(--color-violet) / 0.44) 63%,
-    rgb(var(--color-violet) / 0.12));
-  mask: url('/home-agent-network.png') center / contain no-repeat;
+  /* 四向自然羽化：充满整个头部视口宽度的同时与顶栏、左右边缘及下方内容平滑融合 */
+  -webkit-mask-image:
+    linear-gradient(180deg, rgb(0 0 0 / 0.15) 0%, #000 16%, #000 66%, rgb(0 0 0 / 0.45) 84%, transparent 100%),
+    linear-gradient(90deg, transparent 0%, #000 10%, #000 90%, transparent 100%);
+  -webkit-mask-composite: source-in;
+  mask-image:
+    linear-gradient(180deg, rgb(0 0 0 / 0.15) 0%, #000 16%, #000 66%, rgb(0 0 0 / 0.45) 84%, transparent 100%),
+    linear-gradient(90deg, transparent 0%, #000 10%, #000 90%, transparent 100%);
+  mask-composite: intersect;
+}
+.home-hero-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
 }
 
 .home-emblem {
@@ -1555,34 +1570,56 @@ input[type='range'].seek-input:disabled { cursor: not-allowed; }
 }
 .home-emblem-glow {
   position: absolute;
-  inset: 0.9rem;
+  inset: -0.65rem;
   border-radius: 9999px;
-  background: rgb(var(--color-accent) / 0.32);
-  filter: blur(18px);
-  opacity: 0.75;
+  background: radial-gradient(
+    circle,
+    rgb(var(--color-accent) / 0.36) 0%,
+    rgb(var(--color-accent) / 0.22) 32%,
+    rgb(var(--color-violet) / 0.14) 56%,
+    transparent 76%
+  );
+  opacity: 0.85;
+  will-change: transform, opacity;
 }
 .home-emblem-orbit {
   position: absolute;
   inset: 0;
   border-radius: 9999px;
   padding: 1px;
-  background: conic-gradient(from 0deg, transparent 0deg, rgb(var(--color-accent) / 0.85) 70deg, transparent 150deg, transparent 200deg, rgb(var(--color-violet) / 0.55) 260deg, transparent 330deg);
+  background: conic-gradient(from 0deg, transparent 0deg, rgb(var(--color-accent) / 0.88) 70deg, transparent 150deg, transparent 200deg, rgb(var(--color-violet) / 0.62) 260deg, transparent 330deg);
   -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
   -webkit-mask-composite: xor;
   mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
-  animation: home-orbit 18s linear infinite;
 }
 .home-emblem-orbit-inner {
   inset: 0.55rem;
-  opacity: 0.55;
-  animation-duration: 26s;
-  animation-direction: reverse;
+  opacity: 0.6;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .home-emblem-orbit {
+    animation: home-orbit 18s linear infinite;
+  }
+  .home-emblem-orbit-inner {
+    animation-duration: 26s;
+    animation-direction: reverse;
+  }
+  .home-emblem-glow {
+    animation: home-glow-pulse 6s ease-in-out infinite;
+  }
 }
 @keyframes home-orbit {
   to { transform: rotate(360deg); }
 }
-/* 无人观看时停住轨道环（见 useMotionPause） */
-:root[data-motion-paused='true'] .home-emblem-orbit { animation-play-state: paused; }
+@keyframes home-glow-pulse {
+  0%, 100% { opacity: 0.72; transform: scale(0.96); }
+  50% { opacity: 0.96; transform: scale(1.06); }
+}
+/* 无人观看或主页被覆盖遮挡时停住轨道环与呼吸光晕（见 useMotionPause / HomeStart） */
+:root[data-motion-paused='true'] .home-emblem-orbit,
+:root[data-motion-paused='true'] .home-emblem-glow,
+.home-header[data-home-paused='true'] .home-emblem-orbit,
+.home-header[data-home-paused='true'] .home-emblem-glow { animation-play-state: paused; }
 
 .home-title {
   font-size: 1.3rem;

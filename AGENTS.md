@@ -140,6 +140,7 @@ d:/GitHub/OneAI/
 │           ├── workGreeting.ts           # 工作时间段与四时段问候语计算、格式校验与时间区间预览
 │           ├── workspaceBackgrounds.ts   # 内置 6 套 macOS 风格壁纸（SVG data URL）与背景可见度 / 模糊度校验
 │           ├── homeNebula.ts             # 启动页漩涡星云的星系数据（固定种子的恒星、星云团、背景星）与取色、混色
+│           ├── homeHeroBackdrop.ts       # 启动页头部「AI 神经空间光场」几何与拓扑模型（固定种子节点、突触连线、数据脉冲与主题三色插值）
 │           ├── previewHighlight.ts       # 文件预览语法高亮：按扩展名或文件名调用 highlight.js 分词并保留跨行作用域，跳过压缩单行与 > 1 MB 文件
 │           ├── previewViewMode.ts        # 文本文件的渲染方式（HTML 页面 / Markdown / CSV 表格）判断与切换文案
 │           ├── delimitedText.ts          # CSV / TSV 解析（RFC 4180、行列上限）与 Excel 列名
@@ -158,7 +159,8 @@ d:/GitHub/OneAI/
 │           │   ├── StatusBar.tsx         # 终端下方两行状态栏：上行当前任务状态、额度进度条（5h / 7d / Ctx）、模型与时钟，下行 Tokens / Cache / Cost 与系统资源
 │           │   ├── InlineQuotaText.tsx   # 状态栏额度与会话用量（分 limits / usage 两行输出，所有 CLI 共用），5h / 7d / Ctx 用进度条加百分数
 │           │   ├── SystemStatsText.tsx   # 状态栏下行右侧纯文字 CPU / GPU / 内存 / 网速，订阅 `system:stats`
-│           │   ├── HomeStart.tsx         # 没有活动任务时的启动页：项目与分支、三张工作流新建卡片（HomeWorkflowCards.tsx）、带类型标记的继续上次、按 CLI 新建任务与快捷键，徽标轨道环
+│           │   ├── HomeStart.tsx         # 没有活动任务时的启动页：头部全宽神经光场（HomeHeroBackdrop.tsx）与徽标轨道环、项目与分支、三张工作流新建卡片（HomeWorkflowCards.tsx）、带类型标记的继续上次、按 CLI 新建任务与快捷键
+│           │   ├── HomeHeroBackdrop.tsx  # 启动页头部全宽 Canvas 神经光场（单张离屏精灵图集、物理像素预算限制，随主题变色并在遮挡或无人观看时停帧）
 │           │   ├── WorkflowBadge.tsx     # 项目类型徽标（视频创作 / 写作；编程默认不显示）与工作流元信息，侧栏、主页与新建弹窗共用
 │           │   ├── TerminalViewport.tsx  # xterm.js 多实例保活容器；任务第一次被选中时才创建实例，WebGL 只保留最近显示的 8 个；搜索与排队提示词在 useTerminalSearch / useQueuedPrompts，配色、缓冲区与输入法定位在 terminal*.ts
 │           │   ├── TerminalSearchBar.tsx # 终端关键字搜索栏

@@ -1334,7 +1334,7 @@ export const TerminalViewport = React.memo(forwardRef<TerminalViewportRef, Termi
       )}
       {/* 没有可显示的活动任务时（含任务都在隐藏分组、或未选中任何任务）显示启动引导，避免中间空白 */}
       {!tasks.some((task) => task.id === activeTaskId) && (
-        <div className="absolute inset-0 flex flex-col items-center justify-center overflow-y-auto overflow-x-hidden p-6 select-none">
+        <div className="home-viewport absolute inset-0 flex flex-col items-center justify-center overflow-y-auto overflow-x-hidden p-6 select-none">
           {emptyState || <p className="text-sm text-fg-faint">{t('暂无运行中的 CLI 任务')}</p>}
         </div>
       )}

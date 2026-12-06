@@ -15,6 +15,7 @@ await build({
     import { flushSync } from 'react-dom';
     import { Sidebar } from './src/renderer/src/components/Sidebar';
     import { HomeGreeting } from './src/renderer/src/components/HomeGreeting';
+    import { HomeStart } from './src/renderer/src/components/HomeStart';
     import { Topbar } from './src/renderer/src/components/Topbar';
     import { StatusBar } from './src/renderer/src/components/StatusBar';
     import { TerminalViewport, attachImeAnchor, IME_ANCHOR_FINDERS, getLogicalLine, matchToLinkRange, disposeTerminalSafely } from './src/renderer/src/components/TerminalViewport';
@@ -243,6 +244,18 @@ await build({
       </div>));
     };
     window.drawHomeGreeting = (greetingMessages) => flushSync(() => root.render(<div className="workbench-ui"><HomeGreeting greetingMessages={greetingMessages} /></div>));
+    window.drawHomeStart = (paused = false) => flushSync(() => root.render(
+      <div className="workbench-ui home-viewport relative flex h-[760px] w-[1100px] items-center justify-center overflow-hidden">
+        <HomeStart
+          folderName="OneAI"
+          branch="main"
+          recent={[]}
+          clis={CLIS.slice(0, 4).map((cli) => ({ id: cli.id, name: cli.name, icon: cli.icon, command: cli.defaultCommand, onStart: () => {}, onCustomize: () => {} }))}
+          paused={paused}
+          onNewProject={() => {}}
+        />
+      </div>
+    ));
     window.drawSidebar = (isCollapsed = false, withMusic = false, customWidth = null, isDashboardActive = false, runningIds = [], greetingOpts = null) => {
       const runningSet = new Set(runningIds);
       const st = (id, fallback = 'idle') => runningSet.has(id) ? 'running' : fallback;
@@ -5178,6 +5191,54 @@ app.whenReady().then(async () => {
     await resizeMouse('mouseMoved', 30, 'none', 1);
     await resizeMouse('mouseReleased', 30, 'left', 0);
     result.push({ name: 'losing window focus cancels resizing and removes the drag layer', ok: wasDragging && !await dragActive() && await treeWidth() === 500 });
+    const homeHeroCheck = await win.webContents.executeJavaScript(\`
+      (async () => {
+        window.drawHomeStart(false);
+        await new Promise((r) => setTimeout(r, 60));
+        const canvas = document.querySelector('canvas[data-home-hero-backdrop]');
+        const header = document.querySelector('.home-header');
+        const orbit = document.querySelector('.home-emblem-orbit');
+        const glow = document.querySelector('.home-emblem-glow');
+        if (!canvas || !header || !orbit || !glow || canvas.width <= 0 || canvas.height <= 0) {
+          return { mounted: false, pausedStopsAnimations: false };
+        }
+        const ctx = canvas.getContext('2d');
+        const data = ctx.getImageData(0, 0, Math.min(canvas.width, 240), Math.min(canvas.height, 160)).data;
+        let hasInk = false;
+        for (let i = 3; i < data.length; i += 16) {
+          if (data[i] > 0) { hasInk = true; break; }
+        }
+        const activeAttr = header.getAttribute('data-home-paused');
+        const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+        let cancels = 0;
+        const origCancel = window.cancelAnimationFrame;
+        window.cancelAnimationFrame = (id) => { cancels++; return origCancel(id); };
+        window.drawHomeStart(true);
+        await new Promise((r) => setTimeout(r, 40));
+        window.cancelAnimationFrame = origCancel;
+        const pausedAttr = header.getAttribute('data-home-paused');
+        let pausedDraws = 0;
+        const origClear = ctx.clearRect.bind(ctx);
+        ctx.clearRect = (...args) => { pausedDraws++; return origClear(...args); };
+        await new Promise((r) => setTimeout(r, 80));
+        ctx.clearRect = origClear;
+        const orbitPaused = getComputedStyle(orbit).animationPlayState === 'paused';
+        const glowPaused = getComputedStyle(glow).animationPlayState === 'paused';
+        const cssPaused = reduced || (orbitPaused && glowPaused);
+        let resumes = 0;
+        const origRaf = window.requestAnimationFrame;
+        window.requestAnimationFrame = (cb) => { resumes++; return origRaf(cb); };
+        window.drawHomeStart(false);
+        await new Promise((r) => setTimeout(r, 40));
+        window.requestAnimationFrame = origRaf;
+        return {
+          mounted: hasInk && activeAttr === null,
+          pausedStopsAnimations: pausedAttr === 'true' && header.getAttribute('data-home-paused') === null && cssPaused && pausedDraws === 0 && (reduced || (cancels > 0 && resumes > 0)),
+        };
+      })()
+    \`);
+    result.push({ name: 'HomeStart mounts the neural hero backdrop canvas and paints pixels', ok: homeHeroCheck.mounted });
+    result.push({ name: 'pausing HomeStart halts orbit, glow and hero canvas animation frames', ok: homeHeroCheck.pausedStopsAnimations });
     const uncaughtErrors = await win.webContents.executeJavaScript('window.uncaughtErrors');
     result.push({
       name: 'zero uncaught renderer errors across the entire UI check suite' + (uncaughtErrors.length ? ' [' + uncaughtErrors[0].split('\\n')[0] + ']' : ''),

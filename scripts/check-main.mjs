@@ -186,6 +186,7 @@ try {
         import { buildEditMenuTemplate } from './src/main/edit-context-menu';
         import { buildDefinitionRequest } from './src/shared/definitionRequest';
         import { buildNebula, mixColor, parseRgbTriplet } from './src/renderer/src/homeNebula';
+        import { buildHeroBackdrop, sampleTechColor } from './src/renderer/src/homeHeroBackdrop';
         import { locateDefinition } from './src/main/definition-locate';
         import { createWorktree, isManagedWorktree, mergeWorktree, readWorktreeStats, readWorktreeStatsMany, removeWorktree, worktreeSlug, worktreesDirOf } from './src/main/git-worktree';
         import { parseListeningPorts, portsByRoot } from './src/main/task-ports';
@@ -4326,6 +4327,32 @@ try {
           assert.deepEqual(parseRgbTriplet('300 0 0', [1, 2, 3]), [1, 2, 3], 'out-of-range channels fall back');
           assert.deepEqual(mixColor([0, 0, 0], [200, 100, 50], 0.5), [100, 50, 25]);
           assert.deepEqual(mixColor([0, 0, 0], [0, 0, 0], 0, 1), [255, 255, 255], 'white 1 is pure white');
+        });
+
+        test('home hero backdrop model is deterministic, avoids title center and clamps tech color sampling', () => {
+          const a = buildHeroBackdrop();
+          const b = buildHeroBackdrop();
+          assert.deepEqual(a, b, 'fixed seed builds identical neural backdrop');
+          assert.equal(a.nodes.length, 60);
+          assert.equal(a.pulses.length, 18);
+          assert.equal(a.particles.length, 54);
+          assert.ok(a.edges.length > 8);
+          assert.notDeepEqual(buildHeroBackdrop(12, 4, 6, 1).nodes, buildHeroBackdrop(12, 4, 6, 2).nodes);
+          const wingNodes = a.nodes.slice(8);
+          assert.ok(wingNodes.every((n) => !(Math.abs(n.nx) < 0.26 && n.ny > 0.1 && n.ny < 0.72)), 'wing nodes stay clear of title area');
+          assert.ok(a.nodes.every((n) => n.hue >= 0 && n.hue <= 1 && n.depth >= 0.35 && n.depth <= 1));
+          const edgeKeys = new Set(a.edges.map((e) => (e.from < e.to ? e.from + ':' + e.to : e.to + ':' + e.from)));
+          assert.equal(edgeKeys.size, a.edges.length, 'no duplicate edges');
+          assert.ok(a.pulses.every((p) => p.edgeIndex >= 0 && p.edgeIndex < a.edges.length && (p.dir === 1 || p.dir === -1)));
+          const minimal = buildHeroBackdrop(0, 5, 0, 42);
+          assert.equal(minimal.nodes.length, 8);
+          assert.equal(minimal.edges.length, 8);
+          assert.equal(minimal.pulses.length, 5);
+          assert.equal(minimal.particles.length, 0);
+          assert.deepEqual(sampleTechColor([10, 20, 30], [40, 80, 120], [100, 60, 200], 0.5), [40, 80, 120]);
+          assert.deepEqual(sampleTechColor([10, 20, 30], [40, 80, 120], [100, 60, 200], -3), [10, 20, 30]);
+          assert.deepEqual(sampleTechColor([10, 20, 30], [40, 80, 120], [100, 60, 200], 5), [100, 60, 200]);
+          assert.deepEqual(sampleTechColor([10, 20, 30], [40, 80, 120], [100, 60, 200], 0.5, 1), [255, 255, 255]);
         });
 
         test('text context menu offers copy for selections and edit actions in inputs', () => {

@@ -1,7 +1,8 @@
-import React from 'react';
+import React, { useRef } from 'react';
 import { ArrowRight, FolderOpen, GitBranch } from 'lucide-react';
 import { AppLogo } from './AppLogo';
 import { BrandIcon } from './BrandIcon';
+import { HomeHeroBackdrop } from './HomeHeroBackdrop';
 import { t, T } from '../i18n';
 import type { ProjectWorkflow } from '../../../shared/workflows';
 import { HomeWorkflowCards } from './HomeWorkflowCards';
@@ -34,6 +35,8 @@ interface HomeStartProps {
   branch?: string | null;
   recent: HomeRecentItem[];
   clis: HomeCliItem[];
+  /** 主页被数据面板、运行中总览或全屏弹窗遮挡时暂停头部动画 */
+  paused?: boolean;
   /** 新建项目：打开预选好类型的新建项目弹窗 */
   onNewProject: (workflow: ProjectWorkflow) => void;
   onInstallCli?: () => void;
@@ -57,15 +60,17 @@ const SectionHead: React.FC<{ label: string; children?: React.ReactNode }> = ({ 
 );
 
 /**
- * 没有活动任务时的启动页：徽标轨道环，卡片只用浅底色悬停，
+ * 没有活动任务时的启动页：头部全宽 AI 神经空间光场与徽标轨道环，卡片只用浅底色悬停，
  * 只用语义色变量，随 25 套主题自动适配；动效只改 opacity / transform，并尊重「减少动态效果」。
  */
-export const HomeStart: React.FC<HomeStartProps> = ({ folderName, branch, recent, clis, onNewProject, onInstallCli }) => {
+export const HomeStart: React.FC<HomeStartProps> = ({ folderName, branch, recent, clis, paused = false, onNewProject, onInstallCli }) => {
   const wide = clis.length > 4;
+  const emblemRef = useRef<HTMLDivElement>(null);
   return (
     <div className="home-start text-center">
-      <header className="home-header home-reveal home-fill" style={{ '--home-delay': 0 } as React.CSSProperties}>
-        <div className="home-emblem mx-auto">
+      <header className="home-header home-reveal home-fill" data-home-paused={paused ? 'true' : undefined} style={{ '--home-delay': 0 } as React.CSSProperties}>
+        <HomeHeroBackdrop anchorRef={emblemRef} paused={paused} />
+        <div ref={emblemRef} className="home-emblem mx-auto">
           <span className="home-emblem-glow" aria-hidden="true" />
           <span className="home-emblem-orbit" aria-hidden="true" />
           <span className="home-emblem-orbit home-emblem-orbit-inner" aria-hidden="true" />
