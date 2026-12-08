@@ -15,7 +15,7 @@ interface Options {
   source?: string;
   cwd: string;
   filePath: string;
-  onSendPrompt?: (prompt: TerminalPrompt) => boolean;
+  onSendPrompt?: (prompt: TerminalPrompt) => boolean | Promise<boolean>;
 }
 
 /** 源码视图里一个位置所在的行号：逐行渲染的行带 data-preview-line，大文件的块带 data-preview-chunk（块首行号） */
@@ -78,12 +78,13 @@ export function usePreviewSelectionSend({ scrollRef, textareaRef, editingContent
     return selection;
   }, [textareaRef, editingContent, scrollRef, source]);
 
-  const send = useCallback(() => {
+  const send = useCallback(async () => {
     if (!onSendPrompt) return;
     const selection = readSelection();
     const prompt = selection && buildSelectionPrompt(selection, filePath, cwd);
     if (!prompt) { show('empty'); return; }
-    show(onSendPrompt(prompt) ? 'sent' : 'no-task');
+    const ok = await Promise.resolve().then(() => onSendPrompt(prompt)).catch(() => false);
+    show(ok ? 'sent' : 'no-task');
   }, [onSendPrompt, readSelection, filePath, cwd, show]);
 
   return { send, feedback, readSelection };

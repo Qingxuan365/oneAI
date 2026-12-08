@@ -16,7 +16,7 @@ interface Props {
   directory: string;
   onClose: () => void;
   onOpen: (entry: DirectoryTreeEntry) => void;
-  onInsert?: (prompt: TerminalPrompt) => boolean;
+  onInsert?: (prompt: TerminalPrompt) => boolean | Promise<boolean>;
   targets?: ReviewTargets;
 }
 
@@ -53,12 +53,12 @@ export function ImageGrid({ cwd, directory, onClose, onOpen, onInsert, targets }
     else if (next.size < MAX_SELECTED) next.add(file);
     return next;
   });
-  const send = () => {
+  const send = async () => {
     const paths = [...selection].map((file) => quoteTerminalPath(file));
     if (!paths.length) return;
     const prompt = { multiline: paths.join('\n'), singleLine: paths.join(' ') + ' ' };
-    const success = target ? targets?.insert(target, prompt) : onInsert?.(prompt);
-    setNotice(success ? t('已发送到任务终端') : t('没有可发送的任务'));
+    const success = await Promise.resolve().then(() => target ? targets?.insert(target, prompt) : onInsert?.(prompt)).catch(() => false);
+    setNotice(success ? t('已发送到任务终端') : t('终端未接收内容，请检查任务是否正在运行。'));
   };
 
   return <Modal isOpen title={t('素材网格')} titleId="image-grid-title" icon={<Image size={16} />} widthClass="max-w-4xl" onClose={onClose}

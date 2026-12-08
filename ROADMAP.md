@@ -88,6 +88,7 @@
 
 ## 4. 最近验证
 
+- **2026-12-08 19:05** `v3.0.10` 发布前验证：`tsc`、`check:i18n`（1714 键）、`check:main`（100/100）、`check:ui`（1087/1087）与 Windows x64 NSIS 构建通过。安装包为 86,601,024 字节，未签名。NSIS 完整性、包内版本和入口、ConPTY 模块、安装包 SHA-512 与更新清单一致性均已检查。未执行安装或覆盖升级实测。
 - **2026-12-08 16:52** `v3.0.9` 发布前验证：`npx tsc --noEmit`、`npm run check:i18n`（1703 键零缺失/未用）、`npm run check:main`（97/97，含官方源地址推导、镜像命令、安装方式选择与 `installBatch` 镜像兜底）、`node scripts/check-ui.mjs`（1076/1076，含 3 项安装源预检与镜像命令展示检查）、`git diff --check` 与 `npm run build:win` 通过。安装包 `release/OneAI-Setup-3.0.9.exe` 为 86,596,934 字节（已签名，文件版本 3.0.9，北京时间 16:52 生成），SHA-512 与 `latest.yml` 一致，`.blockmap` 为 90,097 字节；已发布 [GitHub Release v3.0.9](https://github.com/Qingxuan365/oneAI/releases/tag/v3.0.9)，安装包、`.blockmap` 与 `latest.yml` 三件资产上传后核对大小一致，远端 `latest.yml` 与本地逐字节相同。未执行旧版覆盖升级实测；真实网络下「官方源不可达自动走 npm 镜像」、代理开启前后的预检切换与卡片提示待手工验收。
 - **2026-12-08 16:07** `v3.0.8` 发布前验证：`npx tsc --noEmit`、`npm run check:i18n`（1697 键零缺失/未用）、`npm run check:main`（94/94）、`node scripts/check-ui.mjs`（1072/1072，零未捕获渲染错误）与 `npm run build:win` 通过。安装包 `release/OneAI-Setup-3.0.8.exe` 为 86,593,745 字节（已签名，北京时间 16:07 生成），SHA-512 与 `latest.yml` 一致，`.blockmap` 为 89,889 字节；已发布 [GitHub Release v3.0.8](https://github.com/Qingxuan365/oneAI/releases/tag/v3.0.8)，安装包、`.blockmap` 与 `latest.yml` 三件资产上传后核对大小一致，远端 `latest.yml` 与本地 SHA-256 相同；未执行旧版覆盖升级实测，三栏视图跨项目切换与面板宽度窄窗口表现待手工验收。
 - **2026-12-08 11:23** `v3.0.7` 发布前验证：`npx tsc --noEmit`、`npm run check:i18n`（1695 键零缺失/未用）、`npm run check:main`（94/94）、`node scripts/check-ui.mjs`（1067/1067，零未捕获渲染错误）与 `npm run build:win` 通过。安装包 `release/OneAI-Setup-3.0.7.exe` 为 86,592,533 字节（已签名，北京时间 11:23 生成），SHA-512 与 `latest.yml` 一致，`.blockmap` 为 89,836 字节；已发布 [GitHub Release v3.0.7](https://github.com/Qingxuan365/oneAI/releases/tag/v3.0.7)，安装包、`.blockmap` 与 `latest.yml` 三件资产上传后核对大小、SHA-512/SHA-256 与本地一致，远端 `latest.yml` 内容与本地相同；未执行旧版覆盖升级实测，三栏工作区与活动文件上下文真实桌面交互待手工验收。
@@ -110,9 +111,9 @@
 
 - **2026-11-29 23:15** v2.3.9 发布验证：`check:main` 31/31、`check:i18n` 988 键无缺失、完整 `check:ui`（零未捕获渲染错误）、雨雪调度与雨效专项回归全部通过；`build:win`（含 TypeScript 与 Vite）通过。安装包 `release/OneAI-Setup-2.3.9.exe` 为 85,759,605 字节，北京时间 23:14 生成，SHA-512 与 `latest.yml` 一致，`.blockmap` 已生成。未执行安装升级实测，动态观感仍待用户验收。
 
-- **2026-11-29 22:17** 侧栏修改文件数量：`check:ui` 661/662（零未捕获渲染错误），新增截断总数、干净仓库、非仓库、焦点节流和收起停查用例全部通过；原有空闲 WMI 停采样断言本轮失败、上一轮通过，随后单独复跑整个 shell 场景 37/37 通过，时序波动原因待确认。`check:main` 31/31、`check:i18n` 988 键及 `build:win`（含 TypeScript）通过。已检查离屏截图。当前仓库状态命令实测 5 次为 60～69 ms，未测试大型仓库。安装包 `release/OneAI-Setup-2.3.8.exe` 为 85,759,572 字节，北京时间 22:11 生成，SHA-512 与 `latest.yml` 一致，`.blockmap` 已生成；未安装、未提交、未发布。
 ## 5. 最近完成
 
+- **2026-12-08 19:05** OneAI 升至 3.0.10。预览支持编辑 UTF-8 文本源码，保留编辑草稿和换行符，并支持对比磁盘版本处理保存冲突。修复三栏工作区的跨目录文件引用、终端写入反馈、右侧 CLI 面板限宽及同项目任务接替。
 - **2026-12-08 16:07** OneAI 升至 3.0.8。打磨目录树三栏视图与右侧 CLI 面板的配合：换项目自动切换任务、跨项目提示与绝对路径插入、插入失败提示、打开时固定根目录、从终端侧进入展开 / 从 Git 窗口返回保留折叠、窄窗口面板宽度下限与中间预览保底，以及终端恢复显示时的尺寸同步顺序。已生成已签名安装包 `OneAI-Setup-3.0.8.exe`（86,593,745 字节）、`latest.yml` 与 `.blockmap`；已上传 GitHub Release v3.0.8（三件资产，远端核对一致）。
 - **2026-12-08 11:23** OneAI 升至 3.0.7。完成目录树三栏工作区与右侧可折叠 CLI 面板、活动文件上下文 MCP 与文件预览/终端交互增强，并完成全部自动验证；已生成已签名安装包 `OneAI-Setup-3.0.7.exe`（86,592,533 字节）、`latest.yml` 与 `.blockmap`，并已上传 GitHub Release v3.0.7（三件资产，远端核对一致）。
 - **2026-12-08 10:14** 目录树三栏工作区与右侧可折叠 CLI 面板（见 [实施规划](D:/GitHub/OneAI/docs/plans/2026-12-08-tree-workspace-cli-pane.md) ）：新增 `WorkspaceCliPane.tsx` 与 `useCliPaneResize.ts`，将最大化目录树改造为「左目录树 + 中文件预览 + 右 CLI 终端」三栏并排布局并原地保活复用 `TerminalViewport`；新增设置项 `treeCliDefaultCollapsed`（默认收起为 32 px 状态窄条）、插入路径/发送选中内容自动展开、窄预览顶栏自动换行及 `Esc` 焦点隔离。同步三语文案、`AGENTS.md` 与 `docs/features*.md`，未打包安装或提交推送。

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import { MarkdownPreview } from './MarkdownPreview';
 import type { getPreviewColors } from '../previewColors';
-import { t } from '../i18n';
+import { PreviewSourceEditor } from './PreviewSourceEditor';
 
 interface Props {
   content: string;
@@ -50,10 +50,8 @@ export function SideBySideEditor({ content, onChange, textareaRef, disabled, nam
   };
 
   return <div data-markdown-split className="grid h-full min-h-0 grid-cols-2 divide-x divide-line/70">
-    <textarea ref={textareaRef} data-markdown-split-source aria-label={t('编辑文件内容')} value={content} disabled={disabled}
-      onChange={(event) => onChange(event.target.value)} spellCheck={false}
-      onScroll={(event) => { if (previewRef.current) updateScroll(event.currentTarget, previewRef.current); }}
-      className="preview-code-size h-full min-w-0 resize-none bg-transparent p-3 font-mono leading-relaxed text-fg outline-none" />
+    <PreviewSourceEditor split file={name} content={content} textareaRef={textareaRef} disabled={disabled} onChange={onChange}
+      onScroll={(event) => { if (previewRef.current) updateScroll(event.currentTarget, previewRef.current); }} />
     <div className="min-h-0 min-w-0">
       <MarkdownPreview source={preview} name={name} baseUrl={baseUrl} previewColors={previewColors} onFrameLoad={connect} />
     </div>

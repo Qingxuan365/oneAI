@@ -2,6 +2,11 @@
 @tailwind components;
 @tailwind utilities;
 
+/* The left pane can yield room to the preview when the right terminal is expanded. */
+#workspace-file-slot:has(~ [data-cli-expanded]) [data-tree-pane] {
+  max-width: min(60%, max(var(--tree-min-width), calc(100% - var(--preview-min-width))));
+}
+
 /* Preview syntax colors follow every theme's semantic palette. */
 .preview-code .hljs-keyword, .preview-code .hljs-selector-tag, .preview-code .hljs-selector-class, .preview-code .hljs-selector-id, .preview-code .hljs-selector-pseudo, .preview-code .hljs-selector-attr { color: rgb(var(--color-violet)); }
 .preview-code .hljs-string, .preview-code .hljs-regexp, .preview-code .hljs-addition, .preview-code .hljs-code { color: rgb(var(--color-success)); }

@@ -3084,12 +3084,15 @@ app.whenReady().then(async () => {
         ta.focus(); ta.setSelectionRange(0, 5);
         sendBtn().click(); await wait(60);
         check('selection inside the editor is sent with its line number', window.sentPrompts[1]?.singleLine === 'notes/a.txt:1 "alpha" ' && document.activeElement === ta);
-        window.drawSendPreview('notes/a.txt', 43, false); await wait();
+        let acknowledge;
+        window.drawSendPreview('notes/a.txt', 43, new Promise((resolve) => { acknowledge = resolve; })); await wait();
         range.setStart(document.querySelector('[data-preview-line="1"]').firstChild, 0);
         range.setEnd(document.querySelector('[data-preview-line="1"]').firstChild, 5);
         getSelection().removeAllRanges(); getSelection().addRange(range);
         sendBtn().click(); await wait(60);
-        check('sending without a running task says there is no task to send to', feedback() === '没有可发送的任务');
+        check('selection send does not show a success or failure while the write is pending', !feedback());
+        acknowledge(false); await wait(60);
+        check('sending without a running task reports that the terminal did not accept the input', feedback() === '终端未接收内容，请检查任务是否正在运行。');
         getSelection().removeAllRanges();
         const mdText = ['# 标题', '', '第一段正文，讲一件事。', '', '第二段正文，讲另一件事。'].join(NL);
         window.electronAPI.readPreviewFile = async () => ({ kind: 'text', path: 'docs/post.md', size: mdText.length, content: mdText });
@@ -3171,7 +3174,8 @@ app.whenReady().then(async () => {
           document.querySelector('textarea').value === ['用 Claude 写作，很好', '- 「引用」'].join(NL) && summary() === '没有发现排版问题' && saves.length === 0 && document.body.textContent.includes('有未保存的修改'));
         window.electronAPI.readPreviewFile = async () => ({ kind: 'text', path: 'src/a.ts', size: 3, content: 'a()' });
         window.drawSendPreview('src/a.ts', 49); await wait();
-        check('typography check is only offered for editable Markdown and text files', !document.querySelector('[data-typography-toggle]'));
+        check('code files offer source editing without the typography check',
+          Boolean(document.querySelector('[aria-label="编辑文件"]')) && !document.querySelector('[data-typography-toggle]'));
       }
       // 压缩包：只有一个顶层文件夹时自动展开它，文件夹可折叠，筛选只渲染匹配项
       const archiveEntries = [
@@ -3218,6 +3222,27 @@ app.whenReady().then(async () => {
       check('switching an HTML preview to source removes the page and shows the code with search', !document.querySelector('iframe[data-html-preview]') && document.querySelector('pre')?.textContent.includes('<h1>hello</h1>') && Boolean(document.querySelector('button[aria-label="在文件中搜索"]')));
       document.querySelector('[data-view-mode="rendered"]').click(); await wait(100);
       check('switching back to page mode restores the sandboxed page', Boolean(document.querySelector('iframe[data-html-preview]')));
+      let htmlSave;
+      window.electronAPI.savePreviewFile = async (_cwd, file, content, original) => {
+        htmlSave = { file, content, original };
+        return { ok: true };
+      };
+      document.querySelector('[aria-label="编辑文件"]').click(); await wait();
+      const htmlEditor = document.querySelector('textarea[aria-label="编辑文件内容"]');
+      check('editing HTML from page mode focuses the source editor and removes the frame',
+        htmlEditor && htmlEditor.value === '<h1>hello</h1>' && document.activeElement === htmlEditor && !document.querySelector('iframe[data-html-preview]'));
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(htmlEditor, '<h1>edited</h1>');
+      htmlEditor.dispatchEvent(new Event('input', { bubbles: true })); await wait();
+      htmlEditor.dispatchEvent(new KeyboardEvent('keydown', { key: 's', ctrlKey: true, bubbles: true, cancelable: true })); await wait();
+      check('Ctrl+S saves HTML source against the original and clears the dirty state',
+        htmlSave?.file === 'site/index.html' && htmlSave.content === '<h1>edited</h1>' && htmlSave.original === '<h1>hello</h1>'
+        && document.querySelector('[aria-label="保存文件"]').disabled);
+      document.querySelector('[aria-label="编辑文件"]').click(); await wait();
+      check('leaving HTML edit mode restores the page',
+        Boolean(document.querySelector('iframe[data-html-preview]')));
+      document.querySelector('[data-view-mode="source"]').click(); await wait();
+      check('HTML source shows the newly saved content', document.querySelector('pre')?.textContent.includes('<h1>edited</h1>'));
+      document.querySelector('[data-view-mode="rendered"]').click(); await wait();
       // Markdown：默认渲染，相对图片换成项目地址，外链新窗口打开，项目内链接不导航，页面不允许脚本
       const nl = String.fromCharCode(10);
       const mdSource = ['# 标题 One', '', '![图](img/a.png) [外链](https://example.com) [本地](other.md) [跳转](#标题-one)', '', '<script>window.parent.hacked = 1</script>', '', '~~~ts', 'const x = 1;', '~~~'].join(nl);
@@ -3566,7 +3591,7 @@ app.whenReady().then(async () => {
       window.clearRoot();
       let savedContent = null;
       window.electronAPI.readPreviewFile = async () => ({ kind: 'text', path: 'notes.md', size: 5, content: '# old' });
-      window.electronAPI.savePreviewFile = async (cwd, file, content, original) => { savedContent = [file, content, original]; return { ok: false, message: 'External change' }; };
+      window.electronAPI.savePreviewFile = async (cwd, file, content, original) => { savedContent = [file, content, original]; return { ok: false, conflict: true, message: 'External change' }; };
       window.drawPreview(undefined, 20, false, 600, null, 'notes.md'); await wait();
       document.querySelector('[aria-label="编辑文件"]').click(); await wait();
       const editor = document.querySelector('textarea');
@@ -3578,14 +3603,42 @@ app.whenReady().then(async () => {
       document.querySelector('[aria-label="重新读取文件"]').click(); await wait();
       check('reloading dirty editor requires confirmation', Boolean(document.querySelector('[role="dialog"]')) && editor.value === '# updated');
       [...document.querySelectorAll('button')].find(b => b.textContent === '取消').click(); await wait();
+      window.electronAPI.readPreviewFile = async () => ({ kind: 'text', path: 'notes.md', size: 10, content: '# external' });
+      [...document.querySelectorAll('button')].find(b => b.textContent === '对比磁盘版本').click(); await wait();
+      const [mergedDraft, diskVersion] = document.querySelectorAll('[role="dialog"] textarea');
+      check('save conflict opens a comparison with the intact draft and disk copy',
+        mergedDraft?.value === '# updated' && diskVersion?.value === '# external' && diskVersion.readOnly);
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(mergedDraft, '# merged');
+      mergedDraft.dispatchEvent(new Event('input', { bubbles: true }));
+      [...document.querySelectorAll('button')].find(b => b.textContent === '采用合并稿').click(); await wait();
+      check('adopting a merged draft leaves it unsaved', editor.value === '# merged' && savedContent[2] === '# old');
       window.electronAPI.savePreviewFile = async (cwd, file, content, original) => { savedContent = [file, content, original]; return { ok: true }; };
       document.querySelector('[aria-label="保存文件"]').click(); await wait();
-      check('saving Markdown sends original content and clears dirty state', savedContent[1] === '# updated' && savedContent[2] === '# old' && document.querySelector('[aria-label="保存文件"]').disabled && !document.body.textContent.includes('有未保存的修改'));
+      check('saving the merged draft checks against the disk copy and clears dirty state', savedContent[1] === '# merged' && savedContent[2] === '# external' && document.querySelector('[aria-label="保存文件"]').disabled && !document.body.textContent.includes('有未保存的修改'));
 
       window.clearRoot();
+      window.electronAPI.readPreviewFile = async () => ({ kind: 'text', path: 'notes.txt', size: 5, content: '# old' });
       window.drawPreview(undefined, 21, false, 600, null, 'notes.txt'); await wait();
       document.querySelector('[aria-label="编辑文件"]').click(); await wait();
       check('TXT files expose the same source editor', Boolean(document.querySelector('textarea')) && document.querySelector('textarea').value === '# old');
+
+      window.clearRoot();
+      const codeText = ['def calculate_total():', '    return 1', 'calc'].join(String.fromCharCode(10));
+      window.electronAPI.readPreviewFile = async () => ({ kind: 'text', path: 'example.py', size: codeText.length, content: codeText });
+      window.drawPreview(undefined, 22, false, 600, null, 'example.py'); await wait();
+      document.querySelector('[aria-label="编辑文件"]').click(); await wait();
+      const codeEditor = document.querySelector('[data-preview-source-editor] textarea');
+      check('source editor displays line numbers and Python highlighting',
+        document.querySelector('[data-preview-source-editor] [aria-hidden="true"]').textContent === ['1', '2', '3'].join(String.fromCharCode(10))
+        && document.querySelector('[data-preview-source-editor] .hljs-keyword')?.textContent === 'def');
+      codeEditor.setSelectionRange(codeText.length, codeText.length);
+      codeEditor.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', code: 'Space', ctrlKey: true, bubbles: true, cancelable: true })); await wait();
+      codeEditor.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); await wait();
+      check('source completion inserts an identifier from the file', codeEditor.value.endsWith('calculate_total'));
+      const endOfDeclaration = codeText.indexOf(String.fromCharCode(10));
+      codeEditor.setSelectionRange(endOfDeclaration, endOfDeclaration);
+      codeEditor.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); await wait();
+      check('Python source indents after a block opens', codeEditor.value.includes('():' + String.fromCharCode(10) + '    ' + String.fromCharCode(10)));
 
       // Modal Tab / Shift+Tab 焦点陷阱 + NewTaskModal 预选账号
       window.clearRoot();
@@ -5017,11 +5070,11 @@ app.whenReady().then(async () => {
               [...document.querySelectorAll('[role="dialog"] button')].find((b) => b.textContent.trim() === '完成')?.click(); await wait(200);
 
               // 插入路径失败（当前任务未运行）：目录树提示失败，不再显示「已插入」
-              window.drawTreeCliPane(false, false); await wait(400);
+              window.drawTreeCliPane(false, Promise.resolve(false)); await wait(400);
               document.querySelector('[data-tree-path="notes.md"] button[aria-label="插入路径到当前终端"]')?.click(); await wait(120);
               const insertStatus = document.querySelector('[data-tree-status]')?.textContent || '';
               check('a failed path insert shows an error instead of the inserted confirmation',
-                insertStatus.includes('插入失败') && !insertStatus.includes('已插入路径到终端'));
+                insertStatus.includes('终端未接收内容') && !insertStatus.includes('已插入路径到终端'));
             } finally {
               window.electronAPI.listDirectory = prevTreeList;
               window.electronAPI.readPreviewFile = prevTreeRead;
@@ -5555,6 +5608,31 @@ app.whenReady().then(async () => {
     await cliResizeMouse('mousePressed', -100, 'left', 1, 2);
     await cliResizeMouse('mouseReleased', -100, 'left', 0, 2);
     result.push({ name: 'double-clicking the right CLI divider resets width to 420 px', ok: Math.abs(await cliPaneWidth() - 420) < 2 });
+    const initialSize = win.getContentSize();
+    win.setContentSize(1040, initialSize[1]);
+    const narrowCli = await win.webContents.executeJavaScript(\`
+      (async () => {
+        window.clearRoot();
+        localStorage.setItem('oneai_tree_cli_pane_width', '720');
+        localStorage.setItem('oneai_tree_pane_width', '320');
+        window.drawTreeCliPane(false);
+        const wait = () => new Promise(resolve => setTimeout(resolve, 150));
+        await wait();
+        const rail = document.querySelector('[data-cli-pane-resizer]');
+        const cli = () => document.querySelector('[data-workspace-cli-pane]').getBoundingClientRect().width;
+        const preview = document.querySelector('[data-file-workspace]').getBoundingClientRect().width
+          - document.querySelector('[data-tree-pane]').getBoundingClientRect().width;
+        const before = cli();
+        rail.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true }));
+        await wait();
+        return { preview, before, after: cli(), current: Number(rail.getAttribute('aria-valuenow')),
+          stored: localStorage.getItem('oneai_tree_cli_pane_width') };
+      })()
+    \`);
+    win.setContentSize(...initialSize);
+    result.push({ name: 'restoring a wide CLI preference reserves the middle preview at 800 px and keeps the stored preference',
+      ok: narrowCli.preview >= 319 && narrowCli.before >= 239 && narrowCli.after === narrowCli.before
+        && narrowCli.current === narrowCli.before && narrowCli.stored === '720' });
     const homeHeroCheck = await win.webContents.executeJavaScript(\`
       (async () => {
         window.drawHomeStart(false);

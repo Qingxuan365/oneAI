@@ -199,8 +199,7 @@ export function clampTreePaneWidth(width: number, containerWidth: number): numbe
 
 /**
  * 目录树三栏视图中右侧 CLI 面板的宽度：可拖动，默认 420，最小 320，最大 720，且不超过主区域宽度的 45%。
- * 空间不够时上限优先：窄窗口下 45% 低于 320 时最小宽度让步，但不低于 240（与面板 CSS 的 max(240px, 45%) 一致）；
- * 传入 reserved（左栏目录树宽度 + 中栏最小宽度）时再保证中栏至少留出这部分空间。
+ * 空间不够时优先遵守上限，但右栏保留 240 px。reserved 是希望先留给目录树和预览的宽度。
  */
 export const CLI_PANE_MIN_WIDTH = 320;
 export const CLI_PANE_DEFAULT_WIDTH = 420;

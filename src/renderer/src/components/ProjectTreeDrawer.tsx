@@ -26,7 +26,7 @@ import { ConfirmDialog } from './ConfirmDialog';
 import { useConfirmDialog } from '../hooks/useConfirmDialog';
 import { isSameOrInside, useTreeEntryOps } from '../hooks/useTreeEntryOps';
 import { useTreePaneResize } from '../hooks/useTreePaneResize';
-import { TREE_PANE_MAX_WIDTH, TREE_PANE_MIN_WIDTH } from '../projectTreeModel';
+import { PREVIEW_PANE_MIN_WIDTH, TREE_PANE_MAX_WIDTH, TREE_PANE_MIN_WIDTH } from '../projectTreeModel';
 
 interface ProjectTreeDrawerProps {
   onDirtyChange?: (dirty: boolean) => void;
@@ -43,11 +43,11 @@ interface ProjectTreeDrawerProps {
   hasActiveTerminal: boolean;
   onPreviewFile: (cwd: string, filePath: string) => void;
   /** 返回 false 表示没有插入成功（例如当前任务已停止），目录树改为提示失败 */
-  onInsertPath?: (relPath: string) => boolean | void;
+  onInsertPath?: (relPath: string) => boolean | void | Promise<boolean | void>;
   /** 最大化时内嵌的文件预览把选中内容 / 时间点发给当前任务 */
   workflowOf?: (cwd: string) => ProjectWorkflow;
   reviewTargetsFor?: (cwd: string) => ReviewTargets;
-  onSendPrompt?: (prompt: TerminalPrompt) => boolean;
+  onSendPrompt?: (prompt: TerminalPrompt) => boolean | Promise<boolean>;
   onRevealInExplorer?: (targetPath: string) => void;
   /** 传入当前语言，使 React.memo 在切换语言时同步重绘 */
   language?: string;
@@ -106,7 +106,7 @@ export const ProjectTreeDrawer: React.FC<ProjectTreeDrawerProps> = React.memo(({
   const editorCwdRef = useRef(rootPath);
   const [imageGrid, setImageGrid] = useState<{ root: string; relative: string } | null>(null);
   const [editorDirty, setEditorDirty] = useState(false);
-  useEffect(() => { onDirtyChange?.(editorDirty); }, [editorDirty, onDirtyChange]);
+  useLayoutEffect(() => { onDirtyChange?.(editorDirty); }, [editorDirty, onDirtyChange]);
   useEffect(() => { if (!editorDirty) setEditorPath(null); }, [rootPath]);
   useEffect(() => {
     onEditorFileChange?.(isEmbedded && editorPath ? { cwd: editorCwdRef.current, path: editorPath, line: editorLine, openedAt: editorOpenedAt } : null);
@@ -315,8 +315,12 @@ export const ProjectTreeDrawer: React.FC<ProjectTreeDrawerProps> = React.memo(({
       <div
         ref={maximized ? treePane.paneRef : undefined}
         data-tree-pane
-        style={maximized ? { width: treePane.width, maxWidth: '60%' } : undefined}
-        className={`flex min-h-0 flex-col ${maximized ? 'relative shrink-0 border-r border-line/70' : 'w-full'}`}
+        style={maximized ? ({
+          width: treePane.width,
+          '--tree-min-width': `${TREE_PANE_MIN_WIDTH}px`,
+          '--preview-min-width': `${PREVIEW_PANE_MIN_WIDTH}px`,
+        } as React.CSSProperties) : undefined}
+        className={`flex min-h-0 flex-col ${maximized ? 'relative max-w-[60%] shrink-0 border-r border-line/70' : 'w-full'}`}
       >
       {/* 最大化时右边缘可拖动调宽（240–500 px），双击或 Enter 恢复默认 */}
       {maximized && (

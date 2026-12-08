@@ -3,7 +3,6 @@ import { AlertTriangle, ChevronDown, FileCode2, PanelRightClose, PanelRightOpen,
 import type { ActiveOpenFilePayload, CliDef, TaskSession } from '../types';
 import { BrandIcon } from './BrandIcon';
 import { TASK_STATUS_META } from '../taskStatus';
-import { CLI_PANE_MAX_WIDTH, CLI_PANE_MIN_WIDTH } from '../projectTreeModel';
 import { useCliPaneResize } from '../hooks/useCliPaneResize';
 import { t } from '../i18n';
 
@@ -52,7 +51,8 @@ export const WorkspaceCliPane: React.FC<WorkspaceCliPaneProps> = ({
   onInsertActiveFile,
   children,
 }) => {
-  const cliPane = useCliPaneResize();
+  const expanded = embedded && !collapsed;
+  const cliPane = useCliPaneResize(expanded);
   const expandBtnRef = useRef<HTMLButtonElement>(null);
   const restoreToggleFocusRef = useRef(false);
 
@@ -74,15 +74,13 @@ export const WorkspaceCliPane: React.FC<WorkspaceCliPaneProps> = ({
     : '';
   const showActiveFileBar = Boolean(activeOpenFile && activeTask && !(embedded && collapsed));
 
-  // 展开态宽度上限与 clampCliPaneWidth 同一规则：不超过主区域 45%，但窄窗口下不低于 240px
-  const expandedStyle: React.CSSProperties = { width: cliPane.width, maxWidth: 'max(240px, 45%)' };
-
   return (
     <div
-      ref={embedded && !collapsed ? cliPane.paneRef : undefined}
+      ref={expanded ? cliPane.paneRef : undefined}
       data-workspace-cli-pane
+      data-cli-expanded={expanded || undefined}
       data-collapsed={embedded && collapsed ? 'true' : undefined}
-      style={embedded && !collapsed ? expandedStyle : undefined}
+      style={expanded ? { width: cliPane.width } : undefined}
       className={
         !embedded
           ? 'relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden'
@@ -98,8 +96,8 @@ export const WorkspaceCliPane: React.FC<WorkspaceCliPaneProps> = ({
           tabIndex={0}
           aria-orientation="vertical"
           aria-label={t('调整 CLI 面板宽度')}
-          aria-valuemin={CLI_PANE_MIN_WIDTH}
-          aria-valuemax={CLI_PANE_MAX_WIDTH}
+          aria-valuemin={cliPane.minWidth}
+          aria-valuemax={cliPane.maxWidth}
           aria-valuenow={cliPane.width}
           data-cli-pane-resizer
           title={t('拖动或按左右方向键调整 CLI 面板宽度，双击或按 Enter 恢复默认')}

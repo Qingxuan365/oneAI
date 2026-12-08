@@ -192,16 +192,6 @@ export const App: React.FC = () => {
   const terminalViewportRef = useRef<TerminalViewportRef>(null);
   const { confirmOptions, askConfirm, resolveConfirm, notify } = useConfirmDialog();
 
-  // 退出时仍有终端进程在运行：先确认，再通知主进程关闭窗口
-  useEffect(() => window.electronAPI?.onWindowCloseRequest?.(async (aliveCount) => {
-    if (await askConfirm({
-      title: t('退出 OneAI'),
-      message: t('还有 {n} 个终端进程在运行，退出 OneAI 会终止这些进程。', { n: aliveCount }),
-      confirmLabel: t('退出并终止'),
-      danger: true,
-    })) window.electronAPI?.confirmWindowClose?.();
-    else window.electronAPI?.cancelWindowClose?.();
-  }), [askConfirm]);
   // 设置状态与设置驱动的全局副作用（语言、缩放、白噪音、写盘、终端字号快捷键）
   const { settings, setSettings, settingsRef } = useAppSettings();
   // 账号列表的最新值，供新建任务等回调读取
@@ -250,6 +240,20 @@ export const App: React.FC = () => {
   const [isUsageOpen, setIsUsageOpen] = useState(false);
   const fileTreeDirtyRef = useRef(false);
   const previewDirtyRef = useRef(false);
+  useEffect(() => window.electronAPI?.onWindowCloseRequest?.(async (aliveCount) => {
+    const dirty = previewDirtyRef.current || fileTreeDirtyRef.current;
+    const message = [
+      dirty ? t('退出 OneAI 会丢失文件预览中未保存的修改。') : '',
+      aliveCount > 0 ? t('还有 {n} 个终端进程在运行，退出 OneAI 会终止这些进程。', { n: aliveCount }) : '',
+    ].filter(Boolean).join('\n');
+    if (!message || await askConfirm({
+      title: t('退出 OneAI'),
+      message,
+      confirmLabel: dirty ? t('放弃修改并退出') : t('退出并终止'),
+      danger: true,
+    })) window.electronAPI?.confirmWindowClose?.();
+    else window.electronAPI?.cancelWindowClose?.();
+  }), [askConfirm]);
   const [isFileTreeOpen, setIsFileTreeOpen] = useState(false);
   const [isTreeMaximized, setIsTreeMaximized] = useState(false);
   const isTreeMaximizedRef = useRef(false);
@@ -496,7 +500,7 @@ export const App: React.FC = () => {
     activeTaskIdRef.current = null;
     setActiveTaskId(null);
     setIsDashboardOpen(false);
-    setFilePreview(null);
+    if (!previewDirtyRef.current) setFilePreview(null);
     // 目录树铺满主区域时也要回到启动页；目录树里有未保存的编辑时保留，与新建任务、打开历史一致
     if (isFileTreeOpenRef.current && !fileTreeDirtyRef.current) setIsFileTreeOpen(false);
   }, []);
@@ -1364,14 +1368,16 @@ export const App: React.FC = () => {
   const { screenshotOpen, openScreenshot, closeScreenshot } = useScreenshot();
   // 插入路径到当前任务终端：relPath 相对 baseCwd；当前任务 cwd 与 baseCwd 不同（跨项目 / 工作树）时改用绝对路径。
   // 任务未运行或写入失败时返回 false，不展开 CLI 面板，由调用方提示失败
-  const handleInsertPathToTerminal = useCallback((relPath: string, baseCwd?: string): boolean => {
+  const handleInsertPathToTerminal = useCallback(async (relPath: string, baseCwd?: string): Promise<boolean> => {
     const task = tasksRef.current.find((item) => item.id === activeTaskIdRef.current);
     if (!task || !isTaskAlive(task.status)) return false;
     const text = resolveInsertPath(task.cwd, baseCwd, relPath);
-    const ok = terminalViewportRef.current?.insertTextToActiveTerminal(`${quoteTerminalPath(text)} `) ?? false;
+    const ok = await terminalViewportRef.current?.insertTextToTerminal(task.id, `${quoteTerminalPath(text)} `) ?? false;
     if (!ok) return false;
-    setIsDashboardOpen(false);
-    if (isTreeMaximizedRef.current) setIsTreeCliCollapsed(false);
+    if (activeTaskIdRef.current === task.id) {
+      setIsDashboardOpen(false);
+      if (isTreeMaximizedRef.current) setIsTreeCliCollapsed(false);
+    }
     return true;
   }, []);
   // 目录树给出的路径相对目录树根目录
@@ -1380,11 +1386,12 @@ export const App: React.FC = () => {
     [handleInsertPathToTerminal],
   );
   // 文件预览「发送到任务」：发给当前任务，终端已退出时不发送
-  const handleSendPreviewPrompt = useCallback((prompt: TerminalPrompt): boolean => {
+  const handleSendPreviewPrompt = useCallback(async (prompt: TerminalPrompt): Promise<boolean> => {
     const task = tasksRef.current.find((item) => item.id === activeTaskIdRef.current);
     if (!task || !isTaskAlive(task.status)) return false;
-    if (isTreeMaximizedRef.current) setIsTreeCliCollapsed(false);
-    return terminalViewportRef.current?.insertPromptToTerminal(task.id, prompt) ?? false;
+    const ok = await terminalViewportRef.current?.insertPromptToTerminal(task.id, prompt) ?? false;
+    if (ok && activeTaskIdRef.current === task.id && isTreeMaximizedRef.current) setIsTreeCliCollapsed(false);
+    return ok;
   }, []);
   const reviewGeneration = (id: string) => {
     const task = tasksRef.current.find((item) => item.id === id);
@@ -1411,10 +1418,11 @@ export const App: React.FC = () => {
       activeId: activeTaskId,
       defaultId: reviewDelivery.defaults[key],
       enqueue: reviewDelivery.enqueue,
-      insert: (id, prompt) => {
+      insert: async (id, prompt) => {
         if (!tasksRef.current.some((task) => task.id === id && matches(task))) return false;
-        if (isTreeMaximizedRef.current && id === activeTaskIdRef.current) setIsTreeCliCollapsed(false);
-        return terminalViewportRef.current?.insertPromptToTerminal(id, prompt) ?? false;
+        const ok = await terminalViewportRef.current?.insertPromptToTerminal(id, prompt) ?? false;
+        if (ok && isTreeMaximizedRef.current && id === activeTaskIdRef.current) setIsTreeCliCollapsed(false);
+        return ok;
       },
     };
   };
@@ -1424,7 +1432,7 @@ export const App: React.FC = () => {
   }, [visibleTasks, workflowOf]);
   const handleSendScreenshot = useCallback((filePath: string, taskId?: string) => {
     if (!taskId) { handleInsertPathToTerminal(filePath); return; }
-    terminalViewportRef.current?.insertTextToTerminal(taskId, `${quoteTerminalPath(filePath)} `);
+    void terminalViewportRef.current?.insertTextToTerminal(taskId, `${quoteTerminalPath(filePath)} `);
   }, [handleInsertPathToTerminal]);
   const screenshotTargets = useMemo(
     () => screenshotOpen
@@ -1612,10 +1620,12 @@ ${entry.cwd}`,
     if (!activeOpenFile) return;
     handleRevealInTree(activeOpenFile.cwd, activeOpenFile.path, activeOpenFile.line);
   }, [activeOpenFile, handleRevealInTree]);
-  const handleInsertActiveFile = useCallback(() => {
+  const handleInsertActiveFile = useCallback(async () => {
     if (!activeOpenFile) return;
-    handleInsertPathToTerminal(activeOpenFile.relativePath, activeOpenFile.cwd);
-  }, [activeOpenFile, handleInsertPathToTerminal]);
+    if (!await handleInsertPathToTerminal(activeOpenFile.relativePath, activeOpenFile.cwd)) {
+      void notify(t('插入当前文件路径到终端'), t('终端未接收内容，请检查任务是否正在运行。'));
+    }
+  }, [activeOpenFile, handleInsertPathToTerminal, notify]);
   // 三栏视图里 CLI 面板可切换的任务：与目录树属于同一项目的存活任务（工作树任务归到原仓库，与侧栏分组口径一致）
   const treeSwitchableTasks = useMemo(() => {
     if (!isTreeEmbedded) return [];
@@ -1623,13 +1633,12 @@ ${entry.cwd}`,
   }, [isTreeEmbedded, fileTreeRootPath, visibleTasks, tasks]);
   // 当前任务不属于目录树所在项目（该项目没有存活任务时会保留当前任务）：面板顶部提示，插入路径改用绝对路径
   const treeTaskMismatch = Boolean(isTreeEmbedded && activeTask && !taskBelongsToTree(activeTask, fileTreeRootPath, tasks));
-  // 进入三栏视图或目录树换根目录时，若当前任务不属于该项目，自动切到该项目第一个存活任务（保留目录树）
+  // 打开三栏、切换项目或当前任务结束时，优先显示该项目仍存活的任务。
   useEffect(() => {
     if (!isTreeEmbedded) return;
-    const current = tasksRef.current.find((task) => task.id === activeTaskIdRef.current) ?? null;
-    const next = pickTreeTask(current, fileTreeRootPath, visibleTasksRef.current, tasksRef.current);
+    const next = pickTreeTask(activeTask, fileTreeRootPath, treeSwitchableTasks, tasksRef.current);
     if (next) selectTaskCore(next, false, true);
-  }, [isTreeEmbedded, fileTreeRootPath, selectTaskCore]);
+  }, [isTreeEmbedded, fileTreeRootPath, activeTask, treeSwitchableTasks, selectTaskCore]);
   const handleToggleTreeCliCollapsed = useCallback(() => setIsTreeCliCollapsed((prev) => !prev), []);
 
   return (
@@ -1784,29 +1793,31 @@ ${entry.cwd}`,
               language={settings.language}
             />
           </WorkspaceCliPane>
-          {!isTreeEmbedded && filePreview && (
-            <Suspense fallback={null}>
-              <FilePreviewPanel
-                onDirtyChange={(dirty) => { previewDirtyRef.current = dirty; }}
-                cwd={filePreview.cwd}
-                filePath={filePreview.path}
-                line={filePreview.line}
-                onNavigate={handlePreviewNavigate}
-                onSendPrompt={handleSendPreviewPrompt}
-                onRevealInTree={handleRevealInTree}
-                onActiveContentChange={handleActiveContentChange}
-                workflow={previewWorkflowOf(filePreview.cwd)}
-                reviewTargets={reviewTargetsFor(filePreview.cwd)}
-                openedAt={filePreview.openedAt}
-                minimap={settings.previewMinimap}
-                previewBackgroundColor={settings.previewBackgroundColor}
-                width={previewWidth}
-                onResize={setPreviewWidth}
-                onResetWidth={handleResetPreviewWidth}
-                onClose={handleClosePreview}
-                language={settings.language}
-              />
-            </Suspense>
+          {filePreview && (
+            <div style={{ display: isTreeEmbedded ? 'none' : 'contents' }}>
+              <Suspense fallback={null}>
+                <FilePreviewPanel
+                  onDirtyChange={(dirty) => { previewDirtyRef.current = dirty; }}
+                  cwd={filePreview.cwd}
+                  filePath={filePreview.path}
+                  line={filePreview.line}
+                  onNavigate={handlePreviewNavigate}
+                  onSendPrompt={handleSendPreviewPrompt}
+                  onRevealInTree={handleRevealInTree}
+                  onActiveContentChange={isTreeEmbedded ? undefined : handleActiveContentChange}
+                  workflow={previewWorkflowOf(filePreview.cwd)}
+                  reviewTargets={reviewTargetsFor(filePreview.cwd)}
+                  openedAt={filePreview.openedAt}
+                  minimap={settings.previewMinimap}
+                  previewBackgroundColor={settings.previewBackgroundColor}
+                  width={previewWidth}
+                  onResize={setPreviewWidth}
+                  onResetWidth={handleResetPreviewWidth}
+                  onClose={handleClosePreview}
+                  language={settings.language}
+                />
+              </Suspense>
+            </div>
           )}
           {runningOverview.isOpen && (
             <RunningOverview
@@ -2063,7 +2074,13 @@ ${entry.cwd}`,
             state={updateState}
             onCheck={() => void window.electronAPI?.checkForUpdates?.(true).catch(() => {})}
             onDownload={handleDownloadUpdate}
-            onInstall={() => void handleInstallUpdate()}
+            onInstall={() => {
+              if (previewDirtyRef.current || fileTreeDirtyRef.current) {
+                void notify(t('重启并安装更新'), t('请先保存或放弃文件预览中的修改，再重启安装更新。'));
+              } else {
+                void handleInstallUpdate();
+              }
+            }}
             onIgnoreVersion={handleIgnoreUpdateVersion}
             onOpenRelease={handleOpenUpdateRelease}
           />

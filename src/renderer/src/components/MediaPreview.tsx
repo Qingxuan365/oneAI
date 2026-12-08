@@ -20,7 +20,7 @@ interface MediaPreviewProps {
   cwd?: string;
   filePath?: string;
   /** 把当前时间点发给任务终端；返回是否已发送。不提供时不显示发送按钮 */
-  onSendPrompt?: (prompt: TerminalPrompt) => boolean;
+  onSendPrompt?: (prompt: TerminalPrompt) => boolean | Promise<boolean>;
   /** 播放失败时显示的打开方式提示（用默认程序打开等） */
   failedNotice?: (message: string) => React.ReactNode;
   reviewEnabled?: boolean;
@@ -92,12 +92,13 @@ export const MediaPreview: React.FC<MediaPreviewProps> = ({ kind, url, name, siz
     el.currentTime = seconds;
     if (cues) setActiveCue(findCueIndex(cues, seconds));
   };
-  const sendTime = () => {
+  const sendTime = async () => {
     const el = mediaRef.current;
     if (!el || !onSendPrompt || !filePath) return;
     const cueText = cues ? cues[findCueIndex(cues, el.currentTime)]?.text : undefined;
     el.pause();
-    setSent(onSendPrompt(buildTimestampPrompt(filePath, cwd ?? '', el.currentTime, cueText)));
+    const prompt = buildTimestampPrompt(filePath, cwd ?? '', el.currentTime, cueText);
+    setSent(await Promise.resolve().then(() => onSendPrompt(prompt)).catch(() => false));
     window.setTimeout(() => setSent(null), 1800);
   };
 
@@ -213,7 +214,7 @@ export const MediaPreview: React.FC<MediaPreviewProps> = ({ kind, url, name, siz
           <button type="button" className="media-preview-send" data-media-send-time onClick={sendTime}
             title={t('暂停并把当前时间点（含当前字幕）发送到任务终端')}>
             <SendHorizontal size={11} aria-hidden="true" />
-            {sent === true ? t('已发送') : sent === false ? t('没有可发送的任务') : t('发送时间点')}
+            {sent === true ? t('已发送') : sent === false ? t('终端未接收内容，请检查任务是否正在运行。') : t('发送时间点')}
           </button>
         )}
       </div>

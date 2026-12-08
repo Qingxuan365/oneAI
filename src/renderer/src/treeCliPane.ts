@@ -29,7 +29,7 @@ export function taskBelongsToTree(task: TaskLike, root: string, tasks: readonly 
 
 /**
  * 进入三栏视图（或目录树换了根目录）时右侧 CLI 面板应切到的任务：
- * 当前任务已属于该项目时不切换（返回 null）；否则取该项目第一个存活任务；项目里没有存活任务时也返回 null（保留当前任务并提示不一致）。
+ * 同项目且存活的当前任务保持不变；否则选该项目第一个存活任务。
  */
 export function pickTreeTask(
   current: TaskLike | null,
@@ -38,7 +38,7 @@ export function pickTreeTask(
   lookup: readonly TaskLike[] = candidates,
 ): string | null {
   if (!root) return null;
-  if (current && taskBelongsToTree(current, root, lookup)) return null;
+  if (current && isTaskAlive(current.status) && taskBelongsToTree(current, root, lookup)) return null;
   const next = candidates.find((task) => isTaskAlive(task.status) && taskBelongsToTree(task, root, lookup));
   return next && next.id !== current?.id ? next.id : null;
 }

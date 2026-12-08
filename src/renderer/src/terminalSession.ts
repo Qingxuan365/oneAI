@@ -82,6 +82,8 @@ export interface TerminalInstance {
   pendingExitCode?: number;
   resetStoppedHint: () => void;
   inputVersion: number;
+  /** Set during programmatic xterm paste so the caller can await its PTY write. */
+  pasteReceipt?: { write?: Promise<boolean> };
   /** 用户输入后输入框里可能还有未发送的内容（见 nextDraftState） */
   hasDraft: boolean;
   /** 用户在当前输入框中已输入但尚未提交的估算文本（见 nextDraftText） */

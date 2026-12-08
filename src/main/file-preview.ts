@@ -2,9 +2,11 @@ import { app, ipcMain, shell } from 'electron';
 import { execFile } from './exec-worker';
 import fs from 'node:fs';
 import path from 'node:path';
-import { promisify, TextDecoder } from 'node:util';
+import { isUtf8 } from 'node:buffer';
+import { randomUUID } from 'node:crypto';
+import { promisify } from 'node:util';
 import { isPathInside, isSamePath, normalizePathKey, setBoundedMap } from './fs-utils';
-import type { FilePreviewChangeHunk, FilePreviewResult } from '../shared/types';
+import { MAX_PREVIEW_EDIT_BYTES, type FilePreviewChangeHunk, type FilePreviewResult, type SavePreviewResult } from '../shared/types';
 import { scanProjectEntries } from './project-search';
 import { t } from './i18n';
 import { grantMediaPreview, mediaKindOf } from './media-preview';
@@ -108,7 +110,6 @@ async function readPreviewFileChanges(targetPath: string, totalLines: number): P
 }
 
 // 编辑与保存仍限 1 MB；任何文本文件的只读预览放宽到 10 MB（日志、数据、打包产物常超过 1 MB），超过 1 MB 时渲染进程跳过语法高亮；图片预览上限 20 MB
-const MAX_TEXT_BYTES = 1024 * 1024;
 export const MAX_PREVIEW_TEXT_BYTES = 10 * 1024 * 1024;
 const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
 // PDF 交给内置的 PDF 查看器按需读取，这里只限制极端大小
@@ -129,6 +130,10 @@ const allowedImages = new Set<string>();
 
 export function isImageExtension(filePath: string): boolean {
   return Boolean(IMAGE_MIME[path.extname(filePath).toLowerCase()]);
+}
+
+function isBinaryExtension(filePath: string): boolean {
+  return /\.(exe|dll|sys|msi|lnk|node|wasm|bin)$/i.test(filePath);
 }
 
 export async function allowPreviewFilePaths(paths: unknown): Promise<boolean> {
@@ -241,14 +246,15 @@ export async function readPreview(cwd: string, candidate: string, gitChanges = t
     if (media) return { kind: media.kind, path: target, size, mime: media.mime, url: grantMediaPreview(target, media.mime) };
     if (size > MAX_PREVIEW_TEXT_BYTES) return { kind: 'too-large', path: target, size, limit: MAX_PREVIEW_TEXT_BYTES };
     const buffer = await fs.promises.readFile(target);
-    if (buffer.subarray(0, 8192).includes(0)) return { kind: 'binary', path: target, size };
+    if (isBinaryExtension(target) || buffer.includes(0)) return { kind: 'binary', path: target, size };
     const content = buffer.toString('utf8');
+    const readOnly = buffer.length > MAX_PREVIEW_EDIT_BYTES || !isUtf8(buffer);
     const totalLines = content.length === 0 ? 1 : content.replace(/\r\n?/g, '\n').split('\n').length;
     const changes = gitChanges ? await readPreviewFileChanges(target, totalLines) : undefined;
     // HTML 额外提供沙箱页面地址：只开放任务工作目录，渲染进程可切换「页面 / 源码」
     const root = isHtmlFile(target) || isMarkdownFile(target) ? await safeRealpath(path.resolve(String(cwd || ''))) : null;
     const pageUrl = root ? grantHtmlPreview(root, target) : null;
-    return { kind: 'text', path: target, size, content, ...(changes ? { changes } : {}), ...(pageUrl ? { pageUrl } : {}) };
+    return { kind: 'text', path: target, size, content, ...(readOnly ? { readOnly: true } : {}), ...(changes ? { changes } : {}), ...(pageUrl ? { pageUrl } : {}) };
   } catch (error) {
     return { kind: 'error', path: target, message: error instanceof Error ? error.message : String(error) };
   }
@@ -256,34 +262,51 @@ export async function readPreview(cwd: string, candidate: string, gitChanges = t
 
 // Serialize saves so two editor requests cannot both pass the original-content check.
 let saveQueue: Promise<unknown> = Promise.resolve();
-export function savePreview(cwd: string, candidate: string, content: string, original: string): Promise<{ ok: boolean; message?: string }> {
+export function savePreview(cwd: string, candidate: string, content: string, original: string): Promise<SavePreviewResult> {
   const operation = saveQueue.then(async () => {
+    let temp: string | undefined;
     try {
-      if (typeof content !== 'string' || typeof original !== 'string' || Buffer.byteLength(content) > MAX_TEXT_BYTES) throw new Error(t('文件过大或内容无效，无法保存'));
+      if (typeof content !== 'string' || typeof original !== 'string' || Buffer.byteLength(content) > MAX_PREVIEW_EDIT_BYTES || content.includes('\0')) {
+        throw new Error(t('文件过大或内容无效，无法保存'));
+      }
+      const next = Buffer.from(content, 'utf8');
+      if (next.toString('utf8') !== content) throw new Error(t('文件过大或内容无效，无法保存'));
       const root = await fs.promises.realpath(cwd);
       const target = await fs.promises.realpath(path.resolve(root, candidate));
-      if (!isPathInside(root, target) || !/\.(md|markdown|txt)$/i.test(target)) throw new Error(t('仅支持编辑工作目录内的 Markdown 和 TXT 文件'));
-      const handle = await fs.promises.open(target, 'r+');
+      if (!isPathInside(root, target) || isImageExtension(target) || isBinaryExtension(target) || officeKindOf(target)
+        || /\.pdf$/i.test(target) || archiveFormatOf(target) || mediaKindOf(target)) {
+        throw new Error(t('仅支持编辑工作目录内的 UTF-8 文本文件'));
+      }
+      const stat = await fs.promises.stat(target);
+      if (!stat.isFile() || stat.size > MAX_PREVIEW_EDIT_BYTES) throw new Error(t('文件过大或内容无效，无法保存'));
+      await fs.promises.access(target, fs.constants.W_OK);
+      const conflict = () => ({ ok: false, conflict: true as const, message: t('文件已被外部修改，请保留编辑内容并重新读取文件') });
+      const expected = Buffer.from(original, 'utf8');
+      const bytes = await fs.promises.readFile(target);
+      if (bytes.length > MAX_PREVIEW_EDIT_BYTES || bytes.includes(0) || !isUtf8(bytes)) throw new Error(t('文件过大或内容无效，无法保存'));
+      if (!bytes.equals(expected) || expected.toString('utf8') !== original) return conflict();
+
+      const candidateTemp = path.join(path.dirname(target), `.oneai-preview-${randomUUID()}.tmp`);
+      const handle = await fs.promises.open(candidateTemp, 'wx', stat.mode & 0o777);
+      temp = candidateTemp;
       try {
-        const stat = await handle.stat();
-        if (!stat.isFile() || stat.size > MAX_TEXT_BYTES) throw new Error(t('文件过大或内容无效，无法保存'));
-        const bytes = await handle.readFile();
-        // Fatal decoding prevents silently damaging legacy-encoded text. Preserve BOM as content.
-        const current = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
-        if (current.includes('\0')) throw new Error(t('文件过大或内容无效，无法保存'));
-        if (current !== original) throw new Error(t('文件已被外部修改，请保留编辑内容并重新读取文件'));
-        const next = Buffer.from(content, 'utf8');
-        let offset = 0;
-        while (offset < next.length) {
-          const { bytesWritten } = await handle.write(next, offset, next.length - offset, offset);
-          if (!bytesWritten) throw new Error(t('保存失败'));
-          offset += bytesWritten;
-        }
-        await handle.truncate(next.length);
+        await handle.writeFile(next);
+        if (process.platform !== 'win32') await handle.chmod(stat.mode & 0o777);
         await handle.sync();
-        return { ok: true };
       } finally { await handle.close(); }
-    } catch (error) { return { ok: false, message: error instanceof Error ? error.message : String(error) }; }
+      const currentPath = await safeRealpath(path.resolve(root, candidate));
+      if (!currentPath || !isSamePath(currentPath, target)) return conflict();
+      const current = await fs.promises.stat(target);
+      if (!current.isFile() || current.ino !== stat.ino || current.dev !== stat.dev || current.size !== expected.length
+        || !(await fs.promises.readFile(target)).equals(expected)) return conflict();
+      await fs.promises.rename(temp, target);
+      temp = undefined;
+      return { ok: true };
+    } catch (error) {
+      return { ok: false, message: error instanceof Error ? error.message : String(error) };
+    } finally {
+      if (temp) await fs.promises.unlink(temp).catch(() => {});
+    }
   });
   saveQueue = operation.catch(() => {});
   return operation;

@@ -191,9 +191,10 @@ function createWindow() {
     }, 500);
   });
 
-  // 还有终端进程在运行时，关闭窗口先交给界面确认，避免误关丢掉所有 CLI 会话
+  // 由界面确认终端和编辑草稿的状态。
   let closeConfirmed = false;
-  let closeRequestedAt = 0;
+  let closeRequested = false;
+  mainWindow.webContents.on('did-start-loading', () => { closeRequested = false; });
   let quitFromTray = false;
   let tray: Tray | null = null;
   const setCloseToTray = (event: IpcMainEvent, enabled: unknown) => {
@@ -242,19 +243,15 @@ function createWindow() {
       win.hide();
       return;
     }
-    const aliveCount = ptyManager.aliveCount();
-    if (aliveCount === 0) return;
-    // 界面没有响应确认请求时，隔 1.5 秒以上再点一次关闭就直接关，避免窗口关不掉
-    const now = Date.now();
-    if (closeRequestedAt && now - closeRequestedAt > 1500) return;
-    closeRequestedAt = now;
     event.preventDefault();
+    if (closeRequested) return;
+    closeRequested = true;
     if (quitFromTray) showMainWindow();
-    win.webContents.send('window:close-request', aliveCount);
+    win.webContents.send('window:close-request', ptyManager.aliveCount());
   });
   ipcMain.removeAllListeners('window:cancel-close');
   ipcMain.on('window:cancel-close', () => {
-    closeRequestedAt = 0;
+    closeRequested = false;
     quitFromTray = false;
   });
 

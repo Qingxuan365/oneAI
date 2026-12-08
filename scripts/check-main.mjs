@@ -111,6 +111,7 @@ try {
         import { isLocalOrLinkLocalHost, listTracks, parsePlaylist, readBodyTextCapped, resolveAllowedTrack, serveMusicTrack } from './src/main/music-library';
         import { readTaskSummaries, readSessionDirectory } from './src/main/task-summary';
         import { allowPreviewFilePaths, openPreviewExternally, parseDiffChangeHunks, readPreview, resolveInside, resolvePreviewCandidates, savePreview } from './src/main/file-preview';
+        import { applyEditorText } from './src/renderer/src/previewEditorText';
         import { classifyNumberFormat, columnIndex, decodeXmlText, DOCX_IMAGE_PREFIXES, formatExcelDate, previewWorkbook, readDeckImage, WORKBOOK_IMAGE_PREFIXES } from './src/main/office-preview';
         import { parseDocumentXml, parseNumbering, parseStylePageBreaks, parseStyles } from './src/main/docx-preview';
         import { DOCX_CONTINUOUS_PX_PER_TWIP, docxImageRenderSize, docxListLabels, docxSheetMetrics, normalizeDocxPageSetup, paginateItemsByHeights, splitDocxHardPages } from './src/renderer/src/docxModel';
@@ -272,6 +273,9 @@ try {
           const prompt = buildSelectionPrompt({ text: '第一段\\n\\n第二段\\n', startLine: 12, endLine: 14 }, 'D:/Proj/docs/a.md', 'D:/Proj');
           assert.equal(prompt.multiline, '\\u0060docs/a.md:12-14\\u0060\\n> 第一段\\n>\\n> 第二段\\n');
           assert.equal(prompt.singleLine, 'docs/a.md:12-14 "第一段 第二段" ');
+          assert.equal(prompt.forTerminalCwd('d:/proj/').singleLine, prompt.singleLine);
+          assert.equal(prompt.forTerminalCwd('D:/Other').singleLine, 'D:/Proj/docs/a.md:12-14 "第一段 第二段" ');
+          assert.ok(prompt.forTerminalCwd('D:/Proj.worktrees/feature').multiline.startsWith(String.fromCharCode(96) + 'D:/Proj/docs/a.md:12-14'));
           assert.equal(buildSelectionPrompt({ text: 'x', startLine: 3, endLine: 3 }, 'a.md', '').singleLine, 'a.md:3 "x" ');
           assert.equal(buildSelectionPrompt({ text: 'x' }, 'D:/Proj/my notes.md', 'D:/Proj').singleLine, '"my notes.md" "x" ');
           assert.equal(buildSelectionPrompt({ text: '  \\n\\t' }, 'a.md', ''), null);
@@ -298,6 +302,7 @@ try {
           const ts = buildTimestampPrompt('D:/Proj/out/v1.mp4', 'D:/Proj', 12.34, '第一句\\n字幕');
           assert.equal(ts.singleLine, 'out/v1.mp4 @ 00:12.3 "第一句 字幕" ');
           assert.equal(ts.multiline, ts.singleLine);
+          assert.equal(ts.forTerminalCwd('D:/Other').singleLine, 'D:/Proj/out/v1.mp4 @ 00:12.3 "第一句 字幕" ');
           assert.equal(buildTimestampPrompt('v.mp4', '', 1).singleLine, 'v.mp4 @ 00:01.0 ');
         });
 
@@ -960,11 +965,28 @@ try {
             { startLine: 11, endLine: 11, kind: 'delete', insertBeforeLine: 12, deletedLines: ['removedA();', 'removedB();'] },
           ]);
           assert.equal((await savePreview(cwd, extSecret, 'bad', 'top-secret')).ok, false);
-          await fsp.writeFile(path.join(cwd, 'script.ts'), 'code');
-          assert.equal((await savePreview(cwd, 'script.ts', 'bad', 'code')).ok, false);
+          for (const [file, original, edited] of [
+            ['index.html', '<h1>Original</h1>\\r\\n', '<h1>Edited</h1>\\r\\n'],
+            ['script.ts', 'const x = 1;', 'const x = 2;'],
+            ['Makefile', '', 'all:'],
+          ]) {
+            await fsp.writeFile(path.join(cwd, file), original);
+            assert.equal((await readPreview(cwd, file)).readOnly, undefined);
+            assert.equal((await savePreview(cwd, file, edited, original)).ok, true);
+            assert.equal((await savePreview(cwd, file, 'stale', original)).ok, false);
+            assert.equal((await savePreview(cwd, file, 'bad' + String.fromCharCode(0), edited)).ok, false);
+            assert.equal(await fsp.readFile(path.join(cwd, file), 'utf8'), edited);
+          }
+          await fsp.writeFile(path.join(cwd, 'binary.dat'), Buffer.from([65, 0, 66]));
+          assert.equal((await readPreview(cwd, 'binary.dat')).kind, 'binary');
+          assert.equal((await savePreview(cwd, 'binary.dat', 'bad', 'A' + String.fromCharCode(0) + 'B')).ok, false);
+          await fsp.writeFile(path.join(cwd, 'paper.pdf'), '%PDF-1.4');
+          assert.equal((await savePreview(cwd, 'paper.pdf', 'bad', '%PDF-1.4')).ok, false);
           const competing = await Promise.all([savePreview(cwd, 'notes.md', 'first', '# edited'), savePreview(cwd, 'notes.md', 'second', '# edited')]);
           assert.equal(competing.filter((result) => result.ok).length, 1);
+          assert.equal(competing.filter((result) => result.conflict).length, 1);
           await fsp.writeFile(path.join(cwd, 'legacy.txt'), Buffer.from([0xff, 0xfe, 0x61]));
+          assert.equal((await readPreview(cwd, 'legacy.txt')).readOnly, true);
           assert.equal((await savePreview(cwd, 'legacy.txt', 'bad', 'bad')).ok, false);
           assert.deepEqual(await fsp.readFile(path.join(cwd, 'legacy.txt')), Buffer.from([0xff, 0xfe, 0x61]));
           assert.equal((await savePreview(cwd, 'notes.md', 'x'.repeat(1024 * 1024 + 1), 'first')).ok, false);
@@ -974,6 +996,7 @@ try {
           await fsp.writeFile(path.join(cwd, 'bundle.js'), bigJs);
           const bigPreview = await readPreview(cwd, 'bundle.js');
           assert.equal(bigPreview.kind, 'text');
+          assert.equal(bigPreview.readOnly, true);
           assert.equal(bigPreview.content.length, bigJs.length);
           assert.equal((await savePreview(cwd, 'bundle.js', bigJs + 'x', bigJs)).ok, false);
           const hugeFile = path.join(cwd, 'huge.js');
@@ -1540,7 +1563,7 @@ try {
           assert.equal(clampCliPaneWidth(100, 1600), CLI_PANE_MIN_WIDTH, 'the right CLI pane never goes below 320px');
           assert.equal(clampCliPaneWidth(900, 1600), CLI_PANE_MAX_WIDTH, 'the right CLI pane is capped at 720px');
           assert.equal(clampCliPaneWidth(600, 900), 405, 'narrow containers cap the right CLI pane at 45% of container width');
-          assert.equal(clampCliPaneWidth(300, 600), 270, 'below about 711px the 45% cap wins over the 320px minimum, matching the CSS max-width');
+          assert.equal(clampCliPaneWidth(300, 600), 270, 'the 45% cap wins over the preferred minimum in narrow windows');
           assert.equal(clampCliPaneWidth(400, 500), CLI_PANE_FLOOR_WIDTH, 'very narrow containers keep the CLI pane at the 240px floor');
           assert.equal(clampCliPaneWidth(450.4, 1600), 450);
           assert.equal(clampCliPaneWidth(Number.NaN, 1600), CLI_PANE_DEFAULT_WIDTH);
@@ -1568,6 +1591,8 @@ try {
             assert.equal(taskBelongsToTree(a, '', all), false);
             assert.equal(pickTreeTask(a, repo, all), null, 'no switch when the current task already belongs to the tree project');
             assert.equal(pickTreeTask(w, repo, all), null, 'a worktree task stays active in its repository tree');
+            assert.equal(pickTreeTask(s, repo, all), 'a', 'replaces a stopped task with a live task from the same project');
+            assert.equal(pickTreeTask(s, repo, [s, o]), null, 'retains the current task if there is no live candidate from the same project');
             assert.equal(pickTreeTask(o, repo, [s, w, a], all), 'w', 'switches to the first alive task of the tree project, skipping stopped ones');
             assert.equal(pickTreeTask(null, wt, all), 'a', 'with no active task, picks the first alive task of the project');
             assert.equal(pickTreeTask(o, 'D:/empty', all), null, 'a project without alive tasks keeps the current task');
@@ -1689,6 +1714,45 @@ try {
               { file: 'D:\\\\My Dir\\\\a.ts', line: 99 },
             ],
           );
+        });
+
+        test('file-preview stages a complete replacement and retains the original if rename fails', async (context) => {
+          const cwd = path.join(fixtureRoot, 'preview-atomic');
+          const file = path.join(cwd, 'example.ts');
+          await fsp.mkdir(cwd);
+          await fsp.writeFile(file, 'original content');
+          context.mock.method(fsp, 'rename', async (temporary: string, target: string) => {
+            assert.equal(target, file);
+            assert.equal(await fsp.readFile(temporary, 'utf8'), 'new');
+            assert.equal(await fsp.readFile(target, 'utf8'), 'original content');
+            throw new Error('replacement denied');
+          });
+          assert.deepEqual(await savePreview(cwd, file, 'new', 'original content'), { ok: false, message: 'replacement denied' });
+          assert.equal(await fsp.readFile(file, 'utf8'), 'original content');
+          assert.deepEqual(await fsp.readdir(cwd), ['example.ts']);
+        });
+
+        test('file-preview rechecks the original after staging the replacement', async (context) => {
+          const cwd = path.join(fixtureRoot, 'preview-atomic-conflict');
+          const file = path.join(cwd, 'example.ts');
+          await fsp.mkdir(cwd);
+          await fsp.writeFile(file, 'original content');
+          const open = fsp.open;
+          context.mock.method(fsp, 'open', async (temporary: string, flags: string, mode: number) => {
+            if (flags === 'wx') await fsp.writeFile(file, 'external content');
+            return open(temporary, flags, mode);
+          });
+          assert.equal((await savePreview(cwd, file, 'my changes', 'original content')).conflict, true);
+          assert.equal(await fsp.readFile(file, 'utf8'), 'external content');
+          assert.deepEqual(await fsp.readdir(cwd), ['example.ts']);
+        });
+
+        test('file-preview preserves individual line endings across edits and inserted lines', () => {
+          const mixed = 'a\\r\\nb\\nc\\rd';
+          assert.equal(applyEditorText(mixed, 'a\\nB\\nc\\nd'), 'a\\r\\nB\\nc\\rd');
+          assert.equal(applyEditorText(mixed, 'a\\nb\\ninserted\\nc\\nd'), 'a\\r\\nb\\ninserted\\nc\\rd');
+          assert.equal(applyEditorText(mixed, 'a\\nc\\nd'), 'a\\r\\nc\\rd');
+          assert.equal(applyEditorText('a\\r\\nb', 'a\\nB\\nc'), 'a\\r\\nB\\r\\nc');
         });
 
         test('project search walks the whole project, skips dependency folders, ranks names and respects limits', async () => {
@@ -3462,6 +3526,12 @@ try {
           assert.equal((await saveSubtitleEdits(cwd, file, vtt, requested)).ok, true);
           assert.deepEqual(await fsp.readFile(file), Buffer.from(vtt.replace(first.text, text), 'utf8'));
           assert.equal((await saveSubtitleEdits(cwd, file, vtt, requested)).ok, false);
+          await fsp.writeFile(file, vtt);
+          const competing = await Promise.all([
+            saveSubtitleEdits(cwd, file, vtt, requested),
+            savePreview(cwd, file, vtt.replace('保持不变。', '源码修改。'), vtt),
+          ]);
+          assert.equal(competing.filter((result) => result.ok).length, 1);
           await fsp.writeFile(file, Buffer.from([0x81, 0x82]));
           assert.equal((await saveSubtitleEdits(cwd, file, vtt, requested)).ok, false);
           assert.deepEqual(await fsp.readFile(file), Buffer.from([0x81, 0x82]));

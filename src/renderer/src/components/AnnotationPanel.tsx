@@ -12,7 +12,7 @@ export interface ReviewTargets {
   tasks: { id: string; title: string; generation?: string | null }[];
   activeId: string | null;
   defaultId?: string;
-  insert: (id: string, prompt: TerminalPrompt) => boolean;
+  insert: (id: string, prompt: TerminalPrompt) => boolean | Promise<boolean>;
   enqueue?: (request: ReviewRequest) => boolean;
 }
 
@@ -66,12 +66,14 @@ export function AnnotationPanel({ cwd, filePath, kind, targets, createAnchor, on
       finally { setSavingBaseline(false); }
       return;
     }
-    if (!targets?.insert(selectedTask.id, sendPrompt)) { report(t('没有可发送的任务'), true); return; }
-    if (!saveBaseline) { report(t('批注已插入任务输入框')); return; }
     setSavingBaseline(true);
     try {
+      if (!await targets?.insert(selectedTask.id, sendPrompt)) { report(t('终端未接收内容，请检查任务是否正在运行。'), true); return; }
+      if (!saveBaseline) { report(t('批注已插入任务输入框')); return; }
       const saved = await saveBaseline().catch(() => false);
       report(saved ? t('批注已插入任务输入框，改前快照已保存。') : t('批注已插入任务输入框，改前快照保存失败。'), !saved);
+    } catch {
+      report(t('终端未接收内容，请检查任务是否正在运行。'), true);
     } finally { setSavingBaseline(false); }
   };
   const add = async () => {

@@ -1,3 +1,5 @@
+import { resolveInsertPath } from './treeCliPane';
+
 /**
  * 文件预览「发送到任务」：把预览里选中的内容或视频时间点整理成交给 CLI 的提示词（纯函数）。
  * 终端支持括号粘贴（Claude Code、Codex 等 AI CLI 都会开启）时发送带原文引用的多行版本，
@@ -6,6 +8,7 @@
 export interface TerminalPrompt {
   multiline: string;
   singleLine: string;
+  forTerminalCwd?: (targetCwd: string) => Pick<TerminalPrompt, 'multiline' | 'singleLine'>;
 }
 
 export interface PreviewSelection {
@@ -81,15 +84,21 @@ function collapse(text: string, max: number): string {
   return flat.length > max ? `${flat.slice(0, max)}…` : flat;
 }
 
+function scopedPrompt(filePath: string, cwd: string, format: (path: string) => Pick<TerminalPrompt, 'multiline' | 'singleLine'>): TerminalPrompt {
+  const path = relativeToCwd(filePath, cwd);
+  return { ...format(path), forTerminalCwd: (targetCwd) => format(resolveInsertPath(targetCwd, cwd, path)) };
+}
+
 export function buildSelectionPrompt(selection: PreviewSelection, filePath: string, cwd: string): TerminalPrompt | null {
   const text = selection.text.replace(/\r\n?/g, '\n').replace(/^\n+|\s+$/g, '');
   if (!text.trim()) return null;
-  const ref = formatLineRef(relativeToCwd(filePath, cwd), selection.startLine, selection.endLine);
   const quoted = text.length > MAX_QUOTE_CHARS ? `${text.slice(0, MAX_QUOTE_CHARS)}\n…` : text;
-  return {
-    multiline: `\`${ref}\`\n${quoted.split('\n').map((line) => (line ? `> ${line}` : '>')).join('\n')}\n`,
-    singleLine: `${quoteRef(ref)} "${collapse(text, MAX_SINGLE_LINE_QUOTE)}" `,
-  };
+  const quote = quoted.split('\n').map((line) => line ? `> ${line}` : '>').join('\n');
+  const excerpt = collapse(text, MAX_SINGLE_LINE_QUOTE);
+  return scopedPrompt(filePath, cwd, (path) => {
+    const ref = formatLineRef(path, selection.startLine, selection.endLine);
+    return { multiline: `\`${ref}\`\n${quote}\n`, singleLine: `${quoteRef(ref)} "${excerpt}" ` };
+  });
 }
 
 /** 秒数转 `mm:ss.s`，超过一小时为 `h:mm:ss.s` */
@@ -105,8 +114,11 @@ export function formatMediaTime(seconds: number): string {
 /** 视频 / 音频当前时间点：始终是单行，带上当前字幕（如有） */
 export function buildTimestampPrompt(filePath: string, cwd: string, seconds: number, cueText?: string): TerminalPrompt {
   const cue = cueText ? ` "${collapse(cueText, MAX_SINGLE_LINE_QUOTE)}"` : '';
-  const line = `${quoteRef(relativeToCwd(filePath, cwd))} @ ${formatMediaTime(seconds)}${cue} `;
-  return { multiline: line, singleLine: line };
+  const timestamp = formatMediaTime(seconds);
+  return scopedPrompt(filePath, cwd, (path) => {
+    const line = `${quoteRef(path)} @ ${timestamp}${cue} `;
+    return { multiline: line, singleLine: line };
+  });
 }
 
 /** textarea 的选区偏移换算成行号（从 1 开始）；选区结束在行首时不算进下一行 */

@@ -423,8 +423,11 @@ export interface DocumentPreview {
   error?: string;
 }
 
+export const MAX_PREVIEW_EDIT_BYTES = 1024 * 1024;
+export type SavePreviewResult = { ok: boolean; message?: string; conflict?: true };
+
 export type FilePreviewResult =
-  | { kind: 'text'; path: string; size: number; content: string; changes?: FilePreviewChangeHunk[]; pageUrl?: string }
+  | { kind: 'text'; path: string; size: number; content: string; readOnly?: true; changes?: FilePreviewChangeHunk[]; pageUrl?: string }
   | { kind: 'image'; path: string; size: number; dataUrl: string }
   | { kind: 'video' | 'audio'; path: string; size: number; url: string; mime: string }
   | { kind: 'archive'; path: string; size: number; archive: ArchivePreview }

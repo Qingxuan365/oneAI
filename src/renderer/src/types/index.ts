@@ -340,7 +340,7 @@ export interface ElectronTerminalAPI {
   setActiveOpenFile?: (file: ActiveOpenFilePayload | null) => void;
   resolvePreviewPaths?: (cwd: string, candidates: string[]) => Promise<Array<string | null>>;
   allowDroppedPreview?: (paths: string[]) => Promise<boolean>;
-  savePreviewFile?: (cwd: string, filePath: string, content: string, original: string) => Promise<{ ok: boolean; message?: string }>;
+  savePreviewFile?: (cwd: string, filePath: string, content: string, original: string) => Promise<import('../../../shared/types').SavePreviewResult>;
   /** options.gitChanges 为 false 时不计算 Git 修改标记 */
   readPreviewFile?: (cwd: string, filePath: string, options?: { gitChanges?: boolean }) => Promise<FilePreviewResult>;
   readPreviewSheet?: (cwd: string, filePath: string, index: number) => Promise<WorkbookPreview | null>;

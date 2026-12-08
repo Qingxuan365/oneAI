@@ -107,7 +107,7 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
       { title: T('三栏工作区与 CLI 面板'), desc: T('打开目录树三栏视图时，左侧看目录、中间预览或编辑文件、右侧停靠当前 CLI 终端面板；可在「设置 → 终端」设置默认收起或展开。'), where: T('目录树视图右侧') },
       { title: T('当前打开文件联动'), desc: T('预览文件时，CLI 面板会同步展示当前打开文件胶囊并支持回车自动附带或 MCP 主动读取文件内容；点击预览顶栏文件名、当前文件胶囊或终端里的文件链接可直接定位到文件树。'), where: T('预览顶栏 / CLI 面板') },
       { title: T('文件预览'), desc: T('预览代码（语法高亮、缩略图、跳转定义）、Markdown、HTML、CSV、图片、音视频、PDF、Excel、PPT、Word 和压缩包；预览不了的文件会推荐合适的软件打开。') },
-      { title: T('编辑 Markdown 与文本'), desc: T('Markdown 和 TXT 可以直接编辑保存；保存前会检查文件是否被其他程序改过，避免覆盖。') },
+      { title: T('编辑文件源码'), desc: T('点击铅笔即可编辑 HTML、代码、Markdown 等 UTF-8 文本文件（最多 1 MB）。保存时会检查文件是否被其他程序改过。') },
     ],
   },
   {

@@ -6,7 +6,7 @@ import { SearchAddon } from '@xterm/addon-search';
 import { ArrowDown, ArrowUp } from 'lucide-react';
 import '@xterm/xterm/css/xterm.css';
 import { RestartSessionOptions, TaskSession, ThemeId, type ActiveOpenFilePayload } from '../types';
-import { buildAutoAttachPromptSuffix } from '../previewSelection';
+import { buildAutoAttachPromptSuffix, type TerminalPrompt } from '../previewSelection';
 import { TerminalSearchBar } from './TerminalSearchBar';
 import { QueuedPromptGateBar } from './QueuedPromptGateBar';
 import { t } from '../i18n';
@@ -30,11 +30,11 @@ export interface TerminalViewportRef {
   clearActiveTerminal: () => void;
   restartActiveTerminal: (taskId?: string | null, options?: RestartSessionOptions) => Promise<{ success: boolean; error?: string } | undefined>;
   exportActiveTerminalLog: (mode: 'copy' | 'save') => Promise<{ success: boolean; filePath?: string; canceled?: boolean; error?: string }>;
-  insertTextToActiveTerminal: (text: string) => boolean;
+  insertTextToActiveTerminal: (text: string) => Promise<boolean>;
   /** 把文字粘贴到指定任务的终端（不切换任务），返回是否写入 */
-  insertTextToTerminal: (taskId: string, text: string) => boolean;
+  insertTextToTerminal: (taskId: string, text: string) => Promise<boolean>;
   /** 粘贴文件预览生成的提示词：终端开启括号粘贴时用多行版本，否则用单行版本（避免普通 shell 逐行执行） */
-  insertPromptToTerminal: (taskId: string, prompt: { multiline: string; singleLine: string }) => boolean;
+  insertPromptToTerminal: (taskId: string, prompt: TerminalPrompt) => Promise<boolean>;
   runCommandInActiveTerminal: (taskId: string, command: string) => Promise<boolean>;
   /** 新任务就绪后自动投递提示词；gate 未完成前只等待不发送（如交接时等原会话写好交接文件） */
   queuePromptOnReady: (taskId: string, prompt: string, options?: { gate?: Promise<unknown>; raw?: boolean }) => void;
@@ -452,24 +452,33 @@ export const TerminalViewport = React.memo(forwardRef<TerminalViewportRef, Termi
     }
   };
 
-  const insertTextToTerminal = (taskId: string, text: string): boolean => {
+  const insertTextToTerminal = async (taskId: string, text: string): Promise<boolean> => {
     if (!taskId || !text) return false;
     const instance = instancesRef.current.get(taskId);
-    if (instance) {
-      instance.term.paste(text);
-      if (activeTaskIdRef.current === taskId && !hiddenRef.current) instance.term.focus();
-    } else {
-      void writePty(taskId, text);
+    try {
+      if (!instance) return await writePty(taskId, text) === true;
+      const receipt: NonNullable<TerminalInstance['pasteReceipt']> = {};
+      instance.pasteReceipt = receipt;
+      try { instance.term.paste(text); } finally { instance.pasteReceipt = undefined; }
+      const ok = await receipt.write === true;
+      if (ok && activeTaskIdRef.current === taskId && !hiddenRef.current && instancesRef.current.get(taskId) === instance) instance.term.focus();
+      return ok;
+    } catch {
+      return false;
     }
-    return true;
   };
 
-  const insertPromptToTerminal = (taskId: string, prompt: { multiline: string; singleLine: string }): boolean => {
+  const insertPromptToTerminal = (taskId: string, prompt: TerminalPrompt): Promise<boolean> => {
     const multiline = instancesRef.current.get(taskId)?.term.modes.bracketedPasteMode === true;
-    return insertTextToTerminal(taskId, multiline ? prompt.multiline : prompt.singleLine);
+    const task = tasksRef.current.find((item) => item.id === taskId);
+    const formatted = task && prompt.forTerminalCwd ? prompt.forTerminalCwd(task.cwd) : prompt;
+    return insertTextToTerminal(taskId, multiline ? formatted.multiline : formatted.singleLine);
   };
 
-  const insertTextToActiveTerminal = (text: string): boolean => Boolean(activeTaskId) && insertTextToTerminal(activeTaskId!, text);
+  const insertTextToActiveTerminal = (text: string): Promise<boolean> => {
+    const id = activeTaskIdRef.current;
+    return id ? insertTextToTerminal(id, text) : Promise.resolve(false);
+  };
 
   const runCommandInActiveTerminal = async (taskId: string, command: string): Promise<boolean> => {
     const instance = instancesRef.current.get(taskId);
@@ -882,7 +891,8 @@ export const TerminalViewport = React.memo(forwardRef<TerminalViewportRef, Termi
         let lastText = '';
         let lastTextAt = 0;
         term.onData((data) => {
-          if (data.length > 1 && (!data.startsWith('\x1b') || data.startsWith('\x1b[200~'))) {
+          const receipt = instance.pasteReceipt;
+          if (!receipt && data.length > 1 && (!data.startsWith('\x1b') || data.startsWith('\x1b[200~'))) {
             const now = performance.now();
             if (data === lastText && now - lastTextAt < DUPLICATE_INPUT_WINDOW_MS) return;
             lastText = data;
@@ -915,7 +925,7 @@ export const TerminalViewport = React.memo(forwardRef<TerminalViewportRef, Termi
               }
             }
           }
-          if (data === '\r') {
+          if (data === '\r' && !receipt) {
             const cursorHidden = isTerminalCursorHidden(term);
             const cursorLine = cursorHidden
               ? ''
@@ -952,13 +962,24 @@ export const TerminalViewport = React.memo(forwardRef<TerminalViewportRef, Termi
               return;
             }
           }
-          void writePty(task.id, data)?.then((written) => {
+          const write = writePty(task.id, data);
+          if (receipt) {
+            const version = instance.inputVersion;
+            receipt.write = Promise.resolve(write).catch(() => false).then((written) => {
+              if (written !== true && instance.inputVersion === version) {
+                instance.hasDraft = prevHasDraft;
+                instance.draftText = prevDraftText;
+              }
+              return written === true;
+            });
+          }
+          void write?.then((written) => {
             if (written !== false) { stoppedHintShown = false; return; }
             const status = tasksRef.current.find((item) => item.id === task.id)?.status;
             if (stoppedHintShown || (status !== 'stopped' && status !== 'error')) return;
             stoppedHintShown = true;
             term.write(`\r\n\x1b[90m[OneAI] ${t('进程已停止，输入未发送。请点击顶栏的重启按钮重新启动。')}\x1b[0m\r\n`);
-          });
+          }).catch(() => {});
         });
 
         // 上翻查看历史时显示「回到底部」，并提示期间是否有新输出。
