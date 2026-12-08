@@ -89,7 +89,7 @@ export function TreeRows({ rows, rootPath, activeKey, gitMarks, feedback, hasAct
             data-tree-dir={entry.isDir ? 'true' : undefined}
             data-tree-dimmed={dimmed ? 'true' : undefined}
             data-hud-active={isActive ? 'true' : undefined}
-            className={`hud-item group/row relative flex items-center pr-1.5 transition-colors ${isActive ? 'bg-selected text-fg font-medium' : 'text-fg-muted hover:bg-hover hover:text-fg'}`}
+            className={`hud-item group/row relative flex items-center pr-1.5 transition-colors data-[tree-revealed=true]:bg-accent/15 data-[tree-revealed=true]:ring-1 data-[tree-revealed=true]:ring-inset data-[tree-revealed=true]:ring-accent/70 ${isActive ? 'bg-selected text-fg font-medium' : 'text-fg-muted hover:bg-hover hover:text-fg'}`}
             onContextMenu={(e) => {
               e.preventDefault();
               e.stopPropagation();

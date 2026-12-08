@@ -3,8 +3,9 @@ import { execFile } from './exec-worker';
 import fs from 'node:fs';
 import path from 'node:path';
 import { promisify, TextDecoder } from 'node:util';
-import { isPathInside, isSamePath, normalizePathKey } from './fs-utils';
+import { isPathInside, isSamePath, normalizePathKey, setBoundedMap } from './fs-utils';
 import type { FilePreviewChangeHunk, FilePreviewResult } from '../shared/types';
+import { scanProjectEntries } from './project-search';
 import { t } from './i18n';
 import { grantMediaPreview, mediaKindOf } from './media-preview';
 import { archiveFormatOf, listArchive } from './archive-preview';
@@ -288,15 +289,68 @@ export function savePreview(cwd: string, candidate: string, content: string, ori
   return operation;
 }
 
+const BARE_INDEX_TTL_MS = 10_000;
+const BARE_INDEX_MAX_ROOTS = 2;
+const bareNameIndexCache = new Map<string, { index: Promise<Map<string, string | null>>; expiresAt: number }>();
+
+function isBareFilename(candidate: string): boolean {
+  return Boolean(candidate) && candidate !== '.' && candidate !== '..' && !/[\\/:]/.test(candidate);
+}
+
+async function getBareNameIndex(realRoot: string): Promise<Map<string, string | null>> {
+  const key = normalizePathKey(realRoot);
+  const now = Date.now();
+  let cached = bareNameIndexCache.get(key);
+  if (!cached || cached.expiresAt <= now) {
+    const index = scanProjectEntries(realRoot).then((scan) => {
+      const map = new Map<string, string | null>();
+      for (const entry of scan.entries) {
+        if (entry.isDir) continue;
+        const nameKey = entry.name.toLowerCase();
+        if (!map.has(nameKey)) map.set(nameKey, entry.fullPath);
+        else map.set(nameKey, null);
+      }
+      return map;
+    });
+    const entry = { index, expiresAt: Number.POSITIVE_INFINITY };
+    cached = entry;
+    setBoundedMap(bareNameIndexCache, key, entry, BARE_INDEX_MAX_ROOTS);
+    void index.then(() => {
+      entry.expiresAt = Date.now() + BARE_INDEX_TTL_MS;
+      setTimeout(() => { if (bareNameIndexCache.get(key) === entry) bareNameIndexCache.delete(key); }, BARE_INDEX_TTL_MS).unref?.();
+    }, () => {
+      if (bareNameIndexCache.get(key) === entry) bareNameIndexCache.delete(key);
+    });
+  }
+  return cached.index;
+}
+
+/** 批量解析终端中的候选路径：先按真实路径解析，未命中且为裸文件名时若项目内唯一同名则自动匹配 */
+export async function resolvePreviewCandidates(cwd: string, candidates: string[]): Promise<Array<string | null>> {
+  const list = candidates.slice(0, 20);
+  if (list.length === 0) return [];
+  const [root, pasteDir] = await Promise.all([
+    safeRealpath(path.resolve(String(cwd || ''))),
+    safeRealpath(path.join(app.getPath('temp'), 'OneAI_Images')),
+  ]);
+  const direct = await Promise.all(list.map((item) => resolveWithRoots(root, pasteDir, String(item))));
+  if (!root) return direct;
+  const needBare = direct.some((hit, idx) => hit === null && isBareFilename(String(list[idx] || '')));
+  if (!needBare) return direct;
+  const bareIndex = await getBareNameIndex(root).catch(() => null);
+  if (!bareIndex) return direct;
+  return direct.map((hit, idx) => {
+    if (hit !== null) return hit;
+    const raw = String(list[idx] || '');
+    if (!isBareFilename(raw)) return null;
+    return bareIndex.get(raw.toLowerCase()) ?? null;
+  });
+}
+
 export function setupFilePreview() {
   ipcMain.handle('preview:resolve', async (_event, cwd: string, candidates: unknown) => {
-    const list = Array.isArray(candidates) ? candidates.slice(0, 20) : [];
-    if (list.length === 0) return [];
-    const [root, pasteDir] = await Promise.all([
-      safeRealpath(path.resolve(String(cwd || ''))),
-      safeRealpath(path.join(app.getPath('temp'), 'OneAI_Images')),
-    ]);
-    return Promise.all(list.map((item) => resolveWithRoots(root, pasteDir, String(item))));
+    const list = Array.isArray(candidates) ? candidates.map((item) => String(item ?? '')) : [];
+    return resolvePreviewCandidates(cwd, list);
   });
   ipcMain.handle('preview:allow-dropped', (_event, paths: unknown) => allowPreviewFilePaths(paths));
   ipcMain.handle('preview:read', (_event, cwd: string, filePath: string, options?: { gitChanges?: boolean }) =>

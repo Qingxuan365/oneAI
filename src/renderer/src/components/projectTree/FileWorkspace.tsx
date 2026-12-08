@@ -7,7 +7,7 @@ interface FileWorkspaceProps {
   children: React.ReactNode;
 }
 
-/** 目录树最大化后的嵌入视图：铺满终端区域（终端在下层保活），不带遮罩与弹框标题栏；卸载时把焦点还给打开前的元素。 */
+/** 目录树最大化后的嵌入视图：在主区域内占据左侧与中间分栏（右侧 CLI 终端保活并排），不带遮罩与弹框标题栏；卸载时把焦点还给打开前的元素。 */
 export const FileWorkspace: React.FC<FileWorkspaceProps> = ({ label, onEscape, children }) => {
   const rootRef = useRef<HTMLElement>(null);
   useEffect(() => {
@@ -22,7 +22,7 @@ export const FileWorkspace: React.FC<FileWorkspaceProps> = ({ label, onEscape, c
       aria-label={label}
       tabIndex={-1}
       data-file-workspace
-      className="absolute inset-0 z-20 flex flex-col overflow-hidden bg-canvas text-fg outline-none"
+      className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-canvas text-fg outline-none"
       onKeyDown={(event) => {
         if (event.key !== 'Escape' || event.defaultPrevented) return;
         event.stopPropagation();

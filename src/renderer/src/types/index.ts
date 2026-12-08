@@ -1,5 +1,6 @@
 import type { DefinitionRequest, DefinitionTarget } from '../../../shared/definitionRequest';
 import type {
+  ActiveOpenFilePayload,
   TaskWorktree,
   HandoffFileStat,
   PrepareHandoffFileResult,
@@ -64,6 +65,7 @@ import type { Language } from '../../../shared/i18n';
 
 export { THEME_IDS };
 export type {
+  ActiveOpenFilePayload,
   TaskWorktree,
   GitWorktreeStats,
   AccountCliId,
@@ -220,6 +222,8 @@ export interface AppSettings {
   terminalSmoothScroll: boolean; // 终端滚轮 / 翻页滚动带缓动动画（约 120ms），默认 false
   previewMinimap: boolean; // 文件预览面板右侧是否显示代码缩略图（minimap），默认 true
   previewBackgroundColor: string; // 空字符串跟随主题，否则为 #RRGGBB
+  treeCliDefaultCollapsed: boolean; // 进入目录树与文件预览三栏视图时默认收起右侧 CLI 面板，默认 true
+  cliAutoAttachActiveFile: boolean; // 向 AI CLI 提交提示词时自动附带当前打开文件引用，默认 true
   musicDirectory: string; // 顶栏音乐播放目录，空字符串表示系统「音乐」目录
   musicPlayerVisible: boolean; // 侧栏底部是否显示音乐播放器，默认 false
   musicStreams: MusicStream[]; // 用户添加的在线音乐（音频直链、电台流、.m3u / .pls 歌单），默认空；「恢复默认设置」不会清空
@@ -327,6 +331,7 @@ export interface ElectronTerminalAPI {
   restartSession?: (id: string, options?: RestartSessionOptions) => Promise<{ success: boolean; buffer?: string; error?: string }>;
   clearSessionBuffer?: (id: string) => Promise<boolean>;
   setActiveSession?: (id: string | null, cliId?: string | null) => void;
+  setActiveOpenFile?: (file: ActiveOpenFilePayload | null) => void;
   resolvePreviewPaths?: (cwd: string, candidates: string[]) => Promise<Array<string | null>>;
   allowDroppedPreview?: (paths: string[]) => Promise<boolean>;
   savePreviewFile?: (cwd: string, filePath: string, content: string, original: string) => Promise<{ ok: boolean; message?: string }>;

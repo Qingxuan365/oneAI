@@ -95,7 +95,8 @@ try {
         fs.mkdirSync(path.join(fixtureRoot, 'music'), { recursive: true });
         fs.mkdirSync(path.join(fixtureRoot, 'userData'), { recursive: true });
 
-        import { PtyManager, PtyOutputBatcher, withCodexInlineMode } from './src/main/pty-manager';
+        import { PtyManager, PtyOutputBatcher, withClaudeMcpConfig, withCodexInlineMode, withCodexMcpFlags } from './src/main/pty-manager';
+        import { handleMcpJsonRpc, readActiveOpenFileDetail, registerWorkspaceMcpFile, setActiveOpenFile } from './src/main/active-file-context';
         import { findActiveShellRoots, terminalShellReader } from './src/main/terminal-shell-activity';
         import { computeSessionUsage, inferAgyContextWindow, parseAgyUsage, parseAgyUsageGroups, parseTomlStrings, readCodexRateWindows } from './src/main/quota-service';
         import { altScrollKeysFor } from './src/renderer/src/terminalScrollTop';
@@ -109,14 +110,16 @@ try {
         import { getLanguage, setLanguage, t } from './src/main/i18n';
         import { isLocalOrLinkLocalHost, listTracks, parsePlaylist, readBodyTextCapped, resolveAllowedTrack, serveMusicTrack } from './src/main/music-library';
         import { readTaskSummaries, readSessionDirectory } from './src/main/task-summary';
-        import { allowPreviewFilePaths, openPreviewExternally, parseDiffChangeHunks, readPreview, resolveInside, savePreview } from './src/main/file-preview';
+        import { allowPreviewFilePaths, openPreviewExternally, parseDiffChangeHunks, readPreview, resolveInside, resolvePreviewCandidates, savePreview } from './src/main/file-preview';
         import { classifyNumberFormat, columnIndex, decodeXmlText, DOCX_IMAGE_PREFIXES, formatExcelDate, previewWorkbook, readDeckImage, WORKBOOK_IMAGE_PREFIXES } from './src/main/office-preview';
         import { parseDocumentXml, parseNumbering, parseStylePageBreaks, parseStyles } from './src/main/docx-preview';
         import { DOCX_CONTINUOUS_PX_PER_TWIP, docxImageRenderSize, docxListLabels, docxSheetMetrics, normalizeDocxPageSetup, paginateItemsByHeights, splitDocxHardPages } from './src/renderer/src/docxModel';
         import { parseXml } from './src/main/ooxml';
         import { parseCustomGeometry } from './src/main/pptx-geometry';
         import { cssGradient, slideUnit, svgGradient } from './src/renderer/src/slideLayout';
-        import { buildSelectionPrompt, buildTimestampPrompt, formatMediaTime, lineRangeOfOffsets, locateLinesInSource, relativeToCwd, MAX_QUOTE_CHARS } from './src/renderer/src/previewSelection';
+        import { extractWrappedPathMatches, parseTerminalFileUri } from './src/shared/paths';
+        import { nextDraftText } from './src/renderer/src/terminalSession';
+        import { buildAutoAttachPromptSuffix, buildSelectionPrompt, buildTimestampPrompt, formatMediaTime, lineRangeOfOffsets, locateLinesInSource, relativeToCwd, MAX_QUOTE_CHARS } from './src/renderer/src/previewSelection';
         import { findCueIndex, parseSubtitleTime, parseSubtitles, subtitleCandidates } from './src/renderer/src/subtitles';
         import { externalAppKindOf } from './src/shared/external-apps';
         import { columnName, delimiterOf, parseDelimited } from './src/renderer/src/delimitedText';
@@ -126,7 +129,8 @@ try {
         import { LongScreenshotStitcher } from './src/main/screenshot-stitch';
         import { LongShotWheelGate, wheelDeltaPx } from './src/renderer/src/longScreenshot';
         import { resolveShortcut } from './src/renderer/src/shortcuts';
-        import { buildFlatRows, buildGitMarks, clampTreePaneWidth, TREE_PANE_MAX_WIDTH, TREE_PANE_MIN_WIDTH } from './src/renderer/src/projectTreeModel';
+        import { buildFlatRows, buildGitMarks, clampCliPaneWidth, clampTreePaneWidth, CLI_PANE_DEFAULT_WIDTH, CLI_PANE_MAX_WIDTH, CLI_PANE_MIN_WIDTH, TREE_PANE_MAX_WIDTH, TREE_PANE_MIN_WIDTH } from './src/renderer/src/projectTreeModel';
+        import { loadSavedSettings, SETTINGS_STORAGE_KEY } from './src/renderer/src/appSettings';
         import { sanitizeTerminalData } from './src/renderer/src/terminalBuffer';
         import { resolveXtermTheme } from './src/renderer/src/terminalThemes';
         import { THEME_IDS } from './src/shared/types';
@@ -1530,6 +1534,33 @@ try {
           assert.equal(clampTreePaneWidth(800, 600), 360, 'narrow file workspaces cap the tree pane at 60% of the container');
           assert.equal(clampTreePaneWidth(330.4, 1600), 330);
           assert.equal(clampTreePaneWidth(330, 300), TREE_PANE_MIN_WIDTH, 'the cap never goes below the minimum width');
+          assert.equal(clampCliPaneWidth(100, 1600), CLI_PANE_MIN_WIDTH, 'the right CLI pane never goes below 320px');
+          assert.equal(clampCliPaneWidth(900, 1600), CLI_PANE_MAX_WIDTH, 'the right CLI pane is capped at 720px');
+          assert.equal(clampCliPaneWidth(600, 900), 405, 'narrow containers cap the right CLI pane at 45% of container width');
+          assert.equal(clampCliPaneWidth(400, 500), CLI_PANE_MIN_WIDTH, 'very narrow containers still honor the 320px minimum width');
+          assert.equal(clampCliPaneWidth(450.4, 1600), 450);
+          assert.equal(clampCliPaneWidth(Number.NaN, 1600), CLI_PANE_DEFAULT_WIDTH);
+          {
+            const prevStorage = (globalThis as any).localStorage;
+            const store = new Map<string, string>();
+            (globalThis as any).localStorage = {
+              getItem: (k: string) => store.get(k) ?? null,
+              setItem: (k: string, v: string) => store.set(k, v),
+              removeItem: (k: string) => store.delete(k),
+            };
+            try {
+              assert.equal(loadSavedSettings().treeCliDefaultCollapsed, true, 'treeCliDefaultCollapsed defaults to true when missing');
+              store.set(SETTINGS_STORAGE_KEY, JSON.stringify({ treeCliDefaultCollapsed: false }));
+              assert.equal(loadSavedSettings().treeCliDefaultCollapsed, false, 'explicit false is preserved');
+              for (const bad of ['false', 0, null, 123]) {
+                store.set(SETTINGS_STORAGE_KEY, JSON.stringify({ treeCliDefaultCollapsed: bad }));
+                assert.equal(loadSavedSettings().treeCliDefaultCollapsed, true, 'invalid types fall back to true');
+              }
+            } finally {
+              if (prevStorage === undefined) delete (globalThis as any).localStorage;
+              else (globalThis as any).localStorage = prevStorage;
+            }
+          }
           const updateOf = (extra) => ({ phase: 'available', currentVersion: '1.0.0', latestVersion: '2.0.0', releaseUrl: '', canAutoUpdate: true, ...extra });
           assert.equal(describeUpdateBadge(updateOf({}), '', true).show, true);
           assert.equal(describeUpdateBadge(updateOf({}), '', true).text, 'v2.0.0');
@@ -4905,6 +4936,221 @@ try {
           assert.equal(advanceShortestAngle(170, -170), 190);
           assert.equal(advanceShortestAngle(-170, 170), -190);
           assert.equal(advanceShortestAngle(0, 72), 72);
+        });
+
+        test('active file context MCP server, config registration, bare filename resolution, and auto-attach suffix', async () => {
+          const workspaceDir = path.join(fixtureRoot, 'active-file-workspace');
+          const subDir = path.join(workspaceDir, 'src', 'shared');
+          const subDir2 = path.join(workspaceDir, 'src', 'other');
+          fs.mkdirSync(subDir, { recursive: true });
+          fs.mkdirSync(subDir2, { recursive: true });
+          const targetFile = path.join(subDir, 'annotations.ts');
+          fs.writeFileSync(targetFile, 'line1\\nline2\\nline3\\n', 'utf8');
+          fs.writeFileSync(path.join(subDir, 'dup.ts'), 'a', 'utf8');
+          fs.writeFileSync(path.join(subDir2, 'dup.ts'), 'b', 'utf8');
+
+          // Bare filename resolution: unique succeeds, duplicate returns null
+          const resolved = await resolvePreviewCandidates(workspaceDir, ['annotations.ts', 'dup.ts', 'missing.ts', 'src/shared/dup.ts']);
+          assert.equal(path.resolve(resolved[0]), path.resolve(targetFile));
+          assert.equal(resolved[1], null);
+          assert.equal(resolved[2], null);
+          assert.equal(path.resolve(resolved[3]), path.resolve(path.join(subDir, 'dup.ts')));
+
+          // Active file state & MCP tool calls
+          setActiveOpenFile(null);
+          const emptyDetail = await readActiveOpenFileDetail();
+          assert.equal(emptyDetail.open, false);
+
+          setActiveOpenFile({ cwd: workspaceDir, path: targetFile, relativePath: 'src/shared/annotations.ts', line: 2 });
+          const diskDetail = await readActiveOpenFileDetail({ startLine: 2, endLine: 3 });
+          assert.equal(diskDetail.open, true);
+          assert.equal(diskDetail.source, 'disk');
+          assert.equal(diskDetail.relativePath, 'src/shared/annotations.ts');
+          assert.equal(diskDetail.content, 'line2\\nline3');
+
+          setActiveOpenFile({
+            cwd: workspaceDir,
+            path: targetFile,
+            relativePath: 'src/shared/annotations.ts',
+            dirty: true,
+            unsavedContent: 'draft1\\ndraft2',
+          });
+          const draftDetail = await readActiveOpenFileDetail();
+          assert.equal(draftDetail.open, true);
+          assert.equal(draftDetail.source, 'unsaved-buffer');
+          assert.equal(draftDetail.dirty, true);
+          assert.equal(draftDetail.content, 'draft1\\ndraft2');
+
+          const initResp = await handleMcpJsonRpc({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26' } });
+          assert.equal(initResp.result.serverInfo.name, 'oneai-workspace');
+          const listResp = await handleMcpJsonRpc({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
+          assert.equal(listResp.result.tools[0].name, 'get_active_file');
+          const callResp = await handleMcpJsonRpc({
+            jsonrpc: '2.0',
+            id: 3,
+            method: 'tools/call',
+            params: { name: 'get_active_file', arguments: {} },
+          });
+          assert.equal(callResp.result.isError, false);
+          assert.ok(callResp.result.content[0].text.includes('draft1\\ndraft2'));
+          setActiveOpenFile(null);
+
+          // MCP config registration preserves existing entries & skips malformed JSON
+          const mcpFile = path.join(fixtureRoot, 'agy', 'mcp_config.json');
+          fs.mkdirSync(path.dirname(mcpFile), { recursive: true });
+          fs.writeFileSync(mcpFile, JSON.stringify({ theme: 'dark', mcpServers: { existing: { command: 'echo' } } }), 'utf8');
+          const mcpEntry = { command: 'node', args: ['bridge.cjs'], env: { ELECTRON_RUN_AS_NODE: '1' } };
+          const reg1 = registerWorkspaceMcpFile(mcpFile, mcpEntry);
+          assert.deepEqual(reg1, { ok: true, changed: true });
+          const reg2 = registerWorkspaceMcpFile(mcpFile, mcpEntry);
+          assert.deepEqual(reg2, { ok: true, changed: false });
+          const savedDoc = JSON.parse(fs.readFileSync(mcpFile, 'utf8'));
+          assert.equal(savedDoc.theme, 'dark');
+          assert.deepEqual(savedDoc.mcpServers.existing, { command: 'echo' });
+          assert.deepEqual(savedDoc.mcpServers['oneai-workspace'], mcpEntry);
+
+          const brokenFile = path.join(fixtureRoot, 'agy', 'broken.json');
+          fs.writeFileSync(brokenFile, '{not valid json', 'utf8');
+          const regBroken = registerWorkspaceMcpFile(brokenFile, mcpEntry);
+          assert.equal(regBroken.ok, false);
+          assert.equal(fs.readFileSync(brokenFile, 'utf8'), '{not valid json');
+
+          // CLI flags helpers
+          assert.ok(withCodexMcpFlags('codex --no-alt-screen', 'http://127.0.0.1:9999/mcp').includes('mcp_servers.oneai_workspace.url='));
+          assert.equal(withCodexMcpFlags('codex login', 'http://127.0.0.1:9999/mcp'), 'codex login');
+          assert.ok(withClaudeMcpConfig('claude', 'C:/Users/Test/claude-mcp.json').includes('--mcp-config'));
+          assert.equal(withClaudeMcpConfig('claude mcp list', 'C:/Users/Test/claude-mcp.json'), 'claude mcp list');
+
+          // Auto-attach prompt suffix
+          const activeFile = { cwd: 'D:\\\\Repo', relativePath: 'src/shared/annotations.ts', line: 12 };
+          assert.equal(
+            buildAutoAttachPromptSuffix({
+              enabled: true,
+              cliGroupId: 'agy',
+              taskCwd: 'd:/repo/',
+              activeFile,
+              hasDraft: true,
+              bracketedPaste: true,
+              screenBlocked: false,
+              cursorLine: '> 查看当前打开文件',
+            }),
+            ' (当前打开文件: src/shared/annotations.ts:12)',
+          );
+          assert.equal(
+            buildAutoAttachPromptSuffix({
+              enabled: true,
+              cliGroupId: 'terminal',
+              taskCwd: 'd:/repo',
+              activeFile,
+              hasDraft: true,
+              bracketedPaste: true,
+              screenBlocked: false,
+              cursorLine: '> dir',
+            }),
+            null,
+          );
+          assert.equal(
+            buildAutoAttachPromptSuffix({
+              enabled: true,
+              cliGroupId: 'claude',
+              taskCwd: 'd:/repo',
+              activeFile,
+              hasDraft: true,
+              bracketedPaste: true,
+              screenBlocked: false,
+              cursorLine: '❯ /model',
+            }),
+            null,
+          );
+          assert.equal(
+            buildAutoAttachPromptSuffix({
+              enabled: true,
+              cliGroupId: 'codex',
+              taskCwd: 'd:/repo',
+              activeFile,
+              hasDraft: true,
+              bracketedPaste: true,
+              screenBlocked: false,
+              cursorLine: '› y',
+            }),
+            null,
+          );
+          assert.equal(
+            buildAutoAttachPromptSuffix({
+              enabled: true,
+              cliGroupId: 'codex',
+              taskCwd: 'd:/repo',
+              activeFile,
+              hasDraft: true,
+              bracketedPaste: true,
+              screenBlocked: true,
+              cursorLine: '› 查看',
+            }),
+            null,
+          );
+
+          // Hidden-cursor Ink CLI draftText fallback & Git worktree matching
+          let draft = '';
+          draft = nextDraftText(draft, '查看当前打开文');
+          draft = nextDraftText(draft, '件x');
+          draft = nextDraftText(draft, '\\x7f');
+          assert.equal(draft, '查看当前打开文件');
+          assert.equal(
+            buildAutoAttachPromptSuffix({
+              enabled: true,
+              cliGroupId: 'agy',
+              taskCwd: 'D:/Repo.worktrees/wt1',
+              taskRootCwd: 'D:/Repo',
+              activeFile: { cwd: 'D:/Repo', path: 'D:/Repo/src/shared/annotations.ts', relativePath: 'src/shared/annotations.ts', line: 5 },
+              hasDraft: true,
+              bracketedPaste: true,
+              screenBlocked: false,
+              cursorLine: '',
+              draftText: draft,
+            }),
+            ' (当前打开文件: D:/Repo/src/shared/annotations.ts:5)',
+          );
+          assert.equal(nextDraftText(draft, '\\x1b[A'), '查看当前打开文件');
+          assert.equal(nextDraftText(draft, '\\r'), '');
+          assert.equal(nextDraftText('', '/model'), '/model');
+          assert.equal(
+            buildAutoAttachPromptSuffix({
+              enabled: true,
+              cliGroupId: 'agy',
+              taskCwd: 'D:/Repo',
+              activeFile,
+              hasDraft: true,
+              bracketedPaste: true,
+              screenBlocked: false,
+              cursorLine: '',
+              draftText: '/model',
+            }),
+            null,
+          );
+
+          // OSC 8 file:// URI parsing
+          assert.deepEqual(parseTerminalFileUri('file:///D:/GitHub/OneAI/src/shared/annotations.ts#L18'), {
+            file: 'D:/GitHub/OneAI/src/shared/annotations.ts',
+            line: 18,
+          });
+          assert.deepEqual(parseTerminalFileUri('file:///D:/GitHub/OneAI/src/App.tsx:42:3'), {
+            file: 'D:/GitHub/OneAI/src/App.tsx',
+            line: 42,
+          });
+          assert.equal(parseTerminalFileUri('https://example.com/a.ts'), null);
+
+          // Hard-wrapped filenames across narrow TUI lines
+          const lineA = '  包含 FileWorkspace.tsx、WorkspaceCliPane.';
+          const lineB = '  tsx 等），请指定需要查看的文件。';
+          const fwd = extractWrappedPathMatches(null, lineA, lineB, 42);
+          assert.equal(fwd.length, 1);
+          assert.equal(fwd[0].file, 'WorkspaceCliPane.tsx');
+          assert.equal(lineA.slice(fwd[0].start, fwd[0].start + fwd[0].length), 'WorkspaceCliPane.');
+
+          const bwd = extractWrappedPathMatches(lineA, lineB, null, 42);
+          assert.equal(bwd.length, 1);
+          assert.equal(bwd[0].file, 'WorkspaceCliPane.tsx');
+          assert.equal(lineB.slice(bwd[0].start, bwd[0].start + bwd[0].length), 'tsx');
         });
       `,
     },

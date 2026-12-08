@@ -104,6 +104,8 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
     icon: FileSearch,
     items: [
       { title: T('项目目录树'), desc: T('浏览、筛选和全项目搜索文件名，查看 Git 变更标记，把相对路径插入终端；可以最大化成文件工作区。'), where: T('顶栏右侧（Ctrl + Shift + E）') },
+      { title: T('三栏工作区与 CLI 面板'), desc: T('打开目录树三栏视图时，左侧看目录、中间预览或编辑文件、右侧停靠当前 CLI 终端面板；可在「设置 → 终端」设置默认收起或展开。'), where: T('目录树视图右侧') },
+      { title: T('当前打开文件联动'), desc: T('预览文件时，CLI 面板会同步展示当前打开文件胶囊并支持回车自动附带或 MCP 主动读取文件内容；点击预览顶栏文件名、当前文件胶囊或终端里的文件链接可直接定位到文件树。'), where: T('预览顶栏 / CLI 面板') },
       { title: T('文件预览'), desc: T('预览代码（语法高亮、缩略图、跳转定义）、Markdown、HTML、CSV、图片、音视频、PDF、Excel、PPT、Word 和压缩包；预览不了的文件会推荐合适的软件打开。') },
       { title: T('编辑 Markdown 与文本'), desc: T('Markdown 和 TXT 可以直接编辑保存；保存前会检查文件是否被其他程序改过，避免覆盖。') },
     ],

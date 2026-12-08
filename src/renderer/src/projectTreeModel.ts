@@ -196,3 +196,15 @@ export function clampTreePaneWidth(width: number, containerWidth: number): numbe
   const max = Math.max(TREE_PANE_MIN_WIDTH, Math.min(TREE_PANE_MAX_WIDTH, Math.floor(containerWidth * 0.6)));
   return Math.max(TREE_PANE_MIN_WIDTH, Math.min(max, Math.round(width)));
 }
+
+/** 目录树三栏视图中右侧 CLI 面板的宽度：可拖动，默认 420，最小 320，最大 720，且不超过主区域宽度的 45% */
+export const CLI_PANE_MIN_WIDTH = 320;
+export const CLI_PANE_DEFAULT_WIDTH = 420;
+export const CLI_PANE_MAX_WIDTH = 720;
+
+export function clampCliPaneWidth(width: number, containerWidth: number): number {
+  if (!Number.isFinite(width)) return CLI_PANE_DEFAULT_WIDTH;
+  const validContainer = Number.isFinite(containerWidth) && containerWidth > 0 ? containerWidth : 1200;
+  const max = Math.min(CLI_PANE_MAX_WIDTH, Math.max(CLI_PANE_MIN_WIDTH, Math.floor(validContainer * 0.45)));
+  return Math.max(CLI_PANE_MIN_WIDTH, Math.min(max, Math.round(width)));
+}

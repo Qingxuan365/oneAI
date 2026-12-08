@@ -38,6 +38,7 @@ import { setupTerminal } from './terminal-ipc';
 import { setupQuota } from './quota-ipc';
 import { cleanupPastedImages, setupClipboard } from './clipboard-ipc';
 import { setupShell } from './shell-ipc';
+import { setupActiveFileContext, shutdownActiveFileContext } from './active-file-context';
 import { setupScreenshot } from './screenshot-ipc';
 import { attachEditContextMenu } from './edit-context-menu';
 import { startDiagnostics, timed, watchWindow } from './diagnostics';
@@ -310,6 +311,7 @@ function setupIPC() {
     return ptyManager.destroyAll();
   });
   setupAppIpc({ getWindow: () => mainWindow, getWindowStateTracker: () => windowStateTracker });
+  setupActiveFileContext();
   setupTerminal();
   setupQuota();
   setupClipboard();
@@ -355,6 +357,7 @@ app.on('before-quit', (event) => {
     if (!win.isDestroyed()) win.hide();
   }
   void ptyManager.destroyAll().finally(() => {
+    shutdownActiveFileContext();
     ptyShutdownComplete = true;
     app.quit();
   });

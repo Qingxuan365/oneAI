@@ -33,6 +33,44 @@ export function formatLineRef(path: string, startLine?: number, endLine?: number
   return endLine && endLine > startLine ? `${path}:${startLine}-${endLine}` : `${path}:${startLine}`;
 }
 
+export function extractComposerBody(cursorLine: string): string {
+  return cursorLine.trimStart().replace(/^[>\u203a\u276f]\s*/, '').trim();
+}
+
+/**
+ * 判断在 AI CLI 终端按下回车时是否自动附带当前打开文件引用；
+ * 仅在有真实文本草稿、非斜杠命令、非确认选项且未重复引用时返回后缀文本。
+ * 兼容 Ink 系隐藏真实光标的 CLI（回退读取 draftText）与 Git 工作树（taskRootCwd）。
+ */
+export function buildAutoAttachPromptSuffix(input: {
+  enabled: boolean;
+  cliGroupId: string;
+  taskCwd: string;
+  taskRootCwd?: string;
+  activeFile: { cwd: string; path?: string; relativePath: string; line?: number } | null;
+  hasDraft: boolean;
+  bracketedPaste: boolean;
+  screenBlocked: boolean;
+  cursorLine: string;
+  draftText?: string;
+}): string | null {
+  if (!input.enabled || !input.activeFile || input.cliGroupId === 'terminal') return null;
+  if (!input.hasDraft || !input.bracketedPaste || input.screenBlocked) return null;
+  const norm = (p: string) => p.replace(/[\\/]+$/, '').replace(/\//g, '\\').toLowerCase();
+  const taskBase = norm(input.taskCwd);
+  const rootBase = input.taskRootCwd ? norm(input.taskRootCwd) : '';
+  const fileBase = norm(input.activeFile.cwd);
+  if (!fileBase || (taskBase !== fileBase && rootBase !== fileBase)) return null;
+  const rel = input.activeFile.relativePath.trim();
+  const refPath = taskBase === fileBase ? rel : (input.activeFile.path?.trim() || rel);
+  if (!refPath) return null;
+  const body = extractComposerBody(input.cursorLine) || (input.draftText ?? '').trim();
+  if (!body || body.startsWith('/')) return null;
+  if (/^(?:y|n|yes|no|\d{1,2})$/i.test(body)) return null;
+  if (body.includes(rel) || body.includes(refPath)) return null;
+  return ` (当前打开文件: ${formatLineRef(refPath, input.activeFile.line)})`;
+}
+
 /** 路径含空格等字符时加引号，保证单行提示词里的路径仍可被识别 */
 function quoteRef(ref: string): string {
   return /\s|"/.test(ref) ? `"${ref.replace(/"/g, '\\"')}"` : ref;

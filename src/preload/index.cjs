@@ -92,6 +92,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   restartSession: (id, options) => ipcRenderer.invoke('terminal:restart', { id, ...(options || {}) }),
   clearSessionBuffer: (id) => ipcRenderer.invoke('terminal:clear-buffer', { id }),
   setActiveSession: (id, cliId) => ipcRenderer.send('terminal:set-active', id, cliId),
+  setActiveOpenFile: (file) => ipcRenderer.send('workspace:set-active-file', file),
   resolvePreviewPaths: (cwd, candidates) => ipcRenderer.invoke('preview:resolve', cwd, candidates),
   allowDroppedPreview: (paths) => ipcRenderer.invoke('preview:allow-dropped', paths),
   savePreviewFile: (cwd, filePath, content, original) => ipcRenderer.invoke('preview:save', cwd, filePath, content, original),

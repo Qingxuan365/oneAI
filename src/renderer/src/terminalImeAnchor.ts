@@ -32,9 +32,13 @@ export type InputAnchorFinder = (term: Terminal) => { row: number; col: number }
  * 真实光标停在屏幕末尾，输入法组合文字因此跑到输入框后面。真实光标隐藏时，自下而上取第一个孤立的反色单元格；
  * 光标可见（如 Codex）或找不到时返回 null，保持 xterm 默认行为。
  */
-export function findDrawnCursorAnchor(term: Terminal): { row: number; col: number } | null {
+export function isTerminalCursorHidden(term: Terminal): boolean {
   const core = (term as unknown as { _core?: { coreService?: { isCursorHidden?: boolean } } })._core;
-  if (!core?.coreService?.isCursorHidden) return null;
+  return core?.coreService?.isCursorHidden === true;
+}
+
+export function findDrawnCursorAnchor(term: Terminal): { row: number; col: number } | null {
+  if (!isTerminalCursorHidden(term)) return null;
   const buf = term.buffer.active;
   const reusableCell = buf.getNullCell();
   for (let y = term.rows - 1; y >= 0; y--) {

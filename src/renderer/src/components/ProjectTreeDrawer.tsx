@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ChevronDown, ChevronsDownUp, FolderOpen, FolderTree, GitBranch, GitCommitHorizontal, GitMerge, Maximize2, Minimize2, RefreshCw, Search, X } from 'lucide-react';
 import { FilePreviewPanel } from './FilePreviewPanel';
@@ -7,6 +7,7 @@ import type { ProjectWorkflow } from '../../../shared/workflows';
 import type { TerminalPrompt } from '../previewSelection';
 import { DRAWER_WIDTH_CLASS, Modal } from './Modal';
 import { folderKey, folderName } from '../workspaceState';
+import { relativeToCwd } from '../previewSelection';
 import { t } from '../i18n';
 import type { ProjectFileMatch } from '../../../shared/types';
 import { buildFlatRows, opensInSplitView, type ContextMenuState, type FlatRow } from '../projectTreeModel';
@@ -49,8 +50,18 @@ interface ProjectTreeDrawerProps {
   onRevealInExplorer?: (targetPath: string) => void;
   /** 传入当前语言，使 React.memo 在切换语言时同步重绘 */
   language?: string;
-  /** 每次递增都直接以最大化（占满右侧主区域）展示，用于从侧栏文件夹打开 */
+  /** 每次递增都直接以最大化（嵌入主区域三栏视图）展示，用于从侧栏文件夹打开 */
   maximizeRequest?: number;
+  /** 最大化嵌入状态变化时通知外层，用于切换右侧 CLI 交互面板 */
+  onMaximizedChange?: (maximized: boolean) => void;
+  /** 最大化模式下从外部（如终端链接）触发打开或定位的文件 */
+  externalPreview?: { cwd: string; path: string; line?: number; openedAt: number } | null;
+  /** 最大化模式下当前中栏打开的文件变化时通知外层 */
+  onEditorFileChange?: (file: { cwd: string; path: string; line?: number; openedAt: number } | null) => void;
+  /** 同步中栏文件预览的未保存草稿状态 */
+  onActiveContentChange?: (info: { cwd: string; path: string; dirty: boolean; unsavedContent?: string }) => void;
+  /** 请求在文件树中展开并定位高亮指定文件 */
+  revealRequest?: { cwd: string; path: string; seq: number } | null;
 }
 
 /** 项目目录树抽屉：组合目录缓存、Git、搜索与反馈 hooks；行、搜索结果与右键菜单在 ./projectTree/ */
@@ -75,20 +86,34 @@ export const ProjectTreeDrawer: React.FC<ProjectTreeDrawerProps> = React.memo(({
   minimap,
   previewBackgroundColor,
   maximizeRequest = 0,
+  onMaximizedChange,
+  externalPreview,
+  onEditorFileChange,
+  onActiveContentChange,
+  revealRequest,
 }) => {
   const [maximized, setMaximized] = useState(maximizeRequest > 0);
   useEffect(() => { if (maximizeRequest > 0) setMaximized(true); }, [maximizeRequest]);
+  const isEmbedded = isOpen && maximized;
+  useLayoutEffect(() => {
+    onMaximizedChange?.(isEmbedded);
+  }, [isEmbedded, onMaximizedChange]);
+  useLayoutEffect(() => () => { onMaximizedChange?.(false); }, [onMaximizedChange]);
   const [editorPath, setEditorPath] = useState<string | null>(null);
   const [editorLine, setEditorLine] = useState<number | undefined>(undefined);
+  const [editorOpenedAt, setEditorOpenedAt] = useState<number>(0);
   const editorCwdRef = useRef(rootPath);
   const [imageGrid, setImageGrid] = useState<{ root: string; relative: string } | null>(null);
   const [editorDirty, setEditorDirty] = useState(false);
   useEffect(() => { onDirtyChange?.(editorDirty); }, [editorDirty, onDirtyChange]);
   useEffect(() => { if (!editorDirty) setEditorPath(null); }, [rootPath]);
-  const previewFile = (cwd: string, target: string) => {
+  useEffect(() => {
+    onEditorFileChange?.(isEmbedded && editorPath ? { cwd: editorCwdRef.current, path: editorPath, line: editorLine, openedAt: editorOpenedAt } : null);
+  }, [isEmbedded, editorPath, editorLine, editorOpenedAt, onEditorFileChange]);
+  const previewFile = (cwd: string, target: string, line?: number, openedAt = Date.now()) => {
     // 音视频素材常要连续切换对比，PDF、表格、幻灯片需要较大版面：直接展开为左侧目录树、右侧预览的分栏，不收起目录树
     if (maximized || opensInSplitView(target)) {
-      if (!editorDirty) { editorCwdRef.current = cwd; setEditorPath(target); setEditorLine(undefined); setMaximized(true); }
+      if (!editorDirty) { editorCwdRef.current = cwd; setEditorPath(target); setEditorLine(line); setEditorOpenedAt(openedAt); setMaximized(true); }
     }
     else { onPreviewFile(cwd, target); onClose(); }
   };
@@ -160,6 +185,57 @@ export const ProjectTreeDrawer: React.FC<ProjectTreeDrawerProps> = React.memo(({
   const searchQuery = filter.trim();
   const projectSearching = searchScope === 'project' && Boolean(searchQuery);
   const projectSearch = useProjectSearch(isOpen, rootPath, searchScope, searchQuery);
+
+  const pendingRevealRelRef = useRef<string | null>(null);
+  const [revealTick, setRevealTick] = useState(0);
+  const revealHighlightTimerRef = useRef<number>();
+  useEffect(() => () => window.clearTimeout(revealHighlightTimerRef.current), []);
+
+  useEffect(() => {
+    const relPath = pendingRevealRelRef.current;
+    if (!relPath || projectSearching) return;
+    const row = treeRef.current?.querySelector<HTMLElement>(`[data-tree-path="${CSS.escape(relPath)}"]`);
+    if (!row) return;
+    pendingRevealRelRef.current = null;
+    row.scrollIntoView({ block: 'center' });
+    treeRef.current?.querySelectorAll('[data-tree-revealed]').forEach((el) => el.removeAttribute('data-tree-revealed'));
+    row.setAttribute('data-tree-revealed', 'true');
+    window.clearTimeout(revealHighlightTimerRef.current);
+    revealHighlightTimerRef.current = window.setTimeout(() => {
+      row.removeAttribute('data-tree-revealed');
+    }, 1400);
+  }, [flatRows, projectSearching, revealTick]);
+
+  /** 在目录树中展开上级目录并滚动高亮指定路径 */
+  const revealPathInTree = useCallback(async (targetCwd: string, targetPath: string) => {
+    if (!targetPath) return;
+    const baseCwd = folderKey(targetCwd) === folderKey(rootPath) ? rootPath : targetCwd;
+    const relPath = relativeToCwd(targetPath, baseCwd);
+    if (!relPath || /^([a-z]:[\\/]|\/|\.\.(?:[\\/]|$))/i.test(relPath)) return;
+    setFilter('');
+    if (searchScope === 'project') setSearchScope('expanded');
+    pendingRevealRelRef.current = relPath;
+    await tree.expandTo(relPath, false);
+    setRevealTick((tick) => tick + 1);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rootPath, searchScope, tree.expandTo]);
+
+  useEffect(() => {
+    if (!isOpen || !externalPreview || !maximized || editorDirty) return;
+    editorCwdRef.current = externalPreview.cwd;
+    setEditorPath(externalPreview.path);
+    setEditorLine(externalPreview.line);
+    setEditorOpenedAt(externalPreview.openedAt);
+    void revealPathInTree(externalPreview.cwd, externalPreview.path);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [externalPreview?.openedAt, externalPreview?.path, externalPreview?.line, externalPreview?.cwd, isOpen, maximized, rootPath]);
+
+  useEffect(() => {
+    if (!isOpen || !revealRequest) return;
+    if (folderKey(revealRequest.cwd) !== folderKey(rootPath)) return;
+    void revealPathInTree(revealRequest.cwd, revealRequest.path);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [revealRequest?.seq, isOpen, rootPath]);
 
   /** 在目录树中定位搜索结果：展开所有上级目录、清空搜索并滚动到该行；文件同时打开预览 */
   const revealMatch = useCallback(async (match: ProjectFileMatch) => {
@@ -501,7 +577,7 @@ export const ProjectTreeDrawer: React.FC<ProjectTreeDrawerProps> = React.memo(({
       )}
 
       </div>
-      {maximized && (editorPath ? <FilePreviewPanel embedded onSendPrompt={onSendPrompt} workflow={workflowOf?.(editorCwdRef.current)} reviewTargets={reviewTargetsFor?.(editorCwdRef.current)} minimap={minimap} previewBackgroundColor={previewBackgroundColor} language={language} cwd={editorCwdRef.current} filePath={editorPath} line={editorLine} onNavigate={(path, line) => { if (!editorDirty) { setEditorPath(path); setEditorLine(line); } }} onFileSaved={() => { void refreshTree(rootPath); }} width={600} onResize={() => {}} onClose={() => { setEditorDirty(false); setEditorPath(null); }} onDirtyChange={setEditorDirty} /> : <div className="flex min-w-0 flex-1 items-center justify-center text-ui text-fg-faint">{t('选择文件以预览或编辑')}</div>)}
+      {maximized && (editorPath ? <FilePreviewPanel embedded onSendPrompt={onSendPrompt} onRevealInTree={(cwd, path) => { void revealPathInTree(cwd, path); }} onActiveContentChange={onActiveContentChange} workflow={workflowOf?.(editorCwdRef.current)} reviewTargets={reviewTargetsFor?.(editorCwdRef.current)} minimap={minimap} previewBackgroundColor={previewBackgroundColor} language={language} cwd={editorCwdRef.current} filePath={editorPath} line={editorLine} openedAt={editorOpenedAt} onNavigate={(path, line) => { if (!editorDirty) { setEditorPath(path); setEditorLine(line); setEditorOpenedAt(Date.now()); } }} onFileSaved={() => { void refreshTree(rootPath); }} width={600} onResize={() => {}} onClose={() => { setEditorDirty(false); setEditorPath(null); }} onDirtyChange={setEditorDirty} /> : <div className="flex min-w-0 flex-1 items-center justify-center text-ui text-fg-faint">{t('选择文件以预览或编辑')}</div>)}
       </div>
       {/* 右键菜单 */}
       {contextMenu && (

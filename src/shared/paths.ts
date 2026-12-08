@@ -95,3 +95,107 @@ export function extractPathMatches(text: string): PathMatchItem[] {
   found.sort((a, b) => a.start - b.start);
   return found;
 }
+
+/**
+ * 解析终端 OSC 8 的 `file://` 超链接（支持 `#L12` / `#L12-L20` / `#12` 或 `:12[:3]` 行号后缀）。
+ * 非 `file:` 协议或无效路径返回 null。
+ */
+export function parseTerminalFileUri(uri: string): { file: string; line?: number } | null {
+  if (!/^file:\/\//i.test(uri)) return null;
+  try {
+    const parsed = new URL(uri);
+    if (parsed.protocol.toLowerCase() !== 'file:') return null;
+    let decodedPath = decodeURIComponent(parsed.pathname || '');
+    if (parsed.hostname && parsed.hostname.toLowerCase() !== 'localhost') {
+      decodedPath = `//${parsed.hostname}${decodedPath}`;
+    } else if (/^\/[A-Za-z]:[\\/]/.test(decodedPath)) {
+      decodedPath = decodedPath.slice(1);
+    }
+    if (!decodedPath) return null;
+    let line: number | undefined;
+    const hashMatch = (parsed.hash || '').match(/^#L?(\d+)(?:-L?\d+)?$/i);
+    if (hashMatch) line = Number(hashMatch[1]);
+    const stripped = stripLocationSuffix(decodedPath);
+    if (line === undefined && stripped.line !== undefined) line = stripped.line;
+    return { file: stripped.file, ...(line !== undefined ? { line } : {}) };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 识别被窄栏 TUI 按硬换行（`\r\n` + 缩进空格）截断在相邻两行的文件路径碎片，
+ * 返回落在 `currText` 上的片段范围（`file` 与 `line` 为拼接后的完整路径结果）。
+ */
+export function extractWrappedPathMatches(
+  prevText: string | null,
+  currText: string,
+  nextText: string | null,
+  cols: number,
+  existing: PathMatchItem[] = [],
+): PathMatchItem[] {
+  const results: PathMatchItem[] = [];
+  const occupied = existing.map((item) => [item.start, item.start + item.length] as const);
+  const addIfFree = (item: PathMatchItem) => {
+    const end = item.start + item.length;
+    if (item.length <= 0) return;
+    if (occupied.some(([s, e]) => item.start < e && end > s)) return;
+    if (results.some((r) => item.start < r.start + r.length && end > r.start)) return;
+    results.push(item);
+  };
+  const marginThreshold = Math.max(20, Math.floor(Math.max(20, cols) * 0.55));
+  const tailRe = /([^\s"'`<>()[\]{}、，。；：！？,;!?）]+)$/;
+  const headRe = /^(\s*)([^\s"'`<>()[\]{}、，。；！？,;!?）]+)/;
+  const cleanHead = (token: string) => token.replace(/[.:：]+$/, '');
+
+  // 1. 当前行末尾延续到下一行开头
+  if (nextText) {
+    const tailMatch = currText.match(tailRe);
+    const headMatch = nextText.match(headRe);
+    if (tailMatch && headMatch) {
+      const tail = tailMatch[1];
+      const head = cleanHead(headMatch[2]);
+      if (tail && head && (/[./\\_-]$/.test(tail) || /^[./\\]/.test(head) || currText.length >= marginThreshold)) {
+        const stitched = tail + head;
+        for (const match of extractPathMatches(stitched)) {
+          if (match.start < tail.length && match.start + match.length > tail.length) {
+            addIfFree({
+              raw: match.raw,
+              file: match.file,
+              line: match.line,
+              start: currText.length - tail.length + match.start,
+              length: tail.length - match.start,
+            });
+          }
+        }
+      }
+    }
+  }
+
+  // 2. 当前行开头承接自上一行末尾
+  if (prevText) {
+    const tailMatch = prevText.match(tailRe);
+    const headMatch = currText.match(headRe);
+    if (tailMatch && headMatch) {
+      const tail = tailMatch[1];
+      const indentLen = headMatch[1].length;
+      const head = cleanHead(headMatch[2]);
+      if (tail && head && (/[./\\_-]$/.test(tail) || /^[./\\]/.test(head) || prevText.length >= marginThreshold)) {
+        const stitched = tail + head;
+        for (const match of extractPathMatches(stitched)) {
+          if (match.start < tail.length && match.start + match.length > tail.length) {
+            addIfFree({
+              raw: match.raw,
+              file: match.file,
+              line: match.line,
+              start: indentLen,
+              length: match.start + match.length - tail.length,
+            });
+          }
+        }
+      }
+    }
+  }
+
+  return results;
+}

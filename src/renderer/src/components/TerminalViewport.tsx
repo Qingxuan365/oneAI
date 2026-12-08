@@ -5,16 +5,17 @@ import { WebglAddon } from '@xterm/addon-webgl';
 import { SearchAddon } from '@xterm/addon-search';
 import { ArrowDown, ArrowUp } from 'lucide-react';
 import '@xterm/xterm/css/xterm.css';
-import { RestartSessionOptions, TaskSession, ThemeId } from '../types';
+import { RestartSessionOptions, TaskSession, ThemeId, type ActiveOpenFilePayload } from '../types';
+import { buildAutoAttachPromptSuffix } from '../previewSelection';
 import { TerminalSearchBar } from './TerminalSearchBar';
 import { QueuedPromptGateBar } from './QueuedPromptGateBar';
 import { t } from '../i18n';
 import { isTerminalProtocolReply, noteUserActivity } from '../taskStatus';
-import { extractPathMatches, PathMatchItem, quoteTerminalPath } from '../../../shared/paths';
-import { nextDraftState, resizePty, writePty, type QueuedPromptBlockReason, type TerminalInstance } from '../terminalSession';
+import { extractPathMatches, extractWrappedPathMatches, parseTerminalFileUri, PathMatchItem, quoteTerminalPath } from '../../../shared/paths';
+import { nextDraftState, nextDraftText, resizePty, writePty, type QueuedPromptBlockReason, type TerminalInstance } from '../terminalSession';
 import { altScrollKeysFor, animateScrollToBottom, animateScrollToTop, hasContentAbove, playBottomGlide, playTopBounce } from '../terminalScrollTop';
 import { disposeTerminalSafely, getLogicalLine, matchToLinkRange, readScreenLines, readTerminalText, sanitizeTerminalData, type LogicalLine } from '../terminalBuffer';
-import { attachImeAnchor, findDrawnCursorAnchor, IME_ANCHOR_FINDERS } from '../terminalImeAnchor';
+import { attachImeAnchor, findDrawnCursorAnchor, IME_ANCHOR_FINDERS, isTerminalCursorHidden } from '../terminalImeAnchor';
 import { resolveXtermTheme } from '../terminalThemes';
 import { useTerminalSearch } from '../hooks/useTerminalSearch';
 import { useQueuedPrompts } from '../hooks/useQueuedPrompts';
@@ -61,8 +62,10 @@ interface TerminalViewportProps {
   transparentBackground?: boolean;
   tasks: TaskSession[];
   activeTaskId: string | null;
-  /** 外部整屏视图（如 Dashboard）覆盖时为 true，暂停前台即时刷帧与零尺寸 fit */
+  /** 外部整屏视图（如 Dashboard）覆盖或三栏收缩时为 true，暂停前台即时刷帧与零尺寸 fit */
   hidden?: boolean;
+  /** 右侧窄栏模式时使用更紧凑的水平内边距 */
+  compactPadding?: boolean;
   fontSize?: number;
   lineHeight?: number;
   cursorStyle?: 'bar' | 'block' | 'underline';
@@ -79,6 +82,9 @@ interface TerminalViewportProps {
   language?: string;
   /** 排队的提示词因 CLI 等待确认或长时间无输出而未发送时回调，由外层提示用户并保留提示词 */
   onQueuedPromptBlocked?: (taskId: string, prompt: string, reason: QueuedPromptBlockReason) => void;
+  /** 当前在预览中打开的文件，用于在 AI CLI 回车提交时自动附带文件引用 */
+  activeOpenFile?: ActiveOpenFilePayload | null;
+  autoAttachActiveFile?: boolean;
 }
 
 /**
@@ -111,14 +117,21 @@ export const TerminalViewport = React.memo(forwardRef<TerminalViewportRef, Termi
   smoothScroll = false,
   linkClick = false,
   hidden = false,
+  compactPadding = false,
   emptyState,
   onPreviewFile,
   onQueuedPromptBlocked,
+  activeOpenFile = null,
+  autoAttachActiveFile = false,
 }, ref) => {
   const onPreviewFileRef = useRef(onPreviewFile);
   onPreviewFileRef.current = onPreviewFile;
   const onQueuedPromptBlockedRef = useRef(onQueuedPromptBlocked);
   onQueuedPromptBlockedRef.current = onQueuedPromptBlocked;
+  const activeOpenFileRef = useRef(activeOpenFile);
+  activeOpenFileRef.current = activeOpenFile;
+  const autoAttachActiveFileRef = useRef(autoAttachActiveFile);
+  autoAttachActiveFileRef.current = autoAttachActiveFile;
   const containerRef = useRef<HTMLDivElement>(null);
   const linkClickRef = useRef(linkClick);
   linkClickRef.current = linkClick;
@@ -388,6 +401,8 @@ export const TerminalViewport = React.memo(forwardRef<TerminalViewportRef, Termi
       instance.earlyChunks.length = 0;
       instance.snapshotLoaded = true;
       instance.pendingExitCode = undefined;
+      instance.hasDraft = false;
+      instance.draftText = '';
       instance.resetStoppedHint();
       instance.term.reset();
       instance.term.write(`\r\n\x1b[33m[OneAI] ${t('正在重启 CLI 会话进程...')}\x1b[0m\r\n`);
@@ -521,7 +536,10 @@ export const TerminalViewport = React.memo(forwardRef<TerminalViewportRef, Termi
         || (current?.status !== 'idle' && current?.status !== 'waiting') || reviewScreenBlocked(readScreenLines(instance.term))
         || echo?.replace(/\s+/g, ' ') !== prompt.trim().replace(/\s+/g, ' ')) return 'interrupted';
       if (!await write(taskId, '\r', echoSeq)) return 'interrupted';
-      if (instance.inputVersion === inputVersion) instance.hasDraft = false;
+      if (instance.inputVersion === inputVersion) {
+        instance.hasDraft = false;
+        instance.draftText = '';
+      }
       return 'submitted';
     } catch { return 'interrupted'; }
   };
@@ -628,6 +646,24 @@ export const TerminalViewport = React.memo(forwardRef<TerminalViewportRef, Termi
         termContainer.style.display = task.id === activeTaskId ? 'flex' : 'none';
         terminalHost.appendChild(termContainer);
 
+        const openResolvedFileUri = (uri: string) => {
+          const parsed = parseTerminalFileUri(uri);
+          const resolve = window.electronAPI?.resolvePreviewPaths;
+          if (!parsed || !resolve || !task.cwd) return;
+          const roots = task.worktree?.folder && task.worktree.folder !== task.cwd
+            ? [task.cwd, task.worktree.folder]
+            : [task.cwd];
+          void (async () => {
+            for (const root of roots) {
+              const hit = (await resolve(root, [parsed.file]).catch(() => []))?.[0];
+              if (hit) {
+                onPreviewFileRef.current?.(root, hit, parsed.line);
+                return;
+              }
+            }
+          })();
+        };
+
         const term = new Terminal({
           theme: resolveXtermTheme(theme, transparentBackground),
           fontFamily: TERMINAL_FONT_FAMILY,
@@ -644,6 +680,30 @@ export const TerminalViewport = React.memo(forwardRef<TerminalViewportRef, Termi
           altClickMovesCursor: false,
           // 搜索高亮用到 registerDecoration，属于 xterm 的 proposed API，不开启会直接抛错
           allowProposedApi: true,
+          linkHandler: {
+            allowNonHttpProtocols: true,
+            hover: (_e, uri) => {
+              termContainer.title = parseTerminalFileUri(uri)
+                ? t('单击打开并定位到文件树')
+                : (linkClickRef.current ? t('单击打开') : t('按住 Ctrl 单击打开'));
+            },
+            leave: () => { termContainer.title = ''; },
+            activate: (e, uri) => {
+              if (parseTerminalFileUri(uri)) {
+                if (e.ctrlKey || linkClickRef.current || (e.button === 0 && !term.hasSelection())) {
+                  openResolvedFileUri(uri);
+                }
+                return;
+              }
+              if (!e.ctrlKey && !linkClickRef.current) return;
+              if (!/^https?:\/\//i.test(uri)) return;
+              if (window.electronAPI?.openExternal) {
+                window.electronAPI.openExternal(uri);
+              } else {
+                window.open(uri, '_blank');
+              }
+            },
+          },
           windowsPty: {
             backend: 'conpty',
             buildNumber: 26200,
@@ -685,6 +745,10 @@ export const TerminalViewport = React.memo(forwardRef<TerminalViewportRef, Termi
         // 链接需按住 Ctrl 单击才打开，避免点终端聚焦或划选时误触；悬停时给出提示
         const linkHover = {
           hover: () => { termContainer.title = linkClickRef.current ? t('单击打开') : t('按住 Ctrl 单击打开'); },
+          leave: () => { termContainer.title = ''; },
+        };
+        const fileLinkHover = {
+          hover: () => { termContainer.title = t('单击打开并定位到文件树'); },
           leave: () => { termContainer.title = ''; },
         };
 
@@ -734,7 +798,17 @@ export const TerminalViewport = React.memo(forwardRef<TerminalViewportRef, Termi
               callback(undefined);
               return;
             }
-            const candidates = extractPathMatches(logical.text);
+            const directCandidates = extractPathMatches(logical.text);
+            const prevLogical = logical.startLine > 1 ? getCachedLogicalLine(logical.startLine - 1) : null;
+            const nextLogical = logical.endLine < term.buffer.active.length ? getCachedLogicalLine(logical.endLine + 1) : null;
+            const wrappedCandidates = extractWrappedPathMatches(
+              prevLogical?.text ?? null,
+              logical.text,
+              nextLogical?.text ?? null,
+              term.cols,
+              directCandidates,
+            );
+            const candidates = [...directCandidates, ...wrappedCandidates];
             const found: Array<{ raw: string; file: string; line?: number; range: NonNullable<ReturnType<typeof matchToLinkRange>> }> = [];
             for (const item of candidates) {
               const range = matchToLinkRange(logical, item.start, item.length, bufferLineNumber);
@@ -767,8 +841,12 @@ export const TerminalViewport = React.memo(forwardRef<TerminalViewportRef, Termi
               return [{
                 text: item.raw,
                 range: item.range,
-                ...linkHover,
-                activate: (e: MouseEvent) => { if (e.ctrlKey || linkClickRef.current) onPreviewFileRef.current?.(task.cwd, target, item.line); },
+                ...fileLinkHover,
+                activate: (e: MouseEvent) => {
+                  if (e.ctrlKey || linkClickRef.current || (e.button === 0 && !term.hasSelection())) {
+                    onPreviewFileRef.current?.(task.cwd, target, item.line);
+                  }
+                },
               }];
             });
             if (uncachedFiles.length === 0) {
@@ -811,9 +889,12 @@ export const TerminalViewport = React.memo(forwardRef<TerminalViewportRef, Termi
             lastTextAt = now;
           }
           // 焦点报告与设备/颜色/光标查询应答由 xterm 自动发送，不应算作用户手动输入而中断交接、审核或模型切换。
+          const prevHasDraft = instance.hasDraft;
+          const prevDraftText = instance.draftText;
           if (!isTerminalProtocolReply(data)) {
             instance.inputVersion++;
             instance.hasDraft = nextDraftState(instance.hasDraft, data);
+            instance.draftText = nextDraftText(instance.draftText, data);
             if (term.buffer.active.type === 'alternate') {
               const altKeys = altScrollKeysFor(task.groupId);
               if (altKeys && data === altKeys.top && instance.altScrollPos !== 'top') {
@@ -832,6 +913,43 @@ export const TerminalViewport = React.memo(forwardRef<TerminalViewportRef, Termi
                 instance.altScrollPos = 'bottom';
                 syncScrollState(task.id);
               }
+            }
+          }
+          if (data === '\r') {
+            const cursorHidden = isTerminalCursorHidden(term);
+            const cursorLine = cursorHidden
+              ? ''
+              : (getLogicalLine(term, term.buffer.active.baseY + term.buffer.active.cursorY + 1)?.text ?? '');
+            const suffix = buildAutoAttachPromptSuffix({
+              enabled: autoAttachActiveFileRef.current,
+              cliGroupId: task.groupId,
+              taskCwd: task.cwd,
+              taskRootCwd: task.worktree?.folder,
+              activeFile: activeOpenFileRef.current,
+              hasDraft: prevHasDraft,
+              bracketedPaste: term.modes.bracketedPasteMode === true,
+              screenBlocked: reviewScreenBlocked(readScreenLines(term)),
+              cursorLine,
+              draftText: prevDraftText,
+            });
+            if (suffix) {
+              const inputVersion = instance.inputVersion;
+              void writePty(task.id, `\x1b[200~${suffix}\x1b[201~`)?.then((written) => {
+                if (written === false) {
+                  const status = tasksRef.current.find((item) => item.id === task.id)?.status;
+                  if (!stoppedHintShown && (status === 'stopped' || status === 'error')) {
+                    stoppedHintShown = true;
+                    term.write(`\r\n\x1b[90m[OneAI] ${t('进程已停止，输入未发送。请点击顶栏的重启按钮重新启动。')}\x1b[0m\r\n`);
+                  }
+                  return;
+                }
+                stoppedHintShown = false;
+                window.setTimeout(() => {
+                  if (instancesRef.current.get(task.id) !== instance || instance.inputVersion !== inputVersion) return;
+                  void writePty(task.id, '\r');
+                }, 50);
+              });
+              return;
             }
           }
           void writePty(task.id, data)?.then((written) => {
@@ -977,6 +1095,7 @@ export const TerminalViewport = React.memo(forwardRef<TerminalViewportRef, Termi
             e.preventDefault();
             instance.inputVersion++;
             instance.hasDraft = true;
+            instance.draftText = nextDraftText(instance.draftText, '\x1b\r');
             writePty(task.id, '\x1b\r');
             return false;
           }
@@ -1076,6 +1195,7 @@ export const TerminalViewport = React.memo(forwardRef<TerminalViewportRef, Termi
         const instance: TerminalInstance = {
           inputVersion: 0,
           hasDraft: false,
+          draftText: '',
           term,
           fitAddon,
           searchAddon,
@@ -1287,6 +1407,25 @@ export const TerminalViewport = React.memo(forwardRef<TerminalViewportRef, Termi
     return () => clearTimeout(timer);
   }, [hidden, activeTaskId]);
 
+  // 水平内边距切换（全宽 <-> 三栏右侧窄栏）时重新计算列数并同步 PTY
+  const prevCompactPaddingRef = useRef(compactPadding);
+  useEffect(() => {
+    if (prevCompactPaddingRef.current === compactPadding) return;
+    prevCompactPaddingRef.current = compactPadding;
+    if (hiddenRef.current || !activeTaskId) return;
+    const instance = instancesRef.current.get(activeTaskId);
+    if (!instance) return;
+    const timer = setTimeout(() => {
+      if (hiddenRef.current || instancesRef.current.get(activeTaskId) !== instance) return;
+      try {
+        instance.fitAddon.fit();
+        const { cols, rows } = instance.term;
+        resizePty(activeTaskId, cols, rows);
+      } catch { /* ignore */ }
+    }, 50);
+    return () => clearTimeout(timer);
+  }, [compactPadding, activeTaskId]);
+
   // 监听来自 Electron 主进程的 PTY stdout 数据流，通过微帧缓冲合并写入对应终端
   useEffect(() => {
     const unsubData = window.electronAPI?.onSessionData(({ id, data, seq }) => {
@@ -1430,7 +1569,7 @@ export const TerminalViewport = React.memo(forwardRef<TerminalViewportRef, Termi
       )}
 
       {/* 留白加在外层容器上，不能加在 .xterm 上 */}
-      <div ref={containerRef} className="term-host w-full h-full overflow-hidden px-6 py-2" style={{ display: tasks.length === 0 ? 'none' : 'block' }} />
+      <div ref={containerRef} className={`term-host w-full h-full overflow-hidden py-2 ${compactPadding ? 'px-3' : 'px-6'}`} style={{ display: tasks.length === 0 ? 'none' : 'block' }} />
       {/* 回到顶部 / 回到底部：右下角的圆形图标，右边缘与状态栏的日期文字对齐；两者同时出现时回到顶部叠在上方 */}
       {(scrollState.canTop || scrollState.altTop) && (
         <button

@@ -10,6 +10,7 @@ import { SessionCreateResult, SessionSnapshot } from '../shared/types';
 import { t } from './i18n';
 import { findActiveShellRoots, terminalShellReader } from './terminal-shell-activity';
 import { portsByRoot, readListeningPorts } from './task-ports';
+import { getClaudeMcpConfigPath, getCodexMcpUrl, getPtyContextEnv } from './active-file-context';
 
 const CODEX_NON_TUI_SUBCOMMANDS = new Set([
   'login', 'logout', 'exec', 'e', 'mcp', 'mcp-server', 'app-server',
@@ -35,6 +36,41 @@ export function withCodexInlineMode(rawCommand: string): string {
     return trimmed;
   }
   return rest ? `${bin} --no-alt-screen ${rest}` : `${bin} --no-alt-screen`;
+}
+
+export function withCodexMcpFlags(rawCommand: string, mcpUrl: string): string {
+  const trimmed = rawCommand.trim();
+  if (!mcpUrl) return trimmed;
+  const match = trimmed.match(/^(codex(?:\.exe|\.cmd)?)(?:\s+(.*))?$/i);
+  if (!match) return trimmed;
+  const [, bin, rest = ''] = match;
+  if (/\bmcp_servers\.oneai_workspace\b/i.test(rest)) return trimmed;
+  const firstToken = rest.trim().split(/\s+/)[0]?.toLowerCase() ?? '';
+  if (firstToken && CODEX_NON_TUI_SUBCOMMANDS.has(firstToken)) return trimmed;
+  const flags = `-c 'mcp_servers.oneai_workspace.url="${mcpUrl}"' -c 'mcp_servers.oneai_workspace.bearer_token_env_var="ONEAI_CONTEXT_TOKEN"'`;
+  return rest ? `${bin} ${flags} ${rest}` : `${bin} ${flags}`;
+}
+
+export function withClaudeMcpConfig(rawCommand: string, configPath: string): string {
+  const trimmed = rawCommand.trim();
+  if (!configPath) return trimmed;
+  const match = trimmed.match(/^(claude(?:\.exe|\.cmd)?)(?:\s+(.*))?$/i);
+  if (!match) return trimmed;
+  const [, bin, rest = ''] = match;
+  if (/(?:^|\s)--mcp-config(?:\s|=|$)/i.test(rest)) return trimmed;
+  const firstToken = rest.trim().split(/\s+/)[0]?.toLowerCase() ?? '';
+  if (firstToken && /^(?:mcp|update|install|doctor|setup-token|help|--help|-h|--version|-v)$/i.test(firstToken)) {
+    return trimmed;
+  }
+  const quoted = `'${configPath.replace(/'/g, "''")}'`;
+  return rest ? `${bin} --mcp-config ${quoted} ${rest}` : `${bin} --mcp-config ${quoted}`;
+}
+
+function withCliWorkspaceContext(rawCommand: string): string {
+  let cmd = withCodexInlineMode(rawCommand);
+  cmd = withCodexMcpFlags(cmd, getCodexMcpUrl());
+  cmd = withClaudeMcpConfig(cmd, getClaudeMcpConfigPath());
+  return cmd;
 }
 
 export interface CreateSessionOptions {
@@ -352,10 +388,10 @@ export class PtyManager {
           args = ['-ExecutionPolicy', 'Bypass', '-Command', runAndExit('kimi')];
         } else if (lower === 'codex') {
           file = 'powershell.exe';
-          args = ['-ExecutionPolicy', 'Bypass', '-Command', runAndExit(withCodexInlineMode(rawCommand))];
+          args = ['-ExecutionPolicy', 'Bypass', '-Command', runAndExit(withCliWorkspaceContext(rawCommand))];
         } else if (lower === 'claude') {
           file = 'powershell.exe';
-          args = ['-ExecutionPolicy', 'Bypass', '-Command', runAndExit('claude')];
+          args = ['-ExecutionPolicy', 'Bypass', '-Command', runAndExit(withCliWorkspaceContext(rawCommand))];
         } else if (lower === 'opencode') {
           file = 'powershell.exe';
           args = [
@@ -389,7 +425,7 @@ export class PtyManager {
         } else {
           // 其余带参或无参的 CLI 命令（兼容 .cmd / .ps1 垫片、带引号完整路径与自定义 CLI）统一交由 PowerShell 解析，退出后结束会话
           file = 'powershell.exe';
-          args = ['-ExecutionPolicy', 'Bypass', '-Command', runAndExit(withCodexInlineMode(rawCommand))];
+          args = ['-ExecutionPolicy', 'Bypass', '-Command', runAndExit(withCliWorkspaceContext(rawCommand))];
         }
       } else {
         file = rawCommand;
@@ -409,6 +445,7 @@ export class PtyManager {
         rows: Math.max(10, resolvedOptions.rows || 32),
         cwd: workDir,
         env: mergeProcessEnv(process.env, {
+          ...getPtyContextEnv(),
           ...accountEnv,
           TERM: 'xterm-256color',
           COLORTERM: 'truecolor',

@@ -27,6 +27,35 @@ export function nextDraftState(prev: boolean, data: string): boolean {
   return /[^\x00-\x1f\x7f]/.test(data) ? true : prev;
 }
 
+const MAX_DRAFT_TEXT_CHARS = 8000;
+
+/**
+ * 基于发送给终端的输入流同步估算当前输入框草稿文本：
+ * Ink 系 CLI（Antigravity / Claude / Kimi）会隐藏真实光标，无法从 cursorY 读取输入内容，
+ * 因此通过 onData 与粘贴事件实时维护输入文本，供回车自动附带判断。
+ */
+export function nextDraftText(prev: string, data: string): string {
+  if (!data) return prev;
+  if (data.startsWith('\x1b[200~')) {
+    const pasted = data.slice(6, data.endsWith('\x1b[201~') ? -6 : undefined).replace(/\r\n?/g, '\n');
+    const combined = prev + pasted;
+    return combined.length > MAX_DRAFT_TEXT_CHARS ? combined.slice(-MAX_DRAFT_TEXT_CHARS) : combined;
+  }
+  if (data === '\x03' || data === '\x15' || data === '\x04') return '';
+  if (data === '\x1b\r' || data === '\x1b\n') return `${prev}\n`.slice(-MAX_DRAFT_TEXT_CHARS);
+  if (data === '\r' || data === '\n' || data.endsWith('\r')) return '';
+  if (data === '\x7f' || data === '\b' || /^[\x7f\b]+$/.test(data)) {
+    const chars = Array.from(prev);
+    chars.splice(Math.max(0, chars.length - data.length));
+    return chars.join('');
+  }
+  if (data.startsWith('\x1b')) return prev;
+  const printable = data.replace(/[\x00-\x1f\x7f]/g, '');
+  if (!printable) return prev;
+  const combined = prev + printable;
+  return combined.length > MAX_DRAFT_TEXT_CHARS ? combined.slice(-MAX_DRAFT_TEXT_CHARS) : combined;
+}
+
 export type AltScrollPos = 'bottom' | 'middle' | 'top';
 
 export interface TerminalInstance {
@@ -55,4 +84,6 @@ export interface TerminalInstance {
   inputVersion: number;
   /** 用户输入后输入框里可能还有未发送的内容（见 nextDraftState） */
   hasDraft: boolean;
+  /** 用户在当前输入框中已输入但尚未提交的估算文本（见 nextDraftText） */
+  draftText: string;
 }

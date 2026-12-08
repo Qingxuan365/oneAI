@@ -713,6 +713,15 @@ export interface CliEnvironmentInfo {
   platform: string;
 }
 
+export interface ActiveOpenFilePayload {
+  cwd: string;
+  path: string;
+  relativePath: string;
+  line?: number;
+  dirty?: boolean;
+  unsavedContent?: string;
+}
+
 /** 全部内置主题 ID 单一事实源；新增主题须同步 themes.ts、index.css、index.html 与 terminalThemes.ts */
 export const THEME_IDS = [
   'light', 'dark', 'bean', 'parchment', 'dusk', 'nord', 'lavender', 'mist', 'forest', 'ink',

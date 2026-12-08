@@ -9,13 +9,14 @@ import { ReviewDeliveryQueue } from './components/ReviewDeliveryQueue';
 import { useReviewDelivery } from './hooks/useReviewDelivery';
 import { StatusBar } from './components/StatusBar';
 import { QueuedPromptBlockReason, TerminalViewport, TerminalViewportRef } from './components/TerminalViewport';
+import { WorkspaceCliPane } from './components/WorkspaceCliPane';
 import { Modal } from './components/Modal';
 import { ConfirmDialog } from './components/ConfirmDialog';
 import { HomeStart } from './components/HomeStart';
 import { WorkspaceRain } from './components/WorkspaceRain';
 import { WorkspaceSnow } from './components/WorkspaceSnow';
 import { WorkspaceBackground } from './components/WorkspaceBackground';
-import { CustomCli, GitStatusResult, TaskSession, TaskWorktree, QuotaData, HistoryEntry, Account, KnownCliInfo, CliUpdateInfo } from './types';
+import { ActiveOpenFilePayload, CustomCli, GitStatusResult, TaskSession, TaskWorktree, QuotaData, HistoryEntry, Account, KnownCliInfo, CliUpdateInfo } from './types';
 import { BUILTIN_CLIS, MODEL_PICKER_COMMANDS, isFeaturedCli, mergeDetectedExtras, sortClisAlphabetically } from './clis';
 import { buildPromptHistoryRequest, formatAgo } from './taskSummary';
 import { ensureFolder, setFolderWorkflow, folderKey, folderName, groupRecent, historySessionKey, nextTaskTitle, orderedTasks, suggestProjectParentDir, taskFolder, tasksInFolder } from './workspaceState';
@@ -32,7 +33,7 @@ import { useAppSettings } from './hooks/useAppSettings';
 import { useConfirmDialog } from './hooks/useConfirmDialog';
 import { buildTaskModels, resolveModelInfo } from './taskModel';
 import { buildScreenshotTargets } from './screenshotTargets';
-import type { TerminalPrompt } from './previewSelection';
+import { relativeToCwd, type TerminalPrompt } from './previewSelection';
 import { useScreenshot } from './hooks/useScreenshot';
 import { ScreenshotOverlay } from './components/ScreenshotOverlay';
 import { useAppUpdate } from './hooks/useAppUpdate';
@@ -249,13 +250,32 @@ export const App: React.FC = () => {
   const fileTreeDirtyRef = useRef(false);
   const previewDirtyRef = useRef(false);
   const [isFileTreeOpen, setIsFileTreeOpen] = useState(false);
+  const [isTreeMaximized, setIsTreeMaximized] = useState(false);
+  const isTreeMaximizedRef = useRef(false);
+  const [isTreeCliCollapsed, setIsTreeCliCollapsed] = useState(() => settings.treeCliDefaultCollapsed !== false);
   // 从侧栏文件夹打开目录树时的根目录；为空时跟随当前任务目录
   const [fileTreeRoot, setFileTreeRoot] = useState<string | null>(null);
-  // 从侧栏文件夹打开时递增：目录树直接最大化占满右侧主区域，不弹抽屉
+  // 从侧栏文件夹打开时递增：目录树直接最大化嵌入主区域，不弹抽屉
   const [fileTreeMaximizeRequest, setFileTreeMaximizeRequest] = useState(0);
+  const handleTreeMaximizedChange = useCallback((maximized: boolean) => {
+    const wasMaximized = isTreeMaximizedRef.current;
+    if (wasMaximized === maximized) return;
+    isTreeMaximizedRef.current = maximized;
+    if (!wasMaximized && maximized) {
+      setIsTreeCliCollapsed(settingsRef.current.treeCliDefaultCollapsed !== false);
+    }
+    setIsTreeMaximized(maximized);
+  }, []);
   const [gitCommitRoot, setGitCommitRoot] = useState<string | null>(null);
   const [gitConflictRoot, setGitConflictRoot] = useState<string | null>(null);
   const [filePreview, setFilePreview] = useState<{ cwd: string; path: string; line?: number; openedAt: number } | null>(null);
+  const [treeEditorFile, setTreeEditorFile] = useState<{ cwd: string; path: string; line?: number; openedAt: number } | null>(null);
+  const [treeExternalPreview, setTreeExternalPreview] = useState<{ cwd: string; path: string; line?: number; openedAt: number } | null>(null);
+  const [treeRevealRequest, setTreeRevealRequest] = useState<{ cwd: string; path: string; seq: number } | null>(null);
+  const [activeContentDraft, setActiveContentDraft] = useState<{ cwd: string; path: string; dirty: boolean; unsavedContent?: string } | null>(null);
+  const handleActiveContentChange = useCallback((info: { cwd: string; path: string; dirty: boolean; unsavedContent?: string }) => {
+    setActiveContentDraft(info);
+  }, []);
   const [previewWidth, setPreviewWidth] = usePersistentState('oneai_preview_width', (raw) => {
     const saved = Number(raw);
     return Number.isFinite(saved) && saved >= 280 && saved <= 2400 ? saved : DEFAULT_PREVIEW_WIDTH;
@@ -513,11 +533,11 @@ export const App: React.FC = () => {
 
   // 选中具体某个子任务
   // startIfStopped 为 false 时只切换视图，不拉起已停止的任务（键盘轮换、关闭后接替）
-  const handleSelectTask = useCallback((taskId: string, startIfStopped = true) => {
+  const selectTaskCore = useCallback((taskId: string, startIfStopped = true, keepFileTree = false) => {
     const task = tasksRef.current.find((item) => item.id === taskId);
     setIsDashboardOpen(false);
-    // 目录树占满主区域时，点任务回到该任务的终端；有未保存的编辑时保留目录树
-    if (isFileTreeOpenRef.current && !fileTreeDirtyRef.current) setIsFileTreeOpen(false);
+    // 侧栏 / 快捷键切换任务时收起占满主区域的目录树；从三栏右侧 CLI 面板内切换任务时保留目录树
+    if (!keepFileTree && isFileTreeOpenRef.current && !fileTreeDirtyRef.current) setIsFileTreeOpen(false);
     setActiveTaskId(taskId);
     // 保证该任务所在的文件夹处于展开状态
     if (task) setFolders((prev) => ensureFolder(prev, taskFolder(task), true));
@@ -543,6 +563,12 @@ export const App: React.FC = () => {
       }).catch(() => setTasks((prev) => prev.map((t) => t.id === taskId ? { ...t, status: 'error' } : t)));
     }
   }, [startSession]);
+  const handleSelectTask = useCallback((taskId: string, startIfStopped = true) => {
+    selectTaskCore(taskId, startIfStopped, false);
+  }, [selectTaskCore]);
+  const handleSelectTaskInTreePane = useCallback((taskId: string) => {
+    selectTaskCore(taskId, true, true);
+  }, [selectTaskCore]);
   // 从侧栏或「运行中」总览选择任务、回到主页时，先收起总览（再次点击当前任务也要能回到终端）
   const handleSelectTaskFromSidebar = useCallback((taskId: string) => {
     closeRunningOverview();
@@ -1223,9 +1249,44 @@ export const App: React.FC = () => {
     terminalViewportRef.current?.exportActiveTerminalLog(mode) || { success: false, error: t('没有活动终端') }
   ), []);
   const handlePreviewFile = useCallback((cwd: string, path: string, line?: number) => {
+    if (isTreeMaximizedRef.current && isFileTreeOpenRef.current) {
+      if (fileTreeDirtyRef.current) return;
+      const matchesTreeRoot = folderKey(cwd) === folderKey(fileTreeRootPathRef.current);
+      const isWorktreeOfRoot = tasksRef.current.some((task) =>
+        task.worktree && folderKey(task.cwd) === folderKey(cwd) && folderKey(task.worktree.folder) === folderKey(fileTreeRootPathRef.current),
+      );
+      if (matchesTreeRoot || isWorktreeOfRoot) {
+        setIsDashboardOpen(false);
+        setTreeExternalPreview({ cwd, path, line, openedAt: Date.now() });
+        return;
+      }
+      if (!previewDirtyRef.current) {
+        setIsDashboardOpen(false);
+        setFileTreeRoot(cwd);
+        setTreeExternalPreview({ cwd, path, line, openedAt: Date.now() });
+      }
+      return;
+    }
     if (previewDirtyRef.current) return;
     setIsDashboardOpen(false);
     setFilePreview({ cwd, path, line, openedAt: Date.now() });
+    if (isFileTreeOpenRef.current && folderKey(cwd) === folderKey(fileTreeRootPathRef.current)) {
+      setTreeRevealRequest((prev) => ({ cwd, path, seq: (prev?.seq ?? 0) + 1 }));
+    }
+  }, []);
+  const handleRevealInTree = useCallback((cwd: string, targetPath: string, line?: number) => {
+    if (fileTreeDirtyRef.current) return;
+    setIsHistoryOpen(false);
+    setIsDashboardOpen(false);
+    const matchesCurrentTree = folderKey(cwd) === folderKey(fileTreeRootPathRef.current);
+    const worktreeRoot = tasksRef.current.find((task) => task.worktree && folderKey(task.cwd) === folderKey(cwd))?.worktree?.folder;
+    const nextTreeRoot = matchesCurrentTree ? fileTreeRootPathRef.current : (worktreeRoot || cwd);
+    const revealTarget = worktreeRoot ? relativeToCwd(targetPath, cwd) : targetPath;
+    setFileTreeRoot(nextTreeRoot);
+    if (!isTreeMaximizedRef.current) setFileTreeMaximizeRequest((n) => n + 1);
+    setIsFileTreeOpen(true);
+    setTreeExternalPreview({ cwd, path: targetPath, line, openedAt: Date.now() });
+    setTreeRevealRequest((prev) => ({ cwd: nextTreeRoot, path: revealTarget, seq: (prev?.seq ?? 0) + 1 }));
   }, []);
   const handlePreviewNavigate = useCallback((path: string, line?: number) => {
     if (filePreview) handlePreviewFile(filePreview.cwd, path, line);
@@ -1285,12 +1346,14 @@ export const App: React.FC = () => {
   const handleInsertPathToTerminal = useCallback((relPath: string) => {
     if (!activeTaskIdRef.current) return;
     setIsDashboardOpen(false);
+    if (isTreeMaximizedRef.current) setIsTreeCliCollapsed(false);
     terminalViewportRef.current?.insertTextToActiveTerminal(`${quoteTerminalPath(relPath)} `);
   }, []);
   // 文件预览「发送到任务」：发给当前任务，终端已退出时不发送
   const handleSendPreviewPrompt = useCallback((prompt: TerminalPrompt): boolean => {
     const task = tasksRef.current.find((item) => item.id === activeTaskIdRef.current);
     if (!task || !isTaskAlive(task.status)) return false;
+    if (isTreeMaximizedRef.current) setIsTreeCliCollapsed(false);
     return terminalViewportRef.current?.insertPromptToTerminal(task.id, prompt) ?? false;
   }, []);
   const reviewGeneration = (id: string) => {
@@ -1318,8 +1381,11 @@ export const App: React.FC = () => {
       activeId: activeTaskId,
       defaultId: reviewDelivery.defaults[key],
       enqueue: reviewDelivery.enqueue,
-      insert: (id, prompt) => tasksRef.current.some((task) => task.id === id && matches(task))
-        && (terminalViewportRef.current?.insertPromptToTerminal(id, prompt) ?? false),
+      insert: (id, prompt) => {
+        if (!tasksRef.current.some((task) => task.id === id && matches(task))) return false;
+        if (isTreeMaximizedRef.current && id === activeTaskIdRef.current) setIsTreeCliCollapsed(false);
+        return terminalViewportRef.current?.insertPromptToTerminal(id, prompt) ?? false;
+      },
     };
   };
   const previewWorkflowOf = useCallback((cwd: string) => {
@@ -1489,6 +1555,44 @@ ${entry.cwd}`,
     [extraClis],
   );
 
+  const isTreeEmbedded = isFileTreeOpen && isTreeMaximized;
+  const activeOpenFile = useMemo<ActiveOpenFilePayload | null>(() => {
+    const source = isTreeEmbedded ? treeEditorFile : filePreview;
+    if (!source) return null;
+    const relativePath = relativeToCwd(source.path, source.cwd);
+    const matchesDraft = activeContentDraft
+      && folderKey(activeContentDraft.cwd) === folderKey(source.cwd)
+      && folderKey(activeContentDraft.path) === folderKey(source.path);
+    return {
+      cwd: source.cwd,
+      path: source.path,
+      relativePath,
+      ...(source.line !== undefined ? { line: source.line } : {}),
+      ...(matchesDraft && activeContentDraft.dirty ? { dirty: true, unsavedContent: activeContentDraft.unsavedContent } : {}),
+    };
+  }, [isTreeEmbedded, treeEditorFile, filePreview, activeContentDraft]);
+  useEffect(() => {
+    window.electronAPI?.setActiveOpenFile?.(activeOpenFile);
+  }, [activeOpenFile]);
+  const canRevealActiveFile = Boolean(activeOpenFile && !/^([a-z]:[\\/]|\/|\.\.(?:[\\/]|$))/i.test(activeOpenFile.relativePath));
+  const handleToggleAutoAttach = useCallback(() => {
+    setSettings((prev) => ({ ...prev, cliAutoAttachActiveFile: prev.cliAutoAttachActiveFile === false }));
+  }, [setSettings]);
+  const handleRevealActiveFile = useCallback(() => {
+    if (!activeOpenFile) return;
+    handleRevealInTree(activeOpenFile.cwd, activeOpenFile.path, activeOpenFile.line);
+  }, [activeOpenFile, handleRevealInTree]);
+  const handleInsertActiveFile = useCallback(() => {
+    if (!activeOpenFile) return;
+    handleInsertPathToTerminal(activeOpenFile.relativePath);
+  }, [activeOpenFile, handleInsertPathToTerminal]);
+  const treeSwitchableTasks = useMemo(() => {
+    if (!isTreeEmbedded) return [];
+    const targetKey = folderKey(fileTreeRootPath);
+    return visibleTasks.filter((task) => folderKey(taskFolder(task)) === targetKey && isTaskAlive(task.status));
+  }, [isTreeEmbedded, fileTreeRootPath, visibleTasks]);
+  const handleToggleTreeCliCollapsed = useCallback(() => setIsTreeCliCollapsed((prev) => !prev), []);
+
   return (
     <div className="workbench-ui relative flex h-screen w-screen bg-canvas text-fg overflow-hidden">
       <WorkspaceBackground
@@ -1601,25 +1705,46 @@ ${entry.cwd}`,
 
         {/* 多实例保活终端容器（切换任务或打开 Dashboard 时不销毁，display: none 保活） */}
         <div className="relative flex min-h-0 flex-1 overflow-hidden" style={isDashboardOpen ? { display: 'none' } : undefined}>
-          <TerminalViewport
-            theme={resolvedTheme}
-            transparentBackground={hasWorkspaceBackground}
-            ref={terminalViewportRef}
-            tasks={allTasks}
-            activeTaskId={activeTaskId}
-            hidden={isDashboardOpen}
-            fontSize={settings.terminalFontSize}
-            lineHeight={settings.terminalLineHeight}
-            cursorStyle={settings.terminalCursorStyle}
-            cursorBlink={settings.terminalCursorBlink}
-            smoothScroll={settings.terminalSmoothScroll === true}
-            linkClick={settings.terminalLinkClick === true}
-            emptyState={emptyState}
-            onPreviewFile={handlePreviewFile}
-            onQueuedPromptBlocked={handleQueuedPromptBlocked}
-            language={settings.language}
-          />
-          {filePreview && (
+          {/* 目录树最大化时以 portal 嵌入此处，与右侧 CLI 面板同级 Flex 并排 */}
+          <div id="workspace-file-slot" className="contents" />
+          <WorkspaceCliPane
+            embedded={isTreeEmbedded}
+            collapsed={isTreeCliCollapsed}
+            onToggleCollapse={handleToggleTreeCliCollapsed}
+            activeTask={activeTask}
+            activeCli={currentGroup}
+            switchableTasks={treeSwitchableTasks}
+            onSelectTask={handleSelectTaskInTreePane}
+            activeOpenFile={activeOpenFile}
+            canRevealActiveFile={canRevealActiveFile}
+            autoAttachActiveFile={settings.cliAutoAttachActiveFile !== false}
+            onToggleAutoAttach={handleToggleAutoAttach}
+            onRevealActiveFile={handleRevealActiveFile}
+            onInsertActiveFile={handleInsertActiveFile}
+          >
+            <TerminalViewport
+              theme={resolvedTheme}
+              transparentBackground={hasWorkspaceBackground}
+              ref={terminalViewportRef}
+              tasks={allTasks}
+              activeTaskId={activeTaskId}
+              hidden={isDashboardOpen || (isTreeEmbedded && isTreeCliCollapsed)}
+              compactPadding={isTreeEmbedded && !isTreeCliCollapsed}
+              fontSize={settings.terminalFontSize}
+              lineHeight={settings.terminalLineHeight}
+              cursorStyle={settings.terminalCursorStyle}
+              cursorBlink={settings.terminalCursorBlink}
+              smoothScroll={settings.terminalSmoothScroll === true}
+              linkClick={settings.terminalLinkClick === true}
+              emptyState={emptyState}
+              onPreviewFile={handlePreviewFile}
+              onQueuedPromptBlocked={handleQueuedPromptBlocked}
+              activeOpenFile={activeOpenFile}
+              autoAttachActiveFile={settings.cliAutoAttachActiveFile !== false}
+              language={settings.language}
+            />
+          </WorkspaceCliPane>
+          {!isTreeEmbedded && filePreview && (
             <Suspense fallback={null}>
               <FilePreviewPanel
                 onDirtyChange={(dirty) => { previewDirtyRef.current = dirty; }}
@@ -1628,6 +1753,8 @@ ${entry.cwd}`,
                 line={filePreview.line}
                 onNavigate={handlePreviewNavigate}
                 onSendPrompt={handleSendPreviewPrompt}
+                onRevealInTree={handleRevealInTree}
+                onActiveContentChange={handleActiveContentChange}
                 workflow={previewWorkflowOf(filePreview.cwd)}
                 reviewTargets={reviewTargetsFor(filePreview.cwd)}
                 openedAt={filePreview.openedAt}
@@ -1655,8 +1782,6 @@ ${entry.cwd}`,
               onClose={closeRunningOverview}
             />
           )}
-          {/* 目录树最大化时以 portal 嵌入此处，盖住终端区域但不卸载终端 */}
-          <div id="workspace-file-slot" className="contents" />
         </div>
 
         {everOpenedModalsRef.current.dashboard && (
@@ -1781,6 +1906,11 @@ ${entry.cwd}`,
             onClose={handleCloseFileTree}
             rootPath={fileTreeRootPath}
             maximizeRequest={fileTreeMaximizeRequest}
+            onMaximizedChange={handleTreeMaximizedChange}
+            externalPreview={treeExternalPreview}
+            onEditorFileChange={setTreeEditorFile}
+            onActiveContentChange={handleActiveContentChange}
+            revealRequest={treeRevealRequest}
             // 用目录树当前打开的文件夹自己的分支；不是 Git 仓库时为空，不显示分支、不读取分支列表
             gitBranch={gitBranches[folderKey(fileTreeRootPath)]}
             onGitBranchChanged={handleGitBranchChanged}

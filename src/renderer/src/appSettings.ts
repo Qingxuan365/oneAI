@@ -46,6 +46,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   terminalLinkClick: false,
   previewMinimap: true,
   previewBackgroundColor: '',
+  treeCliDefaultCollapsed: true,
+  cliAutoAttachActiveFile: true,
   musicDirectory: '',
   musicPlayerVisible: false,
   musicStreams: [],
@@ -82,6 +84,12 @@ export function loadSavedSettings(): AppSettings {
         workspaceBackgroundOpacity: clampBackgroundOpacity(saved?.workspaceBackgroundOpacity, DEFAULT_SETTINGS.workspaceBackgroundOpacity),
         workspaceBackgroundBlur: clampBackgroundBlur(saved?.workspaceBackgroundBlur, DEFAULT_SETTINGS.workspaceBackgroundBlur),
         previewBackgroundColor: isPreviewBackgroundColor(saved?.previewBackgroundColor) ? saved.previewBackgroundColor : '',
+        treeCliDefaultCollapsed: typeof saved?.treeCliDefaultCollapsed === 'boolean'
+          ? saved.treeCliDefaultCollapsed
+          : DEFAULT_SETTINGS.treeCliDefaultCollapsed,
+        cliAutoAttachActiveFile: typeof saved?.cliAutoAttachActiveFile === 'boolean'
+          ? saved.cliAutoAttachActiveFile
+          : DEFAULT_SETTINGS.cliAutoAttachActiveFile,
         workStartTime: normalizeTimeString(saved?.workStartTime, DEFAULT_WORK_START_TIME),
         workEndTime: normalizeTimeString(saved?.workEndTime, DEFAULT_WORK_END_TIME),
         greetingMessages: sanitizeGreetingMessages(saved?.greetingMessages),

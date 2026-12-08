@@ -135,6 +135,20 @@ export function TerminalTab({ settings, update }: SettingsTabProps) {
           </span>
           <Switch label={t('显示文件预览小地图')} checked={settings.previewMinimap !== false} onChange={(checked) => update({ previewMinimap: checked })} />
         </div>
+        <div className={row}>
+          <span>
+            <span className="block">{t('查看目录树时默认收起右侧 CLI')}</span>
+            <span className="block text-xs text-fg-faint">{t('进入目录树与文件预览三栏视图时先将右侧 CLI 面板收成侧边窄条，点击可随时展开')}</span>
+          </span>
+          <Switch label={t('查看目录树时默认收起右侧 CLI')} checked={settings.treeCliDefaultCollapsed !== false} onChange={(checked) => update({ treeCliDefaultCollapsed: checked })} />
+        </div>
+        <div className={row}>
+          <span>
+            <span className="block">{t('向 CLI 提交时自动附带当前打开文件')}</span>
+            <span className="block text-xs text-fg-faint">{t('在 AI CLI 输入框按回车发送提示词时自动附带当前预览文件路径，无需手动输入文件名')}</span>
+          </span>
+          <Switch label={t('向 CLI 提交时自动附带当前打开文件')} checked={settings.cliAutoAttachActiveFile !== false} onChange={(checked) => update({ cliAutoAttachActiveFile: checked })} />
+        </div>
       </Section>
     </>
   );

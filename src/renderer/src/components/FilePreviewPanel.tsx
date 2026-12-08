@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Captions, CaseSensitive, ChevronDown, ChevronUp, Columns2, GitCompareArrows, Pencil, RefreshCw, Save, Search, SendHorizontal, SpellCheck, X } from 'lucide-react';
+import { Captions, CaseSensitive, ChevronDown, ChevronUp, Columns2, FolderTree, GitCompareArrows, Pencil, RefreshCw, Save, Search, SendHorizontal, SpellCheck, X } from 'lucide-react';
 import { FilePreviewChangeHunk, FilePreviewResult } from '../types';
 import { ConfirmDialog } from './ConfirmDialog';
 import { PreviewMinimap } from './PreviewMinimap';
@@ -20,7 +20,7 @@ import { supportsDefinitionJump } from '../../../shared/definition';
 import { computeMarkdownStats } from '../../../shared/markdownStats';
 import { usePreviewDefinitionJump } from '../hooks/usePreviewDefinitionJump';
 import { usePreviewSelectionSend } from '../hooks/usePreviewSelectionSend';
-import type { TerminalPrompt } from '../previewSelection';
+import { relativeToCwd, type TerminalPrompt } from '../previewSelection';
 import { fixTypography, type TypographyIssue } from '../../../shared/cjkTypography';
 import { TypographyPanel } from './TypographyPanel';
 import { AnnotationPanel, type ReviewTargets } from './AnnotationPanel';
@@ -58,6 +58,10 @@ interface FilePreviewPanelProps {
   onClose: () => void;
   /** 把选中内容或视频时间点发给任务终端，返回是否已发送；不提供时不显示发送按钮 */
   onSendPrompt?: (prompt: TerminalPrompt) => boolean;
+  /** 点击预览标题文件名时在项目目录树中定位到该文件 */
+  onRevealInTree?: (cwd: string, filePath: string, line?: number) => void;
+  /** 同步当前预览文件的未保存草稿状态给外层上下文 */
+  onActiveContentChange?: (info: { cwd: string; path: string; dirty: boolean; unsavedContent?: string }) => void;
   workflow?: ProjectWorkflow;
   reviewTargets?: ReviewTargets;
   /** 传入当前语言，使 React.memo 在切换语言时同步重绘 */
@@ -186,7 +190,7 @@ function formatSize(size?: number): string {
 }
 
 /** 文件预览与 Markdown / TXT 源码编辑；保存校验由主进程执行。 */
-export const FilePreviewPanel: React.FC<FilePreviewPanelProps> = React.memo(({ cwd, filePath, line: requestedLine, onNavigate, openedAt, minimap = true, previewBackgroundColor = '', width, onResize, onResetWidth, onClose, embedded = false, onDirtyChange, onFileSaved, onSendPrompt, workflow, reviewTargets }) => {
+export const FilePreviewPanel: React.FC<FilePreviewPanelProps> = React.memo(({ cwd, filePath, line: requestedLine, onNavigate, openedAt, minimap = true, previewBackgroundColor = '', width, onResize, onResetWidth, onClose, embedded = false, onDirtyChange, onFileSaved, onSendPrompt, onRevealInTree, onActiveContentChange, workflow, reviewTargets }) => {
   const previewColors = useMemo(() => getPreviewColors(previewBackgroundColor), [previewBackgroundColor]);
   const [editing, setEditing] = useState(false);
   const [drafts, setDrafts] = useState<Record<string, { content: string; original: string }>>({});
@@ -442,6 +446,18 @@ export const FilePreviewPanel: React.FC<FilePreviewPanelProps> = React.memo(({ c
   };
 
   const name = filePath.split(/[\\/]/).pop() || filePath;
+  const resolvedPath = result?.path || filePath;
+  const relToCwd = relativeToCwd(resolvedPath, cwd);
+  const canRevealInTree = Boolean(onRevealInTree) && Boolean(cwd) && !/^([a-z]:[\\/]|\/|\.\.(?:[\\/]|$))/i.test(relToCwd);
+  const activeDraftDirty = Boolean(draft && draft.content !== draft.original);
+  const activeDraftContent = activeDraftDirty ? draft?.content : undefined;
+  useEffect(() => {
+    if (!onActiveContentChange) return;
+    const timer = window.setTimeout(() => {
+      onActiveContentChange({ cwd, path: resolvedPath, dirty: activeDraftDirty, unsavedContent: activeDraftContent });
+    }, activeDraftDirty ? 250 : 0);
+    return () => window.clearTimeout(timer);
+  }, [cwd, resolvedPath, activeDraftDirty, activeDraftContent, onActiveContentChange]);
   const notice = (text: string) => <p className="p-4 text-ui text-fg-subtle">{text}</p>;
   const isLargeFile = lines.length > LARGE_PREVIEW_LINES;
   const trailingDeletedBlocks = useMemo(() => {
@@ -638,8 +654,21 @@ export const FilePreviewPanel: React.FC<FilePreviewPanelProps> = React.memo(({ c
         onDoubleClick={() => onResetWidth?.()}
         className="absolute -left-1 top-0 z-10 h-full w-2 cursor-col-resize hover:bg-accent/30"
       />}
-      <header className={`${embedded ? 'bg-transparent' : 'glass-panel'} flex h-10 shrink-0 items-center gap-1.5 border-b border-line/70 px-3`}>
-        <span className="min-w-0 flex-1 truncate text-ui font-medium text-fg" title={filePath}>{name}</span>
+      <header className={`${embedded ? 'bg-transparent' : 'glass-panel'} flex min-h-10 shrink-0 flex-wrap items-center gap-x-1.5 gap-y-1 border-b border-line/70 px-3 py-1`}>
+        {canRevealInTree ? (
+          <button
+            type="button"
+            data-preview-reveal-in-tree
+            onClick={() => onRevealInTree?.(cwd, resolvedPath, line)}
+            title={t('在项目文件树中定位：{path}', { path: resolvedPath })}
+            className="group flex min-w-[6rem] flex-1 items-center gap-1.5 truncate text-left text-ui font-medium text-fg transition-colors hover:text-accent focus-visible:outline focus-visible:outline-1 focus-visible:outline-accent"
+          >
+            <span className="truncate">{name}</span>
+            <FolderTree size={12} className="shrink-0 opacity-0 transition-opacity group-hover:opacity-75 group-focus-visible:opacity-75" aria-hidden="true" />
+          </button>
+        ) : (
+          <span className="min-w-[6rem] flex-1 truncate text-ui font-medium text-fg" title={filePath}>{name}</span>
+        )}
         {!editing && changes.length > 0 && (
           <div data-preview-change-nav className="flex shrink-0 items-center gap-0.5 rounded-md border border-line/70 bg-muted/50 px-1 py-0.5 text-2xs tabular-nums text-fg-subtle">
             <button

@@ -111,7 +111,7 @@ d:/GitHub/OneAI/
 │           ├── App.tsx                   # 组合各 hook、跨模块的交互处理（新建 / 关闭 / 重启任务等）与页面布局
 │           ├── appSettings.ts            # 设置默认值、读取校验与界面缩放档位
 │           ├── shortcuts.ts              # 全局快捷键的按键判定（纯函数）
-│           ├── hooks/                    # 状态与副作用：useAppSettings / useAppearance / useAppUpdate / useConfirmDialog / useWorkReminder / usePersistentState / useWorkspace / useSessions / useQuotas / useSessionHistory / useGitBranches / useTaskSummaries / usePromptHistory / useTitleBarOverlay / useShortcuts / useDashboardStats / useProjectTreeCache / useProjectGit / useProjectSearch / useTreeFeedback / useAppearanceControls / useSidebarResize / useGreetingSlot / useTaskRename / useSidebarDrag / useRecentSection / useFolderGitChanges / useSidebarMenu / useReviewGitHint / useTerminalSearch / useQueuedPrompts / useScreenshot / useTreePaneResize / usePreviewDefinitionJump / useTaskBusyTime / useTaskRuntimeInfo / useMotionPause / useMarkdownOutlineSpy / usePreviewSelectionSend / useSubtitleTrack / useRunningOverview / useProjectWorkflows
+│           ├── hooks/                    # 状态与副作用：useAppSettings / useAppearance / useAppUpdate / useConfirmDialog / useWorkReminder / usePersistentState / useWorkspace / useSessions / useQuotas / useSessionHistory / useGitBranches / useTaskSummaries / usePromptHistory / useTitleBarOverlay / useShortcuts / useDashboardStats / useProjectTreeCache / useProjectGit / useProjectSearch / useTreeFeedback / useAppearanceControls / useSidebarResize / useGreetingSlot / useTaskRename / useSidebarDrag / useRecentSection / useFolderGitChanges / useSidebarMenu / useReviewGitHint / useTerminalSearch / useQueuedPrompts / useScreenshot / useTreePaneResize / useCliPaneResize / usePreviewDefinitionJump / useTaskBusyTime / useTaskRuntimeInfo / useMotionPause / useMarkdownOutlineSpy / usePreviewSelectionSend / useSubtitleTrack / useRunningOverview / useProjectWorkflows
 │           ├── index.css                 # 语义颜色 token、各主题配色变量、通用控件类（icon-btn / btn-* / input / option）与底部状态栏容器查询断点
 │           ├── themes.ts                 # 主题明暗基调与设置页主题选项（浅 / 深、护眼、编辑器三组）；新增主题须同步 shared/types.ts、index.css、index.html 与 terminalThemes.ts
 │           ├── motionPause.ts            # 无人观看（窗口失焦、隐藏或 60 秒无键鼠操作）的判定：装饰性循环动画据此切到静态样式（useMotionPause 维护 <html data-motion-paused>）
@@ -183,7 +183,8 @@ d:/GitHub/OneAI/
 │           │   ├── FilePreviewPanel.tsx  # 终端右侧文件预览与 Markdown / TXT 编辑面板（Ctrl+单击终端路径打开，宽度可拖拽、持久化并支持双击重置）
 │           │   ├── PromptHistoryModal.tsx # 任务右键「提示词历史」弹窗：与历史会话同款，搜索、键盘选择、填入终端（不发送）或复制；状态与读取在 usePromptHistory，时间分段与高亮与 HistoryModal 共用 historyText.tsx
 │           │   ├── HistoryModal.tsx      # 历史会话弹窗（侧栏「项目」标题右侧入口 / Ctrl+Shift+H）：按日期分段，CLI 胶囊筛选与「仅当前项目」、多关键词高亮搜索、键盘选择与复制恢复命令
-│           │   ├── ProjectTreeDrawer.tsx # 项目目录树抽屉（顶栏右上角入口 / Ctrl+Shift+E）：懒加载目录树、筛选与全项目文件名搜索、Git 变更标记、预览与插入路径，最大化时经 portal 嵌入主区域的终端位置（顶栏、状态栏保留，终端在下层保活，projectTree/FileWorkspace.tsx）并内嵌编辑面板；行、搜索结果、右键菜单与图标在 projectTree/
+│           │   ├── ProjectTreeDrawer.tsx # 项目目录树抽屉（顶栏右上角入口 / Ctrl+Shift+E）：懒加载目录树、筛选与全项目文件名搜索、Git 变更标记、预览与插入路径，最大化时经 portal 嵌入主区域形成「左目录树 + 中文件预览（projectTree/FileWorkspace.tsx）+ 右可折叠 CLI 面板（WorkspaceCliPane.tsx）」三栏工作区；行、搜索结果、右键菜单与图标在 projectTree/
+│           │   ├── WorkspaceCliPane.tsx  # 目录树三栏视图右侧可折叠 CLI 终端外壳（原地保活复用 TerminalViewport，支持 32px 折叠窄条、左边缘调宽 320--720 px 与同项目任务快速切换）
 │           │   ├── GitCommitModal.tsx    # 目录树入口的本地 Git 提交弹窗（勾选变更文件、查看单文件差异、输入说明并提交）
 │           │   ├── GitConflictDiffModal.tsx # 目录树入口的只读 Git 冲突文件与合并差异
 │           │   ├── UsageModal.tsx        # 本周用量弹窗（快捷键 Ctrl+Shift+U）：按 CLI → 账号 → 模型分组的用量表与近 26 周每日请求数方块图

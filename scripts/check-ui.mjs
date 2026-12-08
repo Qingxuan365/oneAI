@@ -29,6 +29,7 @@ await build({
     import { HistoryModal } from './src/renderer/src/components/HistoryModal';
     import { PromptHistoryModal } from './src/renderer/src/components/PromptHistoryModal';
     import { ProjectTreeDrawer } from './src/renderer/src/components/ProjectTreeDrawer';
+    import { WorkspaceCliPane } from './src/renderer/src/components/WorkspaceCliPane';
     import { GitCommitModal } from './src/renderer/src/components/GitCommitModal';
     import { GitConflictDiffModal } from './src/renderer/src/components/GitConflictDiffModal';
     import { UsageModal } from './src/renderer/src/components/UsageModal';
@@ -332,7 +333,7 @@ await build({
       </div>));
     };
     function SettingsHarness({ initialCustomClis = [], detected = { codex: true, claude: true, grok: true, kimi: false } }) {
-      const [settings, setSettings] = React.useState({ theme: 'dark', glassMaterial: 'tinted', rainIntensity: 0, snowIntensity: 0, workspaceBackgroundPreset: 'none', workspaceBackgroundImage: '', workspaceBackgroundOpacity: 32, workspaceBackgroundBlur: 0, voiceReminderEnabled: true, workReminderHours: 1, workStartTime: '09:00', workEndTime: '18:00', greetingMessages: { morning: '', noon: '', afternoon: '', evening: '' }, terminalFontSize: 15, terminalLineHeight: 1.3, uiScale: 'comfortable', terminalCursorStyle: 'bar', terminalCursorBlink: true, previewMinimap: true, musicDirectory: '', musicPlayerVisible: true, musicStreams: [], topbarDateVisible: true, language: 'zh-CN', onboardingDone: true, accounts: [], customClis: initialCustomClis });
+      const [settings, setSettings] = React.useState({ theme: 'dark', glassMaterial: 'tinted', rainIntensity: 0, snowIntensity: 0, workspaceBackgroundPreset: 'none', workspaceBackgroundImage: '', workspaceBackgroundOpacity: 32, workspaceBackgroundBlur: 0, voiceReminderEnabled: true, workReminderHours: 1, workStartTime: '09:00', workEndTime: '18:00', greetingMessages: { morning: '', noon: '', afternoon: '', evening: '' }, terminalFontSize: 15, terminalLineHeight: 1.3, uiScale: 'comfortable', terminalCursorStyle: 'bar', terminalCursorBlink: true, previewMinimap: true, treeCliDefaultCollapsed: true, musicDirectory: '', musicPlayerVisible: true, musicStreams: [], topbarDateVisible: true, language: 'zh-CN', onboardingDone: true, accounts: [], customClis: initialCustomClis });
       setLanguage(settings.language);
       window.currentSettings = () => settings;
       window.currentCustomClis = () => settings.customClis;
@@ -417,8 +418,8 @@ await build({
         onOpenUpdate={() => window.events.push('open-update')}
         onAddFolder={() => {}} onSelectTask={() => {}} onToggleFolder={() => {}} onReorderFolder={() => {}} onNewTask={() => {}} onCloseTask={() => {}} />
     </div>));
-    window.drawFileTree = (isOpen = true, activePreviewPath = null, hasActiveTerminal = true, rootPath = 'D:/GitHub/OneAI', showModal = false) => flushSync(() => root.render(<div id="workspace-main" style={{ marginLeft: 240 }} className="workbench-ui relative h-screen">
-      <div id="workspace-file-slot" />
+    window.drawFileTree = (isOpen = true, activePreviewPath = null, hasActiveTerminal = true, rootPath = 'D:/GitHub/OneAI', showModal = false) => flushSync(() => root.render(<div id="workspace-main" style={{ marginLeft: 240 }} className="workbench-ui relative flex h-screen">
+      <div id="workspace-file-slot" className="contents" />
       <button id="tree-sidebar-probe" style={{ position: 'fixed', left: 20, top: 120 }} onClick={() => window.events.push('sidebar-click')}>Sidebar</button>
       <Modal isOpen={showModal} title="Overlay probe" titleId="tree-overlay-probe" onClose={() => window.events.push('overlay-close')}><button>Inside modal</button></Modal>
       <ProjectTreeDrawer isOpen={isOpen} onClose={() => window.events.push('tree-close')} rootPath={rootPath} gitBranch="main"
@@ -429,6 +430,22 @@ await build({
         onPreviewFile={(cwd, filePath) => window.events.push('tree-preview:' + cwd + '|' + filePath)}
         onInsertPath={(relPath) => window.events.push('tree-insert:' + relPath)}
         onRevealInExplorer={(targetPath) => window.events.push('tree-reveal:' + targetPath)} />
+    </div>));
+    window.drawTreeCliPane = (collapsed = false) => flushSync(() => root.render(<div id="workspace-main" style={{ marginLeft: 240 }} className="workbench-ui relative flex h-screen">
+      <div id="workspace-file-slot" className="contents" />
+      <ProjectTreeDrawer isOpen onClose={() => window.events.push('tree-close')} rootPath="D:/GitHub/OneAI" gitBranch="main"
+        maximizeRequest={1} hasActiveTerminal onPreviewFile={() => {}} onInsertPath={() => {}} />
+      <WorkspaceCliPane
+        embedded
+        collapsed={collapsed}
+        onToggleCollapse={() => window.events.push('cli-toggle')}
+        activeTask={{ id: 't1', groupId: 'codex', title: 'Task 1', status: 'running', cwd: 'D:/GitHub/OneAI', createdAt: 1 }}
+        activeCli={{ id: 'codex', name: 'Codex', icon: 'codex', defaultCommand: 'codex' }}
+        switchableTasks={[]}
+        onSelectTask={() => {}}
+      >
+        <div className="term-host flex-1 bg-canvas" />
+      </WorkspaceCliPane>
     </div>));
     window.drawGitCommit = () => flushSync(() => root.render(<div className="workbench-ui h-screen">
       <GitCommitModal rootPath="D:/GitHub/OneAI"
@@ -1657,6 +1674,13 @@ app.whenReady().then(async () => {
       check('the minimap switch turns the setting off and on again', window.currentSettings().previewMinimap === false && minimapSwitch().getAttribute('aria-checked') === 'false');
       minimapSwitch().click(); await tick(100);
       check('turning the minimap switch back on restores the setting', window.currentSettings().previewMinimap === true);
+      const treeCliSwitch = () => document.querySelector('[role="switch"][aria-label="查看目录树时默认收起右侧 CLI"]');
+      check('settings has a default-collapse right CLI switch on the terminal page, on by default',
+        Boolean(treeCliSwitch()) && treeCliSwitch().getAttribute('aria-checked') === 'true');
+      treeCliSwitch().click(); await tick(100);
+      check('toggling the default-collapse right CLI switch updates the setting',
+        window.currentSettings().treeCliDefaultCollapsed === false && treeCliSwitch().getAttribute('aria-checked') === 'false');
+      treeCliSwitch().click(); await tick(100);
       const smoothSwitch = () => document.querySelector('[role="switch"][aria-label="平滑滚动"]');
       check('settings has a smooth-scrolling switch on the terminal page, off by default', Boolean(smoothSwitch()) && smoothSwitch().getAttribute('aria-checked') === 'false');
       smoothSwitch().click(); await tick(100);
@@ -3818,7 +3842,7 @@ app.whenReady().then(async () => {
       const sidebarProbe = document.getElementById('tree-sidebar-probe');
       const sidebarRect = sidebarProbe.getBoundingClientRect();
       const sidebarHit = document.elementFromPoint(sidebarRect.x + 5, sidebarRect.y + 5);
-      check('maximized tree is embedded in the workspace instead of a modal dialog', sidebarHit === sidebarProbe && !document.querySelector('[role="dialog"]') && !document.querySelector('.modal-overlay') && fileWs().parentElement.id === 'workspace-file-slot' && getComputedStyle(fileWs()).position === 'absolute');
+      check('maximized tree is embedded in the workspace instead of a modal dialog', sidebarHit === sidebarProbe && !document.querySelector('[role="dialog"]') && !document.querySelector('.modal-overlay') && fileWs().parentElement.id === 'workspace-file-slot' && getComputedStyle(fileWs()).position === 'relative');
       sidebarHit.click(); sidebarProbe.focus();
       const sidebarTab = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
       sidebarProbe.dispatchEvent(sidebarTab);
@@ -4850,6 +4874,108 @@ app.whenReady().then(async () => {
             check('the project tree of a Git folder still shows its own branch', Boolean(slot()?.querySelector('[title="Git 分支：main"]')));
             repoFolderBtn?.click(); await wait(400);
             api.listLocalGitBranches = originalList;
+
+            // 目录树三栏视图与右侧可折叠 CLI 面板（默认收缩、点击展开、三栏几何、Escape 隔离、插入路径自动展开、设置默认展开）
+            const prevTreeList = window.electronAPI.listDirectory;
+            const prevTreeRead = window.electronAPI.readPreviewFile;
+            window.electronAPI.listDirectory = async (rootPath) => ({
+              ok: true,
+              rootPath,
+              dirPath: rootPath,
+              entries: [
+                { name: 'notes.md', relPath: 'notes.md', fullPath: rootPath + '/notes.md', isDir: false },
+                { name: 'app.ts', relPath: 'app.ts', fullPath: rootPath + '/app.ts', isDir: false },
+              ],
+            });
+            window.electronAPI.readPreviewFile = async (_cwd, file) => ({
+              kind: 'text',
+              path: file,
+              size: 32,
+              content: file.endsWith('.md') ? '# Notes' + String.fromCharCode(10, 10) + 'Hello world' : 'export const x = 1;',
+            });
+            try {
+              const termHostBefore = document.querySelector('[data-workspace-cli-pane] .term-host');
+              repoFolderBtn?.click(); await wait(500);
+              const cliPane = () => document.querySelector('[data-workspace-cli-pane]');
+              const cliToggle = () => document.querySelector('[data-cli-pane-toggle]');
+              check('opening the project tree collapses the right CLI pane by default while keeping TerminalViewport mounted',
+                Boolean(document.querySelector('[data-file-workspace]'))
+                && cliPane()?.getAttribute('data-collapsed') === 'true'
+                && cliToggle()?.getAttribute('aria-expanded') === 'false'
+                && document.querySelector('[data-workspace-cli-pane] .term-host') === termHostBefore);
+
+              document.querySelector('[data-tree-path="notes.md"] button[role="treeitem"]')?.click(); await wait(300);
+              cliToggle()?.click(); await wait(250);
+              const treeRect = document.querySelector('[data-tree-pane]')?.getBoundingClientRect();
+              const previewRect = document.querySelector('[data-file-workspace] aside[aria-label="文件预览"]')?.getBoundingClientRect();
+              const cliPaneRect = cliPane()?.getBoundingClientRect();
+              check('expanding the right CLI pane arranges tree, preview and CLI side by side without horizontal overflow',
+                cliToggle()?.getAttribute('aria-expanded') === 'true'
+                && Boolean(treeRect && previewRect && cliPaneRect)
+                && treeRect.width > 100 && previewRect.width > 100 && cliPaneRect.width >= 320
+                && treeRect.right <= previewRect.left + 1 && previewRect.right <= cliPaneRect.left + 1
+                && document.documentElement.scrollWidth <= window.innerWidth
+                && document.querySelector('[data-workspace-cli-pane] .term-host') === termHostBefore);
+
+              const activeBar = () => document.querySelector('[data-cli-active-file-bar]');
+              const autoAttachBtn = () => document.querySelector('[data-cli-auto-attach]');
+              const autoAttachBefore = autoAttachBtn()?.getAttribute('aria-pressed');
+              autoAttachBtn()?.click(); await wait(120);
+              const autoAttachAfter = autoAttachBtn()?.getAttribute('aria-pressed');
+              autoAttachBtn()?.click(); await wait(120);
+              check('CLI pane shows active open file bar and toggles auto-attach state',
+                Boolean(activeBar()?.textContent?.includes('notes.md'))
+                && autoAttachBefore === 'true' && autoAttachAfter === 'false'
+                && autoAttachBtn()?.getAttribute('aria-pressed') === 'true');
+
+              document.querySelector('[data-preview-reveal-in-tree]')?.click(); await wait(200);
+              check('clicking filename in preview header highlights the target file in the tree',
+                document.querySelector('[data-tree-path="notes.md"]')?.getAttribute('data-tree-revealed') === 'true');
+
+              const writesBefore = pickerWrites.length;
+              document.querySelector('[data-cli-insert-active-file]')?.click(); await wait(120);
+              check('clicking active-file insert button writes the relative path into the active terminal',
+                pickerWrites.slice(writesBefore).some(([, text]) => String(text || '').includes('notes.md')));
+
+              document.querySelector('[data-cli-active-file-jump]')?.click(); await wait(200);
+              check('clicking active-file chip in CLI pane highlights the target file in the tree',
+                document.querySelector('[data-tree-path="notes.md"]')?.getAttribute('data-tree-revealed') === 'true');
+
+              termHostBefore?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); await wait(150);
+              check('Escape inside the right CLI pane does not close the embedded file workspace',
+                slot()?.childElementCount > 0);
+              const fwEl = document.querySelector('[data-file-workspace]');
+              fwEl?.focus();
+              fwEl?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); await wait(350);
+              check('Escape inside the file workspace closes the project tree',
+                slot()?.childElementCount === 0);
+
+              repoFolderBtn?.click(); await wait(500);
+              check('reopening the project tree resets the right CLI pane back to collapsed default',
+                cliToggle()?.getAttribute('aria-expanded') === 'false');
+              document.querySelector('[data-tree-path="notes.md"] button[aria-label="插入路径到当前终端"]')?.click(); await wait(250);
+              check('inserting a path from the project tree automatically expands the collapsed right CLI pane',
+                cliToggle()?.getAttribute('aria-expanded') === 'true');
+
+              repoFolderBtn?.click(); await wait(350);
+              document.querySelector('[data-sidebar-settings]')?.click(); await wait(250);
+              [...document.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes('终端'))?.click(); await wait(120);
+              const defaultCollapseSwitch = document.querySelector('[role="switch"][aria-label="查看目录树时默认收起右侧 CLI"]');
+              defaultCollapseSwitch?.click(); await wait(120);
+              [...document.querySelectorAll('[role="dialog"] button')].find((b) => b.textContent.trim() === '完成')?.click(); await wait(200);
+              repoFolderBtn?.click(); await wait(500);
+              check('disabling default collapse in Settings opens the right CLI pane expanded immediately',
+                cliToggle()?.getAttribute('aria-expanded') === 'true');
+
+              repoFolderBtn?.click(); await wait(350);
+              document.querySelector('[data-sidebar-settings]')?.click(); await wait(200);
+              [...document.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes('终端'))?.click(); await wait(120);
+              document.querySelector('[role="switch"][aria-label="查看目录树时默认收起右侧 CLI"]')?.click(); await wait(120);
+              [...document.querySelectorAll('[role="dialog"] button')].find((b) => b.textContent.trim() === '完成')?.click(); await wait(200);
+            } finally {
+              window.electronAPI.listDirectory = prevTreeList;
+              window.electronAPI.readPreviewFile = prevTreeRead;
+            }
           }
         }
         window.clearRoot();
@@ -5328,6 +5454,57 @@ app.whenReady().then(async () => {
     await resizeMouse('mouseMoved', 30, 'none', 1);
     await resizeMouse('mouseReleased', 30, 'left', 0);
     result.push({ name: 'losing window focus cancels resizing and removes the drag layer', ok: wasDragging && !await dragActive() && await treeWidth() === 500 });
+    // 右侧 CLI 面板左边缘真实指针拖拽（含跨越 Markdown iframe）与双击重置
+    const cliResizeStart = await win.webContents.executeJavaScript(\`
+      (async () => {
+        window.clearRoot();
+        localStorage.setItem('oneai_tree_cli_pane_width', '420');
+        window.electronAPI.listDirectory = async (rootPath) => ({ ok: true, entries: [
+          { name: 'notes.md', fullPath: rootPath + '/notes.md', relPath: 'notes.md', isDir: false },
+        ] });
+        window.electronAPI.readPreviewFile = async (_, file) => ({ kind: 'text', path: file, size: 24, content: '# Markdown preview' });
+        window.drawTreeCliPane(false);
+        const waitFor = async (selector) => {
+          for (let i = 0; i < 50; i++) {
+            const element = document.querySelector(selector);
+            if (element) return element;
+            await new Promise(resolve => setTimeout(resolve, 20));
+          }
+          throw new Error('Missing CLI resize fixture: ' + selector);
+        };
+        (await waitFor('[data-tree-path="notes.md"] button[role="treeitem"]')).click();
+        const frame = await waitFor('iframe[data-markdown-preview]');
+        const handle = await waitFor('[data-cli-pane-resizer]');
+        const x = Math.round(handle.getBoundingClientRect().left + 2);
+        const y = Math.ceil(frame.getBoundingClientRect().top + 80);
+        if (document.elementFromPoint(x, y) !== handle || document.elementFromPoint(x - 120, y) !== frame) {
+          throw new Error('CLI resize fixture did not place the pointer over the handle and preview');
+        }
+        return { x, y };
+      })()
+    \`);
+    const cliResizeMouse = (type, dx, button, buttons, clickCount = 1) => win.webContents.debugger.sendCommand('Input.dispatchMouseEvent', {
+      type, x: cliResizeStart.x + dx, y: cliResizeStart.y, button, buttons, clickCount,
+    });
+    const cliPaneWidth = () => win.webContents.executeJavaScript("document.querySelector('[data-workspace-cli-pane]').getBoundingClientRect().width");
+    const initialCliWidth = await cliPaneWidth();
+    await cliResizeMouse('mousePressed', 0, 'left', 1);
+    await cliResizeMouse('mouseMoved', -100, 'none', 1);
+    const expandedCliWidth = await cliPaneWidth();
+    result.push({ name: 'right CLI divider widens smoothly across the Markdown iframe', ok: Math.abs(expandedCliWidth - (initialCliWidth + 100)) < 2 });
+    await cliResizeMouse('mouseReleased', -100, 'left', 0);
+    await cliResizeMouse('mouseMoved', -120, 'none', 0);
+    const cliPreviewReceivesInput = await win.webContents.executeJavaScript(
+      'document.elementFromPoint(' + (cliResizeStart.x - 120) + ', ' + cliResizeStart.y + ')?.matches("iframe[data-markdown-preview]")',
+    );
+    result.push({ name: 'releasing CLI divider restores Markdown preview input and persists width', ok: cliPreviewReceivesInput
+      && Math.abs(await cliPaneWidth() - 520) < 2
+      && await win.webContents.executeJavaScript("localStorage.getItem('oneai_tree_cli_pane_width')") === '520' });
+    await cliResizeMouse('mousePressed', -100, 'left', 1, 1);
+    await cliResizeMouse('mouseReleased', -100, 'left', 0, 1);
+    await cliResizeMouse('mousePressed', -100, 'left', 1, 2);
+    await cliResizeMouse('mouseReleased', -100, 'left', 0, 2);
+    result.push({ name: 'double-clicking the right CLI divider resets width to 420 px', ok: Math.abs(await cliPaneWidth() - 420) < 2 });
     const homeHeroCheck = await win.webContents.executeJavaScript(\`
       (async () => {
         window.drawHomeStart(false);

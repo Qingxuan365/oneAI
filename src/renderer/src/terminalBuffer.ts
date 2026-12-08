@@ -30,6 +30,9 @@ export interface LogicalLine {
   text: string;
   /** text 中每个 UTF-16 单元对应的终端单元格：1 起始的列、行号和占用列数（中文为 2） */
   cells: Array<{ x: number; y: number; w: number }>;
+  /** 1 起始的起止物理行号 */
+  startLine: number;
+  endLine: number;
 }
 
 /** 合并因终端宽度折行的物理行，并记录字符与单元格的对应关系，供链接识别按真实列号定位。 */
@@ -40,9 +43,11 @@ export function getLogicalLine(term: Terminal, bufferLineNumber: number): Logica
   while (start > 0 && buf.getLine(start)?.isWrapped) start--;
   let text = '';
   const cells: LogicalLine['cells'] = [];
+  let end = start;
   for (let y = start; ; y++) {
     const line = buf.getLine(y);
     if (!line || (y > start && !line.isWrapped)) break;
+    end = y;
     for (let x = 0; x < line.length; x++) {
       const cell = line.getCell(x, reusableCell);
       if (!cell || cell.getWidth() === 0) continue;
@@ -54,7 +59,7 @@ export function getLogicalLine(term: Terminal, bufferLineNumber: number): Logica
       }
     }
   }
-  return text ? { text, cells } : null;
+  return text ? { text, cells, startLine: start + 1, endLine: end + 1 } : null;
 }
 
 /** 把 text 中 [start, start+length) 的匹配换算为 xterm 链接范围（end 为闭区间）；匹配不在 bufferLineNumber 行上时返回 null。 */

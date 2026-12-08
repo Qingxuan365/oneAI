@@ -1,6 +1,6 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type { DefinitionRequest, DefinitionTarget } from '../shared/definitionRequest';
-import type { GitWorktreeActionResult, GitWorktreeCreateResult, GitWorktreeStats, TaskWorktree } from '../shared/types';
+import type { ActiveOpenFilePayload, GitWorktreeActionResult, GitWorktreeCreateResult, GitWorktreeStats, TaskWorktree } from '../shared/types';
 import type {
   CliInstallEvent,
   CreateProjectOptions,
@@ -139,6 +139,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
 
   setActiveSession: (id: string | null, cliId?: string | null) =>
     ipcRenderer.send('terminal:set-active', id, cliId),
+  setActiveOpenFile: (file: ActiveOpenFilePayload | null) =>
+    ipcRenderer.send('workspace:set-active-file', file),
 
   resolvePreviewPaths: (cwd: string, candidates: string[]) =>
     ipcRenderer.invoke('preview:resolve', cwd, candidates),
