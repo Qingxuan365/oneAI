@@ -6,13 +6,21 @@ import type {
   CliInstallBatchResult,
   CliInstallEvent,
   CliInstallOutcome,
+  CliInstallProbeReport,
   KnownCliInfo,
 } from '../shared/types';
 import { detectGitInstalled, detectInstalledClis, detectNodeInstalled, listKnownClis, refreshProcessPath } from './cli-detect';
 import { CLI_PREREQUISITES, planCliPrerequisites, type CliPrerequisiteId, type CliPrerequisitePlan } from '../shared/cliPrerequisites';
+import { chooseInstallSource } from '../shared/cliInstallSource';
+import { probeCliInstallSources } from './cli-install-network';
 import { t } from './i18n';
 
-const INSTALL_TIMEOUT_MS = 10 * 60 * 1000;
+/** 单次安装的硬上限：Codex 安装包约 188 MB，慢速网络下必须留足时间，不能按十分钟一刀切 */
+export const INSTALL_TIMEOUT_MS = 30 * 60 * 1000;
+/** 子进程连续这么久没有任何输出才判定卡死，避免误杀正在静默下载的官方脚本 */
+export const INSTALL_STALL_TIMEOUT_MS = 10 * 60 * 1000;
+/** 长时间没有输出时，每隔这么久在日志里报一次已用时，让用户知道还在装 */
+const INSTALL_HEARTBEAT_MS = 30 * 1000;
 
 /** 从已知 CLI 清单里按请求顺序筛选可自动安装的项，并去重；拒绝任何未登记的 id */
 export function selectInstallableClis(
@@ -66,35 +74,89 @@ export interface QueueItem {
   detect?: () => Promise<boolean>;
   /** CLI 项：本批要先装好的依赖；其中任何一项失败或取消，这个 CLI 直接跳过 */
   needs?: CliPrerequisiteId[];
+  /** CLI 项：实际执行的是官方脚本还是 npm 镜像，用于向前端说明 */
+  source?: 'official' | 'mirror';
 }
 
 /** 依赖排在最前，CLI 按所选顺序在后，并记下每个 CLI 依赖本批里的哪些项 */
 export function buildInstallQueue(
-  clis: ReadonlyArray<{ id: string; name: string; installer: { powershellCommand: string } }>,
+  clis: ReadonlyArray<{
+    id: string;
+    name: string;
+    installer: { powershellCommand: string };
+    source?: 'official' | 'mirror';
+  }>,
   plans: readonly CliPrerequisitePlan[],
   detectFor: (plan: CliPrerequisitePlan) => () => Promise<boolean>,
 ): QueueItem[] {
   const prerequisites = plans.map((plan): QueueItem => ({ id: plan.id, command: CLI_PREREQUISITES[plan.id].command, detect: detectFor(plan) }));
   const items = clis.map((cli): QueueItem => {
     const needs = plans.filter((plan) => plan.neededBy.includes(cli.name)).map((plan) => plan.id);
-    return { id: cli.id, command: cli.installer.powershellCommand, ...(needs.length > 0 ? { needs } : {}) };
+    return {
+      id: cli.id,
+      command: cli.installer.powershellCommand,
+      ...(needs.length > 0 ? { needs } : {}),
+      ...(cli.source ? { source: cli.source } : {}),
+    };
   });
   return [...prerequisites, ...items];
 }
 
 type RunResult = { ok: boolean; exitCode: number | null; error?: string };
 
+/** 按预检结果准备每个 CLI 的安装方式：官方脚本，或官方源不可达时的 npm 镜像 */
+export function prepareInstallClis(
+  clis: ReadonlyArray<KnownCliInfo & { installer: NonNullable<KnownCliInfo['installer']> }>,
+  report: CliInstallProbeReport | null,
+): Array<{
+  id: string;
+  name: string;
+  source: 'official' | 'mirror';
+  installer: { powershellCommand: string; requiresGit?: boolean; requiresNode?: boolean; minNodeVersion?: string };
+}> {
+  const probes = new Map((report?.probes ?? []).map((probe) => [probe.cliId, probe]));
+  return clis.map((cli) => {
+    const choice = chooseInstallSource(cli.installer, probes.get(cli.id));
+    return {
+      id: cli.id,
+      name: cli.name,
+      source: choice.source,
+      installer: {
+        powershellCommand: choice.command,
+        ...(cli.installer.requiresGit ? { requiresGit: true } : {}),
+        ...(choice.requiresNode ? { requiresNode: true } : {}),
+        ...(cli.installer.minNodeVersion ? { minNodeVersion: cli.installer.minNodeVersion } : {}),
+      },
+    };
+  });
+}
+
+async function readEnvironmentInfo(): Promise<CliEnvironmentInfo> {
+  const [hasGit, node] = await Promise.all([detectGitInstalled(), detectNodeInstalled()]);
+  return {
+    hasGit,
+    hasNode: node.hasNode,
+    ...(node.nodeVersion ? { nodeVersion: node.nodeVersion } : {}),
+    platform: process.platform,
+  };
+}
+
 /** 可替换的外部操作，便于测试安装队列而不真的执行命令 */
 export interface CliInstallerDeps {
   runCommand?: (cliId: string, command: string) => Promise<RunResult>;
   detectInstalledIds: (refreshPath: boolean) => Promise<Set<string>>;
   refreshPath: () => Promise<void>;
+  /** 安装前网络预检：官方源与 npm 镜像是否可达 */
+  probe?: (clis: ReadonlyArray<Pick<KnownCliInfo, 'id' | 'installer'>>) => Promise<CliInstallProbeReport>;
+  environment?: () => Promise<CliEnvironmentInfo>;
 }
 
 const defaultDeps: CliInstallerDeps = {
   detectInstalledIds: async (refreshPath) =>
     new Set((await detectInstalledClis([], refreshPath ? { refreshPath: true } : undefined)).map((item) => item.id)),
   refreshPath: async () => { await refreshProcessPath(); },
+  probe: async (clis) => probeCliInstallSources(clis, { force: true }),
+  environment: readEnvironmentInfo,
 };
 
 export class CliInstallerService {
@@ -122,14 +184,8 @@ export class CliInstallerService {
     return true;
   }
 
-  public async getEnvironmentInfo(): Promise<CliEnvironmentInfo> {
-    const [hasGit, node] = await Promise.all([detectGitInstalled(), detectNodeInstalled()]);
-    return {
-      hasGit,
-      hasNode: node.hasNode,
-      ...(node.nodeVersion ? { nodeVersion: node.nodeVersion } : {}),
-      platform: process.platform,
-    };
+  public getEnvironmentInfo(): Promise<CliEnvironmentInfo> {
+    return readEnvironmentInfo();
   }
 
   public async installBatch(cliIds: unknown): Promise<CliInstallBatchResult> {
@@ -142,17 +198,23 @@ export class CliInstallerService {
     // 所选 CLI 依赖的 Git / Node.js 缺少或版本过低时，先用 winget 装好再装 CLI；先刷新 PATH，避免把外部刚装好的依赖再装一遍
     // 检测环境需要几次 await，先占住队列，防止期间再次点击重复开始
     this.running = true;
+    const environment = this.deps.environment ?? readEnvironmentInfo;
+    // 先按官方源准备；若官方源不可达且 npm 镜像可达，再换成镜像命令（并要求 Node.js）
+    let prepared = prepareInstallClis(queue, null);
     let plans: CliPrerequisitePlan[];
     try {
       await this.deps.refreshPath();
-      plans = planCliPrerequisites(queue, await this.getEnvironmentInfo());
+      // 真正开始前重新探测（忽略缓存），用户刚开好代理时仍然走官方脚本
+      const report = (await this.deps.probe?.(queue).catch(() => null)) ?? null;
+      prepared = prepareInstallClis(queue, report);
+      plans = planCliPrerequisites(prepared, await environment());
     } catch {
       plans = [];
     }
     // 装完后按同样的规则重新判断：Node.js 不只要装上，版本也要满足所选 CLI
     const detectFor = (plan: CliPrerequisitePlan) => async () =>
-      !planCliPrerequisites(queue, await this.getEnvironmentInfo()).some((next) => next.id === plan.id);
-    return this.runQueue(buildInstallQueue(queue, plans, detectFor), { skipInstalled: true });
+      !planCliPrerequisites(prepared, await environment()).some((next) => next.id === plan.id);
+    return this.runQueue(buildInstallQueue(prepared, plans, detectFor), { skipInstalled: true });
   }
 
   private checkCanRun(): CliInstallBatchResult | null {
@@ -200,8 +262,12 @@ export class CliInstallerService {
           continue;
         }
 
+        if (cli.source) this.emit({ type: 'source', cliId: cli.id, source: cli.source });
         this.emit({ type: 'status', cliId: cli.id, status: 'installing' });
         this.emit({ type: 'log', cliId: cli.id, chunk: `> ${cli.command}\n` });
+        if (cli.source === 'mirror') {
+          this.emit({ type: 'log', cliId: cli.id, chunk: `${t('官方安装源不可达，已改用 npm 镜像（npmmirror）。')}\n` });
+        }
 
         const outcome = this.deps.runCommand
           ? await this.deps.runCommand(cli.id, cli.command)
@@ -259,10 +325,14 @@ export class CliInstallerService {
 
       let settled = false;
       let timedOut = false;
+      let lastOutputAt = Date.now();
+      const startedAt = Date.now();
       const finish = (value: RunResult) => {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
+        clearInterval(stallTimer);
+        clearInterval(heartbeat);
         if (this.activeChild === child) this.activeChild = null;
         resolve(value);
       };
@@ -284,9 +354,35 @@ export class CliInstallerService {
         finish({ ok: false, exitCode: null, error: t('安装超时，请检查网络连接或代理设置后重试。') });
       }, INSTALL_TIMEOUT_MS);
 
+      // 官方脚本下载大包时本就不输出进度，所以只按「连续多久没有输出」判断卡死，不按总时长误杀
+      const stallTimer = setInterval(() => {
+        if (settled) return;
+        const silentMs = Date.now() - lastOutputAt;
+        if (silentMs < INSTALL_STALL_TIMEOUT_MS) return;
+        timedOut = true;
+        killChildTree(child);
+        finish({
+          ok: false,
+          exitCode: null,
+          error: t('安装已连续 {minutes} 分钟没有输出，已停止。请检查网络或代理设置后重试。', {
+            minutes: Math.round(silentMs / 60000),
+          }),
+        });
+      }, 15 * 1000);
+
+      // 静默期间定时报一次已用时，让用户知道仍在安装而不是卡死
+      const heartbeat = setInterval(() => {
+        if (settled) return;
+        if (Date.now() - lastOutputAt < 60 * 1000) return;
+        const minutes = Math.max(1, Math.round((Date.now() - startedAt) / 60000));
+        this.emit({ type: 'log', cliId, chunk: `\n${t('已用时 {minutes} 分钟，仍在安装…', { minutes })}\n` });
+      }, INSTALL_HEARTBEAT_MS);
+
       const handleChunk = (buf: Buffer) => {
         const cleaned = cleanInstallLogChunk(buf.toString('utf8'));
-        if (cleaned) this.emit({ type: 'log', cliId, chunk: cleaned });
+        if (!cleaned) return;
+        lastOutputAt = Date.now();
+        this.emit({ type: 'log', cliId, chunk: cleaned });
       };
 
       child.stdout?.on('data', handleChunk);
@@ -315,6 +411,11 @@ export const cliInstallerService = new CliInstallerService();
 export function setupCliInstaller(getWindow: () => BrowserWindow | null): void {
   cliInstallerService.setWindowGetter(getWindow);
   ipcMain.handle('cli:env-info', () => cliInstallerService.getEnvironmentInfo());
+  ipcMain.handle('cli:probe-install', async (_event, cliIds: unknown): Promise<CliInstallProbeReport> => {
+    const clis = selectInstallableClis(cliIds);
+    if (clis.length === 0) return { checkedAt: Date.now(), probes: [] };
+    return probeCliInstallSources(clis);
+  });
   ipcMain.handle('cli:install', (_event, cliIds: unknown) => cliInstallerService.installBatch(cliIds));
   ipcMain.handle('cli:install-cancel', () => cliInstallerService.cancel());
 }

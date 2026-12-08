@@ -66,7 +66,8 @@ d:/GitHub/OneAI/
 │   │   ├── account-credentials.ts # 多账号凭据隔离：按 CLI 登记让凭据落在账号目录（Codex 写 cli_auth_credentials_store = "file"、Claude 设 ANTHROPIC_CONFIG_DIR），不覆盖用户设置、不登出已有登录；新增 CLI 只加一项登记
 │   │   ├── account-login.ts   # 多账号：调用 CLI 自带状态命令判断登录状态（Kimi Code 只检查凭据文件是否存在）
 │   │   ├── cli-detect.ts      # 按 PATH 检测已知 CLI（清单取自 known-clis.json）与用户自定义 CLI 是否已安装，支持刷新 Windows 注册表 PATH 与检测 Git
-│   │   ├── cli-installer.ts   # 按队列串行执行已知推荐 CLI 的官方 Windows PowerShell 安装脚本（缺少的 Git / Node.js 先用 winget 排在队首安装）、推送实时日志、支持中止并在装完刷新 PATH
+│   │   ├── cli-install-network.ts # 安装前网络预检：并发探测官方下载地址与 npm 镜像（HEAD，6 秒超时，2 分钟缓存）
+│   │   ├── cli-installer.ts   # 按队列串行执行已知推荐 CLI 的官方 Windows PowerShell 安装脚本（缺少的 Git / Node.js 先用 winget 排在队首安装）、推送实时日志、支持中止并在装完刷新 PATH；开始前预检官方下载域名，不可达时改用 npm 镜像，超时按总时长与连续无输出分别判断
 │   │   ├── known-clis.json    # 已知 AI 编程 CLI 清单（id / 名称 / 命令 / 可选 installer 元数据），新增支持的 CLI 只改这里
 │   │   ├── i18n.ts            # 主进程文案翻译（t()），语言由渲染进程通过 IPC 同步
 │   │   ├── file-preview.ts    # 文件预览入口：按类型分派（文本、图片、音视频、PDF、Excel、PPT、Word、压缩包），各类型大小上限、Markdown / TXT 带原文冲突检查的保存、「用默认程序打开」（只放行数据文件），限制在任务 cwd 内（及粘贴/拖入图片白名单）
@@ -102,6 +103,7 @@ d:/GitHub/OneAI/
 │   │   ├── i18n.ts            # 语言类型、系统语言判断与 translate()
 │   │   ├── external-apps.ts   # 预览不了的文件推荐用哪类软件打开，同时是「用默认程序打开」的数据文件白名单
 │   │   ├── cliPrerequisites.ts # 安装 CLI 前缺少的 Git / Node.js（含版本过低）判断与 winget 安装命令，主进程排队与安装窗口提示共用
+│   │   ├── cliInstallSource.ts # 安装源选择：官方脚本与 npm 镜像的探测地址、安装命令与切换规则（纯函数）
 │   │   ├── en.ts              # 英文对照表
 │   │   └── zh-TW.ts           # 繁体中文对照表
 │   └── renderer/              # React 前端渲染进程

@@ -13,6 +13,8 @@ import type {
   CliInstallEvent,
   CliInstallOutcome,
   CliInstallPhase,
+  CliInstallProbe,
+  CliInstallProbeReport,
   CliUpdateCheckResult,
   CliUpdateInfo,
   CliInstallerMeta,
@@ -74,6 +76,8 @@ export type {
   CliInstallEvent,
   CliInstallOutcome,
   CliInstallPhase,
+  CliInstallProbe,
+  CliInstallProbeReport,
   CliUpdateCheckResult,
   CliUpdateInfo,
   CliInstallerMeta,
@@ -301,6 +305,8 @@ export interface ElectronTerminalAPI {
   listKnownClis?: () => Promise<KnownCliInfo[]>;
   /** 读取安装前环境信息（例如本机是否已有 Git） */
   getCliEnvInfo?: () => Promise<CliEnvironmentInfo>;
+  /** 安装前网络预检：官方安装源与 npm 镜像是否可达；结果只用于提示与选择安装方式 */
+  probeCliInstall?: (cliIds: string[]) => Promise<CliInstallProbeReport>;
   /** 按队列串行执行选中 CLI 的官方安装脚本 */
   installClis?: (cliIds: string[]) => Promise<CliInstallBatchResult>;
   checkCliUpdates?: (mode?: boolean | 'installed') => Promise<CliUpdateCheckResult>;

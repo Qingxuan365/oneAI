@@ -648,6 +648,28 @@ export interface CliInstallerMeta {
   requiresGit?: boolean;
   requiresNode?: boolean;
   minNodeVersion?: string;
+  /** 预检用的官方下载地址；缺省从 powershellCommand 里的 https 地址推导 */
+  probeUrl?: string;
+  /** 官方源不可达时改用的 npm 镜像包名；只登记官方确实发布平台包的 CLI */
+  npmMirrorPackage?: string;
+}
+
+/** 安装前网络预检：官方安装源与 npm 镜像是否可达 */
+export interface CliInstallProbe {
+  cliId: string;
+  /** 官方安装源地址（用于提示具体域名） */
+  url: string;
+  host: string;
+  official: boolean;
+  /** npm 镜像是否可达；未登记镜像包时为 null */
+  mirror: boolean | null;
+  /** 官方源探测失败时的原始错误，仅用于日志与排查 */
+  error?: string;
+}
+
+export interface CliInstallProbeReport {
+  checkedAt: number;
+  probes: CliInstallProbe[];
 }
 
 /** 已安装 CLI 的更新方式：最新版本查官方版本地址（versionUrl，返回 { version } JSON 或纯文本版本号）或 npm 官方源，更新时在新终端执行 command（CLI 自带更新命令或重跑官方安装脚本） */
@@ -697,6 +719,7 @@ export interface CliInstallOutcome {
 export type CliInstallEvent =
   | { type: 'status'; cliId: string; status: CliInstallPhase; error?: string; detectedAfterInstall?: boolean }
   | { type: 'log'; cliId: string; chunk: string }
+  | { type: 'source'; cliId: string; source: 'official' | 'mirror' }
   | { type: 'complete'; results: Record<string, CliInstallOutcome>; installedIds: string[] };
 
 export interface CliInstallBatchResult {

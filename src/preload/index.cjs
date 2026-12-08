@@ -60,6 +60,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   detectClis: (custom, refreshPath) => ipcRenderer.invoke('cli:detect', custom, refreshPath),
   listKnownClis: () => ipcRenderer.invoke('cli:known'),
   getCliEnvInfo: () => ipcRenderer.invoke('cli:env-info'),
+  probeCliInstall: (cliIds) => ipcRenderer.invoke('cli:probe-install', cliIds),
   installClis: (cliIds) => ipcRenderer.invoke('cli:install', cliIds),
   checkCliUpdates: (mode) => ipcRenderer.invoke('cli:check-updates', mode),
   cancelCliInstall: () => ipcRenderer.invoke('cli:install-cancel'),

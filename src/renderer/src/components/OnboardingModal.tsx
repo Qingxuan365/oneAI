@@ -21,7 +21,8 @@ import {
 import { LANGUAGES, Language, t } from '../i18n';
 import { FEATURED_CLI_IDS, isFeaturedCli, sortClisAlphabetically } from '../clis';
 import { planCliPrerequisites } from '../../../shared/cliPrerequisites';
-import type { CliEnvironmentInfo, CliInstallPhase, CliUpdateInfo, KnownCliInfo } from '../types';
+import { npmMirrorCommandOf } from '../../../shared/cliInstallSource';
+import type { CliEnvironmentInfo, CliInstallPhase, CliInstallProbe, CliUpdateInfo, KnownCliInfo } from '../types';
 import { AppLogo } from './AppLogo';
 import { BrandIcon } from './BrandIcon';
 import { Modal } from './Modal';
@@ -106,6 +107,8 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
   const [installLog, setInstallLog] = useState('');
   const [logExpanded, setLogExpanded] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [probes, setProbes] = useState<Record<string, CliInstallProbe>>({});
+  const [installSources, setInstallSources] = useState<Record<string, 'official' | 'mirror'>>({});
   const logRef = useRef<HTMLPreElement>(null);
 
   // 打开弹窗且检测完成后检查已安装 CLI 的新版本（主进程缓存 12 小时）；「检查更新」按钮绕过缓存手动检查
@@ -129,6 +132,8 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
     setSessionBatchIds([]);
     setInstallLog('');
     setLogExpanded(false);
+    setProbes({});
+    setInstallSources({});
   }, [isOpen, mode]);
 
   useEffect(() => {
@@ -189,6 +194,8 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
           const combined = prev + event.chunk;
           return combined.length > MAX_LOG_CHARS ? combined.slice(-MAX_LOG_CHARS) : combined;
         });
+      } else if (event.type === 'source') {
+        setInstallSources((prev) => ({ ...prev, [event.cliId]: event.source }));
       }
     });
     return () => unsub?.();
@@ -259,6 +266,25 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
   useEffect(() => {
     setSelectedIds((prev) => prev.filter((id) => selectableIds.includes(id)));
   }, [selectableIds]);
+
+  // 预检下载源：官方源不可达时，卡片上提示会不会改用 npm 镜像（主进程缓存 2 分钟，真正开始安装前会重新探测）
+  useEffect(() => {
+    if (!isOpen || step !== 2 || !window.electronAPI?.probeCliInstall) return;
+    const ids = installableClis.filter((cli) => !detectedIdSet.has(cli.id)).map((cli) => cli.id);
+    if (ids.length === 0) return;
+    let active = true;
+    window.electronAPI.probeCliInstall(ids)
+      .then((report) => {
+        if (!active || !Array.isArray(report?.probes)) return;
+        setProbes((prev) => {
+          const next = { ...prev };
+          for (const probe of report.probes) next[probe.cliId] = probe;
+          return next;
+        });
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, [isOpen, step, installableClis, detectedIdSet]);
 
   const toggleSelect = (id: string) => {
     if (isInstalling || detectedIdSet.has(id) || installStatuses[id] === 'done') return;
@@ -658,6 +684,20 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                   const disabled = isInstalling || isDone;
                   const errMsg = installErrors[cli.id];
                   const warnMsg = installWarnings[cli.id];
+                  const probe = probes[cli.id];
+                  // 官方源不可达且镜像可达时，卡片直接展示真正会执行的镜像命令，复制按钮也复制它
+                  const useMirror = Boolean(probe && !probe.official && probe.mirror === true && cli.installer.npmMirrorPackage);
+                  const effectiveCommand = useMirror && cli.installer.npmMirrorPackage
+                    ? npmMirrorCommandOf(cli.installer.npmMirrorPackage)
+                    : cli.installer.powershellCommand;
+                  const networkHint = isDone ? null
+                    : probe && !probe.official
+                      ? (useMirror
+                          ? { text: t('官方源 {host} 不可达，安装时改用 npm 镜像。', { host: probe.host }), tone: 'accent' as const }
+                          : { text: t('官方源 {host} 不可达，安装可能失败；建议先开启代理或稍后重试。', { host: probe.host }), tone: 'warning' as const })
+                      : installSources[cli.id] === 'mirror'
+                        ? { text: t('本次安装已改用 npm 镜像。'), tone: 'accent' as const }
+                        : null;
 
                   return (
                     <div
@@ -752,7 +792,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                           )}
                           <button
                             type="button"
-                            onClick={() => void handleCopyCommand(cli.id, cli.installer.powershellCommand)}
+                            onClick={() => void handleCopyCommand(cli.id, effectiveCommand)}
                             className="icon-btn"
                             title={t('复制安装命令')}
                             aria-label={t('复制 {name} 安装命令', { name: cli.name })}
@@ -772,9 +812,18 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                       </div>
 
                       <div className="mt-1.5 pl-6">
-                        <code className="block truncate rounded bg-canvas/80 px-2 py-1 font-mono text-2xs text-fg-faint select-text" title={cli.installer.powershellCommand}>
-                          {cli.installer.powershellCommand}
+                        <code className="block truncate rounded bg-canvas/80 px-2 py-1 font-mono text-2xs text-fg-faint select-text" title={effectiveCommand}>
+                          {effectiveCommand}
                         </code>
+                        {networkHint && (
+                          <p
+                            data-cli-network={cli.id}
+                            data-network-tone={networkHint.tone}
+                            className={`mt-1 break-words text-xs ${networkHint.tone === 'accent' ? 'text-accent' : 'text-warning'}`}
+                          >
+                            {networkHint.text}
+                          </p>
+                        )}
                         {errMsg && (
                           <p className="mt-1 break-words text-xs text-danger">{errMsg}</p>
                         )}

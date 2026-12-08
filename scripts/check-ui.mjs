@@ -70,6 +70,7 @@ await build({
       listKnownClis: async () => window.knownClisMock ?? [],
       getCliEnvInfo: async () => window.cliEnvFixture,
       installClis: async (ids) => window.cliInstallHandler(ids),
+      probeCliInstall: async (ids) => (window.cliProbeHandler ? window.cliProbeHandler(ids) : { checkedAt: 0, probes: ids.map((cliId) => ({ cliId, url: 'https://' + cliId + '.test/i.ps1', host: cliId + '.test', official: true, mirror: null })) }),
       checkCliUpdates: async () => window.cliUpdatesFixture ?? { ok: true, updates: [], checkedAt: 0 },
       cancelCliInstall: async () => { window.events.push('cli-install-cancel'); return true; },
       onCliInstallEvent: (cb) => { window.cliInstallListeners.add(cb); return () => window.cliInstallListeners.delete(cb); },
@@ -2099,6 +2100,16 @@ app.whenReady().then(async () => {
       dialog().querySelector('#cli-install-check-kimi').click(); await tick();
       dialog().querySelector('[data-cli-install-start]').click(); await tick();
       check('early install rejection marks queued items as error instead of hanging in queued', dialog().querySelector('[data-installable-cli="kimi"]')?.getAttribute('data-install-status') === 'error' && dialog().querySelector('[data-installable-cli="kimi"]')?.textContent.includes('Unsupported platform'));
+
+      // 预检：官方源不可达时，有 npm 镜像包的提示改用镜像，没有镜像包的提示可能失败
+      window.cliProbeHandler = (ids) => ({ checkedAt: 9, probes: ids.map((cliId) => ({ cliId, url: 'https://' + cliId + '.test/i.ps1', host: cliId + '.test', official: cliId !== 'opencode' && cliId !== 'kimi', mirror: cliId === 'opencode' ? true : null })) });
+      window.drawOnboarding([{ id: 'codex', name: 'Codex', icon: 'codex' }, { id: 'claude', name: 'Claude Code', icon: 'claude' }], { mode: 'install', initialLanguage: 'zh-CN', resetKey: 'install-probe' }); await tick();
+      window.cliProbeHandler = undefined;
+      const probeHint = (id) => dialog().querySelector('[data-cli-network="' + id + '"]');
+      check('preflight tells users an unreachable official host will use the npm mirror', probeHint('opencode')?.getAttribute('data-network-tone') === 'accent' && probeHint('opencode')?.textContent.includes('opencode.test') && probeHint('opencode')?.textContent.includes('npm 镜像'));
+      check('preflight warns when the official host is unreachable and no mirror package is registered', probeHint('kimi')?.getAttribute('data-network-tone') === 'warning' && probeHint('kimi')?.textContent.includes('kimi.test') && probeHint('kimi')?.textContent.includes('可能失败'));
+      check('mirror fallback shows and copies the npm mirror command instead of the official one', dialog().querySelector('[data-installable-cli="opencode"]')?.textContent.includes('--registry=https://registry.npmmirror.com'));
+      check('reachable official hosts show no network hint', !probeHint('agy') && !probeHint('grok'));
 
       // 旧版本 Node.js（20.18.0）满足不限版本的 OpenCode，不出现升级提示
       window.cliEnvFixture = { hasGit: true, hasNode: true, nodeVersion: '20.18.0', platform: 'win32' };

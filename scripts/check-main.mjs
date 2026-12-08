@@ -166,7 +166,9 @@ try {
         import { advanceShortestAngle, buildArcPath, buildRoundedSectorPath, computeLaserSegment, computeRadialWheelGeometry, resolveCliBrandRgb } from './src/renderer/src/radialPalette';
         import { buildReleaseUrl, canUseAutoUpdater, compareSemver, extractVersionFromReleaseUrl, normalizeReleaseNotes, selectLocalizedReleaseNotes } from './src/main/updater';
         import { detectInstalledClis, isNodeVersionAtLeast, listKnownClis, mergePathStrings, parseNodeVersion } from './src/main/cli-detect';
-        import { buildInstallQueue, cleanInstallLogChunk, CliInstallerService, selectInstallableClis } from './src/main/cli-installer';
+        import { buildInstallQueue, cleanInstallLogChunk, CliInstallerService, INSTALL_STALL_TIMEOUT_MS, INSTALL_TIMEOUT_MS, prepareInstallClis, selectInstallableClis } from './src/main/cli-installer';
+        import { chooseInstallSource, hostOfUrl, npmMirrorCommandOf, npmMirrorUrlOf, officialProbeUrlOf } from './src/shared/cliInstallSource';
+        import { probeCliInstallSources } from './src/main/cli-install-network';
         import { checkCliUpdates, compareVersions, latestSourceOf, LATEST_CACHE_TTL_MS, parseCliVersion, parseLatestVersion } from './src/main/cli-updates';
         import { CLI_PREREQUISITES, planCliPrerequisites } from './src/shared/cliPrerequisites';
         import { buildHandoffFilePath, buildHandoffNotePrompt, buildHandoffPrompt, buildHandoffTaskTitle, buildReviewPrompt, buildReviewTaskTitle, firstSessionPrompt, formatSessionPrompts, handoffNoteBlocker, reviewGitContext } from './src/renderer/src/reviewPrompt';
@@ -2525,6 +2527,112 @@ try {
           for (const prereq of Object.values(CLI_PREREQUISITES)) {
             assert.equal(prereq.command, 'winget install --id ' + prereq.wingetId + ' -e --source winget --silent --accept-package-agreements --accept-source-agreements');
           }
+        });
+
+        test('install source probes the official host and falls back to the npm mirror only when needed', async () => {
+          // 官方地址优先取登记值，否则取安装命令里的第一个 https 地址
+          assert.equal(officialProbeUrlOf({ powershellCommand: 'irm https://a.test/x.ps1 | iex' }), 'https://a.test/x.ps1');
+          assert.equal(officialProbeUrlOf({ powershellCommand: 'npm install -g p', probeUrl: 'https://b.test/p/latest' }), 'https://b.test/p/latest');
+          assert.equal(officialProbeUrlOf({ powershellCommand: 'npm install -g p' }), null);
+          assert.equal(hostOfUrl('https://a.test/x.ps1'), 'a.test');
+          assert.equal(hostOfUrl('not a url'), 'not a url');
+          assert.equal(npmMirrorUrlOf('@openai/codex'), 'https://registry.npmmirror.com/@openai%2Fcodex/latest');
+          assert.equal(
+            npmMirrorCommandOf('@openai/codex'),
+            'npm install -g @openai/codex --registry=https://registry.npmmirror.com --no-fund --no-audit',
+          );
+
+          const codexInstaller = { powershellCommand: 'irm https://chatgpt.com/codex/install.ps1', npmMirrorPackage: '@openai/codex' };
+          const probe = (official, mirror) => ({ cliId: 'codex', url: 'https://chatgpt.com/codex/install.ps1', host: 'chatgpt.com', official, mirror });
+          // 官方可达、未登记镜像包、镜像也不可达时都保持官方脚本
+          assert.equal(chooseInstallSource(codexInstaller, undefined).source, 'official');
+          assert.equal(chooseInstallSource(codexInstaller, probe(true, true)).source, 'official');
+          assert.equal(chooseInstallSource(codexInstaller, probe(false, false)).source, 'official');
+          assert.equal(chooseInstallSource({ powershellCommand: 'irm https://k.test' }, probe(false, true)).source, 'official');
+          // 只有官方不可达 + 镜像可达才切换，并要求 Node.js
+          assert.deepEqual(chooseInstallSource(codexInstaller, probe(false, true)), {
+            source: 'mirror',
+            command: npmMirrorCommandOf('@openai/codex'),
+            requiresNode: true,
+          });
+
+          const known = [
+            { id: 'codex', name: 'Codex', command: 'codex', installer: codexInstaller },
+            { id: 'kimi', name: 'Kimi Code', command: 'kimi', installer: { powershellCommand: 'irm https://code.kimi.com/i.ps1' } },
+          ];
+          const prepared = prepareInstallClis(known, { checkedAt: 1, probes: [probe(false, true)] });
+          assert.deepEqual(prepared.map((cli) => [cli.id, cli.source]), [['codex', 'mirror'], ['kimi', 'official']]);
+          assert.equal(prepared[0].installer.requiresNode, true);
+          assert.equal(prepared[1].installer.requiresNode, undefined);
+          // 没有预检报告时保持官方安装，不因为网络抖动误装 Node.js
+          assert.deepEqual(prepareInstallClis(known, null).map((cli) => cli.source), ['official', 'official']);
+
+          // 登记清单必须能预检，镜像包只登记官方确实发布的三个
+          const installers = listKnownClis().filter((cli) => cli.installer);
+          for (const cli of installers) assert.ok(cli.installer!.probeUrl?.startsWith('https://'), cli.id + ' has a probe URL');
+          assert.deepEqual(
+            installers.filter((cli) => cli.installer!.npmMirrorPackage).map((cli) => cli.id).sort(),
+            ['claude', 'codex', 'opencode'],
+          );
+
+          // 网络不可用时探测返回不可达而不是抛错（测试环境的 net.fetch 会直接失败）
+          const report = await probeCliInstallSources([{ id: 'codex', installer: codexInstaller }]);
+          assert.equal(report.probes.length, 1);
+          assert.equal(report.probes[0].official, false);
+          assert.equal(report.probes[0].mirror, false);
+          assert.ok(report.probes[0].error);
+        });
+
+        test('installBatch uses the npm mirror with Node.js when the official source is down, and official scripts otherwise', async () => {
+          const runInstall = async (probeResult) => {
+            const ran = [];
+            const events = [];
+            let nodeInstalled = false;
+            const service = new CliInstallerService({
+              runCommand: async (id, command) => {
+                ran.push([id, command]);
+                if (id === 'node') nodeInstalled = true;
+                return { ok: true, exitCode: 0 };
+              },
+              detectInstalledIds: async () => new Set(ran.filter(([id]) => id !== 'node').map(([id]) => id)),
+              refreshPath: async () => {},
+              environment: async () => ({
+                hasGit: true,
+                hasNode: nodeInstalled,
+                ...(nodeInstalled ? { nodeVersion: '22.19.0' } : {}),
+                platform: 'win32',
+              }),
+              probe: async () => ({ checkedAt: 1, probes: probeResult }),
+            });
+            service.setWindowGetter(() => ({ isDestroyed: () => false, webContents: { send: (_channel, event) => events.push(event) } }));
+            const result = await service.installBatch(['codex']);
+            return { ran, events, result };
+          };
+
+          // 官方源不可达：先装 Node.js，再用镜像安装 Codex，并向前端说明安装方式
+          const mirrored = await runInstall([
+            { cliId: 'codex', url: 'https://chatgpt.com/codex/install.ps1', host: 'chatgpt.com', official: false, mirror: true },
+          ]);
+          assert.equal(mirrored.result.ok, true);
+          assert.deepEqual(mirrored.ran.map(([id]) => id), ['node', 'codex']);
+          assert.match(mirrored.ran[1][1], /registry\\.npmmirror\\.com/);
+          assert.ok(mirrored.events.some((event) => event.type === 'source' && event.cliId === 'codex' && event.source === 'mirror'));
+          assert.ok(mirrored.events.some((event) => event.type === 'log' && /npm 镜像/.test(event.chunk)));
+
+          // 官方源可达：保持官方脚本，不额外安装 Node.js
+          const official = await runInstall([
+            { cliId: 'codex', url: 'https://chatgpt.com/codex/install.ps1', host: 'chatgpt.com', official: true, mirror: true },
+          ]);
+          assert.deepEqual(official.ran.map(([id]) => id), ['codex']);
+          assert.match(official.ran[0][1], /chatgpt\\.com/);
+          assert.ok(official.events.some((event) => event.type === 'source' && event.source === 'official'));
+        });
+
+        test('install timeouts allow slow large downloads while still detecting a stalled installer', () => {
+          // Codex 安装包约 188 MB：十分钟一刀切会误杀，改为总时长 30 分钟 + 连续无输出 10 分钟
+          assert.equal(INSTALL_TIMEOUT_MS, 30 * 60 * 1000);
+          assert.equal(INSTALL_STALL_TIMEOUT_MS, 10 * 60 * 1000);
+          assert.ok(INSTALL_STALL_TIMEOUT_MS < INSTALL_TIMEOUT_MS);
         });
 
         test('install queue skips CLIs whose prerequisite failed while unrelated CLIs keep installing', async () => {

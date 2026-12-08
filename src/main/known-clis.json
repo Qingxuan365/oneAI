@@ -7,7 +7,8 @@
       "featuredOrder": 5,
       "powershellCommand": "irm https://code.kimi.com/kimi-code/install.ps1 | iex",
       "docsUrl": "https://code.kimi.com",
-      "requiresGit": true
+      "requiresGit": true,
+      "probeUrl": "https://code.kimi.com/kimi-code/install.ps1"
     },
     "update": { "versionUrl": "https://code.kimi.com/kimi-code/latest", "command": "irm https://code.kimi.com/kimi-code/install.ps1 | iex" }
   },
@@ -18,7 +19,9 @@
     "installer": {
       "featuredOrder": 2,
       "powershellCommand": "irm https://chatgpt.com/codex/install.ps1 | iex",
-      "docsUrl": "https://developers.openai.com/codex/cli"
+      "docsUrl": "https://developers.openai.com/codex/cli",
+      "probeUrl": "https://chatgpt.com/codex/install.ps1",
+      "npmMirrorPackage": "@openai/codex"
     },
     "update": { "npmPackage": "@openai/codex", "command": "codex update" }
   },
@@ -30,7 +33,9 @@
       "featuredOrder": 1,
       "powershellCommand": "irm https://claude.ai/install.ps1 | iex",
       "docsUrl": "https://code.claude.com/docs/en/overview",
-      "requiresGit": true
+      "requiresGit": true,
+      "probeUrl": "https://claude.ai/install.ps1",
+      "npmMirrorPackage": "@anthropic-ai/claude-code"
     },
     "update": { "npmPackage": "@anthropic-ai/claude-code", "command": "claude update" }
   },
@@ -42,7 +47,9 @@
       "featuredOrder": 6,
       "powershellCommand": "npm install -g @opencode/cli@latest",
       "docsUrl": "https://opencode.ai/docs",
-      "requiresNode": true
+      "requiresNode": true,
+      "probeUrl": "https://registry.npmjs.org/@opencode%2Fcli/latest",
+      "npmMirrorPackage": "@opencode/cli"
     },
     "update": { "npmPackage": "@opencode/cli", "command": "opencode upgrade" }
   },
@@ -53,7 +60,8 @@
     "installer": {
       "featuredOrder": 7,
       "powershellCommand": "irm https://x.ai/cli/install.ps1 | iex",
-      "docsUrl": "https://docs.x.ai/overview"
+      "docsUrl": "https://docs.x.ai/overview",
+      "probeUrl": "https://x.ai/cli/install.ps1"
     },
     "update": { "versionUrl": "https://x.ai/cli/stable", "command": "irm https://x.ai/cli/install.ps1 | iex" }
   },
@@ -64,7 +72,8 @@
     "installer": {
       "featuredOrder": 3,
       "powershellCommand": "irm https://antigravity.google/cli/install.ps1 | iex",
-      "docsUrl": "https://antigravity.google/docs/getting-started"
+      "docsUrl": "https://antigravity.google/docs/getting-started",
+      "probeUrl": "https://antigravity.google/cli/install.ps1"
     },
     "update": { "versionUrl": "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/{platform}.json", "command": "agy update" }
   }
