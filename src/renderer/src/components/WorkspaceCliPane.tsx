@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from 'react';
-import { AlertTriangle, ChevronDown, FileCode2, PanelRightClose, PanelRightOpen, Paperclip, SendHorizontal, TerminalSquare } from 'lucide-react';
+import { AlertTriangle, ChevronDown, FileCode2, History, PanelRightClose, PanelRightOpen, Paperclip, SendHorizontal, TerminalSquare } from 'lucide-react';
 import type { ActiveOpenFilePayload, CliDef, TaskSession } from '../types';
 import { BrandIcon } from './BrandIcon';
 import { TASK_STATUS_META } from '../taskStatus';
@@ -12,6 +12,7 @@ interface WorkspaceCliPaneProps {
   /** 三栏视图下右侧 CLI 面板是否收缩为侧边窄条 */
   collapsed: boolean;
   onToggleCollapse: () => void;
+  onOpenProjectHistory?: () => void;
   activeTask: TaskSession | null;
   activeCli: CliDef | null;
   /** 当前目录树所在项目内可快速切换的存活任务 */
@@ -38,6 +39,7 @@ export const WorkspaceCliPane: React.FC<WorkspaceCliPaneProps> = ({
   embedded,
   collapsed,
   onToggleCollapse,
+  onOpenProjectHistory,
   activeTask,
   activeCli,
   switchableTasks,
@@ -156,6 +158,20 @@ export const WorkspaceCliPane: React.FC<WorkspaceCliPaneProps> = ({
             </span>
           )}
 
+          {onOpenProjectHistory && (
+            <button
+              type="button"
+              data-cli-pane-history
+              aria-haspopup="dialog"
+              aria-label={t('项目历史会话')}
+              title={t('项目历史会话')}
+              onClick={onOpenProjectHistory}
+              className="icon-btn h-6 w-auto gap-1 px-1.5 text-xs"
+            >
+              <History size={14} aria-hidden="true" />
+              {t('历史')}
+            </button>
+          )}
           <button
             type="button"
             data-cli-pane-toggle

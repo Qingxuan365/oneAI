@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { isAccountCli, resolveConfigDir } from './account-env';
 import { isPathInside, normalizePathKey, readSlice, readZstHead, setBoundedMap } from './fs-utils';
 import { getSqliteSignature, readSqliteTable } from './sqlite-reader';
+import { isProjectHistoryCwd } from '../shared/paths';
 import type { HistoryAccountRef, HistoryEntry } from '../shared/types';
 import { t } from './i18n';
 
@@ -143,7 +144,7 @@ async function listCodexFiles(dir: string, depth: number, companions: Map<string
   return files;
 }
 
-async function newest(files: string[]): Promise<{ file: string; mtime: number; size: number }[]> {
+async function newest(files: string[], limit?: number): Promise<{ file: string; mtime: number; size: number }[]> {
   const stats = await Promise.all(files.map(async (file) => {
     try {
       const stat = await fs.promises.stat(file);
@@ -152,21 +153,37 @@ async function newest(files: string[]): Promise<{ file: string; mtime: number; s
   }));
   return stats.filter((item): item is { file: string; mtime: number; size: number } => item !== null)
     .sort((a, b) => b.mtime - a.mtime)
-    .slice(0, MAX_PER_CLI);
+    .slice(0, limit);
+}
+
+type HistoryFilter = (cwd: string) => boolean;
+
+async function readHistoryFiles<T>(
+  files: string[],
+  projectFilter: HistoryFilter | undefined,
+  read: (file: { file: string; mtime: number; size: number }) => Promise<T>,
+): Promise<T[]> {
+  const candidates = await newest(files, projectFilter ? undefined : MAX_PER_CLI);
+  if (!projectFilter) return Promise.all(candidates.map(read));
+  const results: T[] = [];
+  for (let i = 0; i < candidates.length; i += 64) {
+    results.push(...await Promise.all(candidates.slice(i, i + 64).map(read)));
+  }
+  return results;
 }
 
 // Claude Code：<CLAUDE_CONFIG_DIR>/projects/<项目>/<sessionId>.jsonl（仅顶层文件，子代理在子目录）
-async function listClaudeScope(scope: DirScope): Promise<HistoryEntry[]> {
+async function listClaudeScope(scope: DirScope, projectFilter?: HistoryFilter): Promise<HistoryEntry[]> {
   const root = path.join(scope.dir, 'projects');
   const files = await listFiles(root, (name) => name.endsWith('.jsonl'), 1);
   const topLevel = files.filter((file) => path.dirname(path.dirname(file)) === root);
-  const result = await Promise.all((await newest(topLevel)).map(async ({ file, mtime, size }): Promise<HistoryEntry | null> => {
+  const result = await readHistoryFiles(topLevel, projectFilter, async ({ file, mtime, size }): Promise<HistoryEntry | null> => {
     const sig = `${mtime}:${size}`;
     const hit = claudeCache.get(file);
     if (hit && hit.sig === sig) {
       setBoundedMap(claudeCache, file, hit, MAX_HISTORY_CACHE);
-      if (!hit.base) return null;
-      if (hit.targets) recordDeleteTarget(targetKey('claude', hit.base.id, scope.accountId), hit.targets);
+      if (!hit.base || (projectFilter && !projectFilter(hit.base.cwd))) return null;
+      if (!projectFilter && hit.targets) recordDeleteTarget(targetKey('claude', hit.base.id, scope.accountId), hit.targets);
       return withAccount(hit.base, scope);
     }
     try {
@@ -181,6 +198,7 @@ async function listClaudeScope(scope: DirScope): Promise<HistoryEntry[]> {
         setBoundedMap(claudeCache, file, { sig, base: null }, MAX_HISTORY_CACHE);
         return null;
       }
+      if (projectFilter && !projectFilter(cwd)) return null;
       const tail = await readSlice(file, 'tail', 64 * 1024);
       const titles = [...(tail + head).matchAll(/"(?:aiTitle|customTitle)":"((?:[^"\\]|\\.)*)"/g)];
       let title = decodeJsonString(titles[0]?.[1]);
@@ -199,7 +217,7 @@ async function listClaudeScope(scope: DirScope): Promise<HistoryEntry[]> {
         return null;
       }
       const targets = [file, path.join(path.dirname(file), id)];
-      recordDeleteTarget(targetKey('claude', id, scope.accountId), targets);
+      if (!projectFilter) recordDeleteTarget(targetKey('claude', id, scope.accountId), targets);
       const base: Omit<HistoryEntry, 'accountId' | 'accountName'> = {
         id,
         cliId: 'claude',
@@ -211,7 +229,7 @@ async function listClaudeScope(scope: DirScope): Promise<HistoryEntry[]> {
       setBoundedMap(claudeCache, file, { sig, base, targets }, MAX_HISTORY_CACHE);
       return withAccount(base, scope);
     } catch { return null; }
-  }));
+  });
   return result.filter((item): item is HistoryEntry => item !== null);
 }
 
@@ -242,7 +260,7 @@ async function readCodexSessionNames(dir: string): Promise<Map<string, string>> 
 }
 
 // Codex：<CODEX_HOME>/sessions 与 archived_sessions 下的 rollout-*.jsonl(.zst)，名称优先取自 session_index.jsonl
-async function listCodexScope(scope: DirScope): Promise<HistoryEntry[]> {
+async function listCodexScope(scope: DirScope, projectFilter?: HistoryFilter): Promise<HistoryEntry[]> {
   const namesPromise = readCodexSessionNames(scope.dir);
   const companions = new Map<string, string[]>();
   const [names, activeFiles, archivedFiles] = await Promise.all([
@@ -252,7 +270,7 @@ async function listCodexScope(scope: DirScope): Promise<HistoryEntry[]> {
   ]);
   const files = [...activeFiles, ...archivedFiles];
 
-  const parsed = await Promise.all((await newest(files)).map(async ({ file, mtime, size }) => {
+  const parsed = await readHistoryFiles(files, projectFilter, async ({ file, mtime, size }) => {
     const sig = `${mtime}:${size}`;
     let meta: { id: string; cwd: string; prompt?: string } | null | undefined;
     const hit = codexMetaCache.get(file);
@@ -286,7 +304,7 @@ async function listCodexScope(scope: DirScope): Promise<HistoryEntry[]> {
         return null;
       }
     }
-    if (!meta) return null;
+    if (!meta || (projectFilter && !projectFilter(meta.cwd))) return null;
     const title = names.get(meta.id) || meta.prompt || path.basename(meta.cwd) || t('Codex 会话');
     const targets = [file, ...(companions.get(file) ?? [])];
     return {
@@ -300,7 +318,7 @@ async function listCodexScope(scope: DirScope): Promise<HistoryEntry[]> {
       }, scope),
       targets,
     };
-  }));
+  });
 
   // 同一会话若同时存在于 sessions 与 archived_sessions，保留更新时间较新的一条并合并删除目标
   const byId = new Map<string, { entry: HistoryEntry; targets: string[] }>();
@@ -316,22 +334,22 @@ async function listCodexScope(scope: DirScope): Promise<HistoryEntry[]> {
   }
   const entries: HistoryEntry[] = [];
   for (const { entry, targets } of byId.values()) {
-    recordDeleteTarget(targetKey('codex', entry.id, scope.accountId), [...new Set(targets)]);
+    if (!projectFilter) recordDeleteTarget(targetKey('codex', entry.id, scope.accountId), [...new Set(targets)]);
     entries.push(entry);
   }
   return entries;
 }
 
 // Kimi Code：<KIMI_CODE_HOME>/sessions/<项目>/<session_id>/state.json
-async function listKimiScope(scope: DirScope): Promise<HistoryEntry[]> {
+async function listKimiScope(scope: DirScope, projectFilter?: HistoryFilter): Promise<HistoryEntry[]> {
   const files = await listFiles(path.join(scope.dir, 'sessions'), (name) => name === 'state.json', 2);
-  const result = await Promise.all((await newest(files)).map(async ({ file, mtime, size }): Promise<HistoryEntry | null> => {
+  const result = await readHistoryFiles(files, projectFilter, async ({ file, mtime, size }): Promise<HistoryEntry | null> => {
     const sig = `${mtime}:${size}`;
     const hit = kimiCache.get(file);
     if (hit && hit.sig === sig) {
       setBoundedMap(kimiCache, file, hit, MAX_HISTORY_CACHE);
-      if (!hit.base) return null;
-      if (hit.targets) recordDeleteTarget(targetKey('kimi', hit.base.id, scope.accountId), hit.targets);
+      if (!hit.base || (projectFilter && !projectFilter(hit.base.cwd))) return null;
+      if (!projectFilter && hit.targets) recordDeleteTarget(targetKey('kimi', hit.base.id, scope.accountId), hit.targets);
       return withAccount(hit.base, scope);
     }
     try {
@@ -340,6 +358,7 @@ async function listKimiScope(scope: DirScope): Promise<HistoryEntry[]> {
         setBoundedMap(kimiCache, file, { sig, base: null }, MAX_HISTORY_CACHE);
         return null;
       }
+      if (projectFilter && !projectFilter(String(state.cwd))) return null;
       const title = state.title || state.lastPrompt;
       if (!title) {
         setBoundedMap(kimiCache, file, { sig, base: null }, MAX_HISTORY_CACHE);
@@ -347,7 +366,7 @@ async function listKimiScope(scope: DirScope): Promise<HistoryEntry[]> {
       }
       const sessionDir = path.dirname(file);
       const targets = path.basename(sessionDir) === state.id ? [sessionDir] : undefined;
-      if (targets) recordDeleteTarget(targetKey('kimi', state.id, scope.accountId), targets);
+      if (!projectFilter && targets) recordDeleteTarget(targetKey('kimi', state.id, scope.accountId), targets);
       const base: Omit<HistoryEntry, 'accountId' | 'accountName'> = {
         id: state.id,
         cliId: 'kimi',
@@ -359,7 +378,7 @@ async function listKimiScope(scope: DirScope): Promise<HistoryEntry[]> {
       setBoundedMap(kimiCache, file, { sig, base, targets }, MAX_HISTORY_CACHE);
       return withAccount(base, scope);
     } catch { return null; }
-  }));
+  });
   return result.filter((item): item is HistoryEntry => item !== null);
 }
 
@@ -441,7 +460,7 @@ async function readAgyHistoryWorkspaces(root: string): Promise<Map<string, strin
 }
 
 // Antigravity CLI：~/.gemini/antigravity-cli/conversation_summaries.db（过滤 app_data_dir='antigravity-cli' 与子代理）
-export async function listAgySessions(agyRoot = path.join(home, '.gemini', 'antigravity-cli')): Promise<HistoryEntry[]> {
+export async function listAgySessions(agyRoot = path.join(home, '.gemini', 'antigravity-cli'), projectFilter?: HistoryFilter): Promise<HistoryEntry[]> {
   const dbPath = path.join(agyRoot, 'conversation_summaries.db');
   const dbSig = await getSqliteSignature(dbPath);
   if (!dbSig) {
@@ -469,10 +488,12 @@ export async function listAgySessions(agyRoot = path.join(home, '.gemini', 'anti
   const hit = agyDbCache.get(dbPath);
   if (hit && hit.sig === cacheSig) {
     setBoundedMap(agyDbCache, dbPath, hit, 8);
-    for (const entry of hit.entries) {
+    if (projectFilter) return hit.entries.filter((entry) => projectFilter(entry.cwd)).map((entry) => ({ ...entry }));
+    const recent = hit.entries.slice(0, MAX_PER_CLI);
+    for (const entry of recent) {
       recordAgyDeleteTarget(targetKey('agy', entry.id), entry.id, path.join(convDir, `${entry.id}.db`));
     }
-    return hit.entries.map((entry) => ({ ...entry }));
+    return recent.map((entry) => ({ ...entry }));
   }
 
   const table = await readSqliteTable(dbPath, ['conversation_summaries']);
@@ -511,11 +532,12 @@ export async function listAgySessions(agyRoot = path.join(home, '.gemini', 'anti
   }
 
   entries.sort((a, b) => b.updatedAt - a.updatedAt);
+  setBoundedMap(agyDbCache, dbPath, { sig: cacheSig, entries }, 8);
+  if (projectFilter) return entries.filter((entry) => projectFilter(entry.cwd)).map((entry) => ({ ...entry }));
   const limited = entries.slice(0, MAX_PER_CLI);
   for (const entry of limited) {
     recordAgyDeleteTarget(targetKey('agy', entry.id), entry.id, path.join(convDir, `${entry.id}.db`));
   }
-  setBoundedMap(agyDbCache, dbPath, { sig: cacheSig, entries: limited }, 8);
   return limited.map((entry) => ({ ...entry }));
 }
 
@@ -532,7 +554,7 @@ function resolveOpencodeDbPaths(): string[] {
 }
 
 // OpenCode：~/.local/share/opencode/opencode.db（session_v2，兼容旧版 session 表）
-export async function listOpencodeSessions(dbPathOverride?: string): Promise<HistoryEntry[]> {
+export async function listOpencodeSessions(dbPathOverride?: string, projectFilter?: HistoryFilter): Promise<HistoryEntry[]> {
   const candidates = dbPathOverride ? [dbPathOverride] : resolveOpencodeDbPaths();
   let dbPath = '';
   let sig: string | null = null;
@@ -549,8 +571,10 @@ export async function listOpencodeSessions(dbPathOverride?: string): Promise<His
   const hit = opencodeDbCache.get(dbPath);
   if (hit && hit.sig === sig) {
     setBoundedMap(opencodeDbCache, dbPath, hit, 8);
-    for (const entry of hit.entries) recordOpencodeDeleteTarget(targetKey('opencode', entry.id), entry.id);
-    return hit.entries.map((entry) => ({ ...entry }));
+    if (projectFilter) return hit.entries.filter((entry) => projectFilter(entry.cwd)).map((entry) => ({ ...entry }));
+    const recent = hit.entries.slice(0, MAX_PER_CLI);
+    for (const entry of recent) recordOpencodeDeleteTarget(targetKey('opencode', entry.id), entry.id);
+    return recent.map((entry) => ({ ...entry }));
   }
 
   const table = await readSqliteTable(dbPath, ['session_v2', 'session']);
@@ -582,9 +606,10 @@ export async function listOpencodeSessions(dbPathOverride?: string): Promise<His
   }
 
   entries.sort((a, b) => b.updatedAt - a.updatedAt);
+  setBoundedMap(opencodeDbCache, dbPath, { sig, entries }, 8);
+  if (projectFilter) return entries.filter((entry) => projectFilter(entry.cwd)).map((entry) => ({ ...entry }));
   const limited = entries.slice(0, MAX_PER_CLI);
   for (const entry of limited) recordOpencodeDeleteTarget(targetKey('opencode', entry.id), entry.id);
-  setBoundedMap(opencodeDbCache, dbPath, { sig, entries: limited }, 8);
   return limited.map((entry) => ({ ...entry }));
 }
 
@@ -730,7 +755,7 @@ export async function deleteSessionHistory(
   return { deleted, failed };
 }
 
-export async function listSessionHistory(accounts: HistoryAccountRef[] = []): Promise<HistoryEntry[]> {
+export async function listSessionHistory(accounts: HistoryAccountRef[] = [], projectFolder?: string): Promise<HistoryEntry[]> {
   const safeAccounts = Array.isArray(accounts) ? accounts : [];
   const claudeScopes = scopesForCli(path.join(home, '.claude'), 'claude', safeAccounts);
   const codexScopes = scopesForCli(path.join(home, '.codex'), 'codex', safeAccounts);
@@ -743,14 +768,15 @@ export async function listSessionHistory(accounts: HistoryAccountRef[] = []): Pr
     roots.add(path.join(s.dir, 'archived_sessions'));
   }
   for (const s of kimiScopes) roots.add(path.join(s.dir, 'sessions'));
-  dynamicDeleteRoots = [...roots];
+  if (!projectFolder) dynamicDeleteRoots = [...roots];
 
+  const projectFilter = projectFolder ? (cwd: string) => isProjectHistoryCwd(cwd, projectFolder) : undefined;
   const all = await Promise.all([
-    ...claudeScopes.map((scope) => listClaudeScope(scope)),
-    ...codexScopes.map((scope) => listCodexScope(scope)),
-    ...kimiScopes.map((scope) => listKimiScope(scope)),
-    listAgySessions(),
-    listOpencodeSessions(),
+    ...claudeScopes.map((scope) => listClaudeScope(scope, projectFilter)),
+    ...codexScopes.map((scope) => listCodexScope(scope, projectFilter)),
+    ...kimiScopes.map((scope) => listKimiScope(scope, projectFilter)),
+    listAgySessions(undefined, projectFilter),
+    listOpencodeSessions(undefined, projectFilter),
   ]);
   const entries = all.flat().sort((a, b) => b.updatedAt - a.updatedAt);
   const missingByPath = new Map<string, Promise<boolean>>();

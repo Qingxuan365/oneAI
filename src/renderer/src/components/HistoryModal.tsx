@@ -4,6 +4,7 @@ import { BrandIcon } from './BrandIcon';
 import { Modal } from './Modal';
 import { HistoryEntry } from '../types';
 import { folderKey, folderName, historySessionKey } from '../workspaceState';
+import { isProjectHistoryCwd } from '../../../shared/paths';
 import { formatAgo } from '../taskSummary';
 import { dayGroup, formatTime, highlight } from './historyText';
 import { t } from '../i18n';
@@ -34,11 +35,15 @@ interface HistoryModalProps {
   accounts?: Array<{ id: string; name: string; cliId: string; configDir: string }>;
   /** 当前项目文件夹：提供「仅当前项目」筛选 */
   currentFolder?: string;
+  projectFolder?: string;
 }
 
-export const HistoryModal: React.FC<HistoryModalProps> = ({ isOpen, onClose, onResume, openHistoryIds, initialEntries, onEntriesChange, accounts, currentFolder }) => {
-  const [entries, setEntries] = useState<HistoryEntry[]>(initialEntries ?? []);
-  const [loading, setLoading] = useState(false);
+export const HistoryModal: React.FC<HistoryModalProps> = ({ isOpen, onClose, onResume, openHistoryIds, initialEntries, onEntriesChange, accounts, currentFolder, projectFolder }) => {
+  const seedEntries = useMemo(() => projectFolder
+    ? (initialEntries ?? []).filter((entry) => isProjectHistoryCwd(entry.cwd, projectFolder))
+    : initialEntries ?? [], [initialEntries, projectFolder]);
+  const [entries, setEntries] = useState<HistoryEntry[]>(seedEntries);
+  const [loading, setLoading] = useState(Boolean(projectFolder && seedEntries.length === 0));
   const [error, setError] = useState('');
   const [filter, setFilter] = useState('all'); // 'all' 或历史记录里出现过的 cliId
   const [projectOnly, setProjectOnly] = useState(false);
@@ -50,21 +55,23 @@ export const HistoryModal: React.FC<HistoryModalProps> = ({ isOpen, onClose, onR
   const [activeIndex, setActiveIndex] = useState(-1);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (!isOpen) return;
     let active = true;
-    const hasSeed = Boolean(initialEntries && initialEntries.length > 0);
-    if (hasSeed) setEntries(initialEntries!);
+    const hasSeed = seedEntries.length > 0;
+    if (hasSeed && (!projectFolder || entries.length === 0)) setEntries(seedEntries);
     setLoading(!hasSeed && entries.length === 0);
     setError('');
-    window.electronAPI.listSessionHistory(accounts)
+    window.electronAPI.listSessionHistory(accounts, projectFolder)
       .then((list) => {
         if (!active) return;
-        setEntries(list);
-        onEntriesChange?.(list);
+        const nextEntries = projectFolder ? list.filter((entry) => isProjectHistoryCwd(entry.cwd, projectFolder)) : list;
+        setEntries(nextEntries);
+        onEntriesChange?.(nextEntries);
         // 目录上的 Git 分支（只读 .git/HEAD），最多读 64 个不同目录
-        const dirs = [...new Set(list.map((entry) => entry.cwd))].slice(0, 64);
+        const dirs = [...new Set(nextEntries.map((entry) => entry.cwd))].slice(0, 64);
         void window.electronAPI.getGitBranches?.(dirs).then((result) => {
           if (!active) return;
           const byKey: Record<string, string | null> = {};
@@ -75,9 +82,9 @@ export const HistoryModal: React.FC<HistoryModalProps> = ({ isOpen, onClose, onR
       .catch((err) => { if (active) setError(err instanceof Error ? err.message : t('读取历史会话失败')); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [isOpen, accounts]);
+  }, [isOpen, accounts, projectFolder]);
 
-  const currentKey = currentFolder ? folderKey(currentFolder) : '';
+  const currentKey = currentFolder && !projectFolder ? folderKey(currentFolder) : '';
   const projectCount = useMemo(() => (currentKey ? entries.filter((entry) => folderKey(entry.cwd) === currentKey).length : 0), [entries, currentKey]);
   const scoped = useMemo(
     () => (projectOnly && currentKey ? entries.filter((entry) => folderKey(entry.cwd) === currentKey) : entries),
@@ -109,6 +116,12 @@ export const HistoryModal: React.FC<HistoryModalProps> = ({ isOpen, onClose, onR
   }), [scoped, filter, keywords]);
 
   useEffect(() => { setPendingKey(null); setConfirmAll(false); setActiveIndex(-1); }, [filter, query, projectOnly, isOpen]);
+  useEffect(() => {
+    if (projectFolder && !isOpen) {
+      setFilter('all');
+      setQuery('');
+    }
+  }, [projectFolder, isOpen]);
 
   // 键盘选中行滚动到可见区域
   useEffect(() => {
@@ -177,8 +190,9 @@ export const HistoryModal: React.FC<HistoryModalProps> = ({ isOpen, onClose, onR
     <Modal
       isOpen={isOpen}
       onClose={onClose}
+      initialFocusRef={searchRef}
       titleId="history-title"
-      title={t('历史会话')}
+      title={projectFolder ? t('项目历史会话 · {project}', { project: folderName(projectFolder) }) : t('历史会话')}
       icon={<History size={16} className="text-accent" />}
       widthClass="max-w-3xl"
       // 与新建项目弹框同一风格：居中、HUD 顶边聚光；固定高度（矮窗口不超过视口 85%），列表超出时在框内滚动
@@ -189,7 +203,7 @@ export const HistoryModal: React.FC<HistoryModalProps> = ({ isOpen, onClose, onR
         <label className="history-search flex min-w-0 items-center gap-2 rounded-lg border border-line-strong bg-canvas/80 py-1.5 pl-3 pr-1.5 text-fg-subtle">
           <Search size={14} className="shrink-0" />
           <input
-            autoFocus
+            ref={searchRef}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={onSearchKeyDown}
@@ -245,7 +259,7 @@ export const HistoryModal: React.FC<HistoryModalProps> = ({ isOpen, onClose, onR
               <kbd className="home-kbd">↑</kbd><kbd className="home-kbd">↓</kbd>{t('选择')}
               <kbd className="home-kbd ml-1.5"><CornerDownLeft size={10} /></kbd>{t('恢复')}
             </span>
-            {confirmAll ? (
+            {!projectFolder && (confirmAll ? (
               <span className="ml-auto flex items-center gap-1.5">
                 <button type="button" disabled={deleting} onClick={() => removeEntries(visible)} className={`${small} border-danger/60 bg-danger/10 text-danger hover:bg-danger/20`}>{deleting ? t('正在删除…') : t('确认删除 {n} 条（同时删除本机会话文件）', { n: visible.length })}</button>
                 <button type="button" disabled={deleting} onClick={() => setConfirmAll(false)} className={`${small} border-line text-fg-muted hover:bg-hover`}>{t('取消')}</button>
@@ -254,7 +268,7 @@ export const HistoryModal: React.FC<HistoryModalProps> = ({ isOpen, onClose, onR
               <button type="button" disabled={deleting} onClick={() => { setPendingKey(null); setConfirmAll(true); }} className={`${small} ml-auto flex items-center gap-1 border-transparent text-fg-faint hover:border-line hover:text-danger`}>
                 <Trash2 size={12} />{t('删除列表中全部')}
               </button>
-            )}
+            ))}
           </div>
         )}
         {error && <p role="alert" className="rounded-md border border-danger/30 bg-danger/10 px-3 py-2 text-xs text-danger">{error}</p>}
@@ -265,7 +279,7 @@ export const HistoryModal: React.FC<HistoryModalProps> = ({ isOpen, onClose, onR
         {!loading && !error && visible.length === 0 && (
           <div className="p-8 text-center text-sm text-fg-subtle">
             <p>{entries.length === 0 ? t('还没有历史会话') : t('没有符合条件的会话')}</p>
-            {entries.length === 0 && <p className="mt-1.5 text-xs text-fg-faint">{t('只读取 Claude Code、Codex、Kimi Code、Antigravity、Pi、OpenCode 的本机会话，其他 CLI 暂无可读的历史。')}</p>}
+            {!projectFolder && entries.length === 0 && <p className="mt-1.5 text-xs text-fg-faint">{t('只读取 Claude Code、Codex、Kimi Code、Antigravity、Pi、OpenCode 的本机会话，其他 CLI 暂无可读的历史。')}</p>}
           </div>
         )}
         {visible.map((entry, index) => {
@@ -333,7 +347,7 @@ export const HistoryModal: React.FC<HistoryModalProps> = ({ isOpen, onClose, onR
                   >
                     {copiedKey === `command:${key}` ? <Check size={14} className="text-success" /> : <Copy size={14} />}
                   </button>
-                  <button
+                  {!projectFolder && <button
                     type="button"
                     disabled={deleting}
                     onClick={() => { setConfirmAll(false); setPendingKey(key); }}
@@ -342,7 +356,7 @@ export const HistoryModal: React.FC<HistoryModalProps> = ({ isOpen, onClose, onR
                     className="icon-btn enabled:hover:text-danger"
                   >
                     <Trash2 size={14} />
-                  </button>
+                  </button>}
                   <button
                     type="button"
                     onClick={() => void copyText(entry, 'session')}

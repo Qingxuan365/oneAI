@@ -53,7 +53,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   screenshotLongCapture: () => ipcRenderer.invoke('screenshot:long-capture'),
   screenshotFinish: (action) => ipcRenderer.invoke('screenshot:finish', action),
   screenshotCancel: () => ipcRenderer.invoke('screenshot:cancel'),
-  listSessionHistory: (accounts) => ipcRenderer.invoke('history:list', accounts),
+  listSessionHistory: (accounts, projectFolder) => ipcRenderer.invoke('history:list', accounts, projectFolder),
   deleteSessionHistory: (items) => ipcRenderer.invoke('history:delete', items),
   getUsageStats: (accounts) => ipcRenderer.invoke('usage:stats', accounts),
   getDashboardStats: (accounts) => ipcRenderer.invoke('dashboard:stats', accounts),

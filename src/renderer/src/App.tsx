@@ -34,7 +34,7 @@ import { useConfirmDialog } from './hooks/useConfirmDialog';
 import { buildTaskModels, resolveModelInfo } from './taskModel';
 import { buildScreenshotTargets } from './screenshotTargets';
 import { relativeToCwd, type TerminalPrompt } from './previewSelection';
-import { pickTreeTask, resolveInsertPath, resolveTreeEntryCollapse, taskBelongsToTree, type TreeEntryIntent } from './treeCliPane';
+import { pickTreeTask, resolveInsertPath, resolveTreeEntryCollapse, taskBelongsToTree, treeProjectRoot, type TreeEntryIntent } from './treeCliPane';
 import { useScreenshot } from './hooks/useScreenshot';
 import { ScreenshotOverlay } from './components/ScreenshotOverlay';
 import { useAppUpdate } from './hooks/useAppUpdate';
@@ -237,6 +237,7 @@ export const App: React.FC = () => {
   const [isCliInstallerOpen, setIsCliInstallerOpen] = useState(false);
   const [knownClis, setKnownClis] = useState<KnownCliInfo[]>([]);
   const [isHistoryOpen, setIsHistoryOpen] = useState(false);
+  const [historyProjectFolder, setHistoryProjectFolder] = useState<string>();
   const [isUsageOpen, setIsUsageOpen] = useState(false);
   const fileTreeDirtyRef = useRef(false);
   const previewDirtyRef = useRef(false);
@@ -492,6 +493,13 @@ export const App: React.FC = () => {
   const handleOpenHistory = useCallback(() => {
     if (fileTreeDirtyRef.current) return;
     setIsFileTreeOpen(false);
+    setHistoryProjectFolder(undefined);
+    setIsHistoryOpen(true);
+  }, []);
+  const handleOpenProjectHistory = useCallback(() => {
+    const root = fileTreeRootPathRef.current;
+    if (!root) return;
+    setHistoryProjectFolder(treeProjectRoot(root, tasksRef.current));
     setIsHistoryOpen(true);
   }, []);
   const handleOpenDashboard = useCallback(() => setIsDashboardOpen(true), []);
@@ -1759,6 +1767,7 @@ ${entry.cwd}`,
             embedded={isTreeEmbedded}
             collapsed={isTreeCliCollapsed}
             onToggleCollapse={handleToggleTreeCliCollapsed}
+            onOpenProjectHistory={fileTreeRootPath ? handleOpenProjectHistory : undefined}
             activeTask={activeTask}
             activeCli={currentGroup}
             switchableTasks={treeSwitchableTasks}
@@ -1929,14 +1938,16 @@ ${entry.cwd}`,
       {everOpenedModalsRef.current.history && (
         <Suspense fallback={null}>
           <HistoryModal
+            key={historyProjectFolder ? `project:${folderKey(historyProjectFolder)}` : 'all'}
             isOpen={isHistoryOpen}
             onClose={() => setIsHistoryOpen(false)}
             onResume={handleResumeHistory}
             initialEntries={history}
-            onEntriesChange={handleHistoryEntriesChange}
+            onEntriesChange={historyProjectFolder ? undefined : handleHistoryEntriesChange}
             openHistoryIds={openHistoryIds}
             accounts={settings.accounts}
             currentFolder={workspacePath}
+            projectFolder={historyProjectFolder}
           />
         </Suspense>
       )}

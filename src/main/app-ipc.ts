@@ -39,7 +39,10 @@ export function setupAppIpc({ getWindow, getWindowStateTracker }: AppIpcContext)
   ipcMain.handle('account:suggest-dir', (_event, cliId, usedDirs) => suggestUnusedAccountDir(cliId, usedDirs));
   ipcMain.handle('account:inspect-dir', (_event, dir) => inspectAccountDir(dir));
 
-  ipcMain.handle('history:list', (_event, accounts) => listSessionHistory(Array.isArray(accounts) ? accounts : []));
+  ipcMain.handle('history:list', (_event, accounts, projectFolder) => listSessionHistory(
+    Array.isArray(accounts) ? accounts : [],
+    typeof projectFolder === 'string' ? projectFolder : undefined,
+  ));
   ipcMain.handle('history:delete', (_event, items) => deleteSessionHistory(Array.isArray(items) ? items : []));
   ipcMain.handle('usage:stats', (_event, accounts) => getUsageStats(accounts));
   ipcMain.handle('dashboard:stats', (_event, accounts) => getDashboardStats(accounts));

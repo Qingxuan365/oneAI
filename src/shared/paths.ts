@@ -3,6 +3,14 @@ export function folderKey(folder: string): string {
   return folder.replace(/[\\/]+$/, '').replace(/\//g, '\\').toLowerCase();
 }
 
+/** 会话目录属于项目根目录或 OneAI 放在项目旁的工作树。 */
+export function isProjectHistoryCwd(cwd: string, projectFolder: string): boolean {
+  const key = folderKey(cwd);
+  const project = folderKey(projectFolder);
+  const worktrees = `${project}.worktrees\\`;
+  return key === project || (key.startsWith(worktrees) && key.length > worktrees.length);
+}
+
 /**
  * 为粘贴或拖入终端的文件路径按需包裹双引号：
  * 含空白或 PowerShell / cmd 元字符时包裹双引号并将内部双引号转义为两个，纯常规字符路径保持原样。

@@ -402,7 +402,7 @@ await build({
         </div>
       </div>));
     };
-    window.drawHistory = (open, accounts) => flushSync(() => root.render(<div className="workbench-ui h-screen"><HistoryModal isOpen onClose={() => {}} onResume={(e) => window.events.push('resume:' + e.id + (e.accountId ? ':' + e.accountId : ''))} onEntriesChange={(list) => window.events.push('history-sync:' + list.length)} openHistoryIds={new Set(open)} accounts={accounts} /></div>));
+    window.drawHistory = (open, accounts, projectFolder) => flushSync(() => root.render(<div className="workbench-ui h-screen"><HistoryModal key={projectFolder} isOpen onClose={() => {}} onResume={(e) => window.events.push('resume:' + e.id + (e.accountId ? ':' + e.accountId : ''))} onEntriesChange={(list) => window.events.push('history-sync:' + list.length)} openHistoryIds={new Set(open)} accounts={accounts} projectFolder={projectFolder} /></div>));
     window.drawPromptHistory = (result, alive) => flushSync(() => root.render(<div className="workbench-ui h-screen"><PromptHistoryModal isOpen onClose={() => window.events.push('prompt-close')} taskTitle="Side a" icon="codex" lastOnly={false} loading={false} result={result} onReload={() => window.events.push('prompt-reload')} onInsert={alive ? (text) => window.events.push('prompt-insert:' + text) : undefined} /></div>));
     window.drawUpdateModal = (state) => flushSync(() => root.render(<div className="workbench-ui h-screen">
       <UpdateModal isOpen state={state} onClose={() => window.events.push('update-close')}
@@ -1477,6 +1477,16 @@ app.whenReady().then(async () => {
         window.electronAPI.listSessionHistory = origList;
         window.electronAPI.deleteSessionHistory = origDel;
       }
+      // 模拟一次忽略项目参数的读取，项目弹窗在刷新和空项目时仍保持范围约束。
+      window.drawHistory([], undefined, 'd:/github/ONEAI/'); await tick(250);
+      check('project history only lists matching sessions even if the history reader returns multiple projects',
+        document.querySelector('#history-title')?.textContent.includes('项目历史会话')
+        && document.querySelectorAll('[data-history-index]').length === 1
+        && document.querySelector('[data-history-index]')?.textContent.includes('Today one'));
+      window.drawHistory([], undefined, 'D:/empty-project'); await tick(250);
+      check('project history stays empty when all returned sessions are from other projects',
+        document.querySelector('#history-list')?.textContent.includes('还没有历史会话')
+        && document.querySelectorAll('[data-history-index]').length === 0);
       return checks;
     })()\`));
     // 本周用量面板与每日方块图

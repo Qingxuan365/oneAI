@@ -295,7 +295,7 @@ export interface ElectronTerminalAPI {
   screenshotCancel?: () => Promise<boolean>;
   loadWorkspaceState?: () => string | null;
   saveWorkspaceState?: (json: string) => void;
-  listSessionHistory: (accounts?: HistoryAccountRef[]) => Promise<HistoryEntry[]>;
+  listSessionHistory: (accounts?: HistoryAccountRef[], projectFolder?: string) => Promise<HistoryEntry[]>;
   deleteSessionHistory: (items: Array<{ cliId: HistoryEntry['cliId']; id: string; accountId?: string }>) => Promise<{ deleted: number; failed: number }>;
   /** 本周各 CLI × 模型的用量与每日请求数（Claude Code / Codex / Antigravity / Pi）；accounts 为需要一并统计的账号配置目录 */
   getUsageStats?: (accounts: UsageAccountRef[]) => Promise<UsageStats>;

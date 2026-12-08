@@ -96,6 +96,7 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
     icon: History,
     items: [
       { title: T('浏览与恢复'), desc: T('读取 Claude Code、Codex、Kimi Code、Antigravity 和 OpenCode 的本机历史会话，按日期分段，可按 CLI 和当前项目筛选、多关键词搜索，回车即恢复。'), where: T('侧栏 → 历史（Ctrl + Shift + H）') },
+      { title: T('项目历史会话'), desc: T('三栏视图中，点击右侧终端标题栏的「历史」即可查看和恢复当前项目的会话。') },
     ],
   },
   {
