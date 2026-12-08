@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from 'react';
-import { ChevronDown, FileCode2, PanelRightClose, PanelRightOpen, Paperclip, SendHorizontal, TerminalSquare } from 'lucide-react';
+import { AlertTriangle, ChevronDown, FileCode2, PanelRightClose, PanelRightOpen, Paperclip, SendHorizontal, TerminalSquare } from 'lucide-react';
 import type { ActiveOpenFilePayload, CliDef, TaskSession } from '../types';
 import { BrandIcon } from './BrandIcon';
 import { TASK_STATUS_META } from '../taskStatus';
@@ -17,6 +17,8 @@ interface WorkspaceCliPaneProps {
   activeCli: CliDef | null;
   /** 当前目录树所在项目内可快速切换的存活任务 */
   switchableTasks: TaskSession[];
+  /** 当前任务不属于目录树所在项目（该项目没有存活任务）：顶部提示，插入路径会使用绝对路径 */
+  taskMismatch?: boolean;
   onSelectTask: (taskId: string) => void;
   activeOpenFile?: ActiveOpenFilePayload | null;
   canRevealActiveFile?: boolean;
@@ -40,6 +42,7 @@ export const WorkspaceCliPane: React.FC<WorkspaceCliPaneProps> = ({
   activeTask,
   activeCli,
   switchableTasks,
+  taskMismatch = false,
   onSelectTask,
   activeOpenFile,
   canRevealActiveFile = false,
@@ -71,12 +74,15 @@ export const WorkspaceCliPane: React.FC<WorkspaceCliPaneProps> = ({
     : '';
   const showActiveFileBar = Boolean(activeOpenFile && activeTask && !(embedded && collapsed));
 
+  // 展开态宽度上限与 clampCliPaneWidth 同一规则：不超过主区域 45%，但窄窗口下不低于 240px
+  const expandedStyle: React.CSSProperties = { width: cliPane.width, maxWidth: 'max(240px, 45%)' };
+
   return (
     <div
       ref={embedded && !collapsed ? cliPane.paneRef : undefined}
       data-workspace-cli-pane
       data-collapsed={embedded && collapsed ? 'true' : undefined}
-      style={embedded && !collapsed ? { width: cliPane.width, maxWidth: '45%' } : undefined}
+      style={embedded && !collapsed ? expandedStyle : undefined}
       className={
         !embedded
           ? 'relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden'
@@ -166,6 +172,18 @@ export const WorkspaceCliPane: React.FC<WorkspaceCliPaneProps> = ({
           >
             <PanelRightClose size={14} />
           </button>
+        </div>
+      )}
+
+      {/* 展开态：当前任务不属于目录树所在项目时提示，避免把相对路径插到别的项目的终端里 */}
+      {embedded && !collapsed && taskMismatch && activeTask && (
+        <div
+          data-cli-pane-mismatch
+          role="status"
+          className="flex shrink-0 items-start gap-1.5 border-b border-line/60 bg-warning/10 px-2.5 py-1.5 text-2xs text-warning"
+        >
+          <AlertTriangle size={12} className="mt-px shrink-0" aria-hidden="true" />
+          <span className="min-w-0">{t('当前任务不属于此项目，插入的路径会使用绝对路径')}</span>
         </div>
       )}
 

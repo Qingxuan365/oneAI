@@ -1392,6 +1392,13 @@ export const TerminalViewport = React.memo(forwardRef<TerminalViewportRef, Termi
     const instance = instancesRef.current.get(activeTaskId);
     if (!instance) return;
     try { instance.fitAddon.fit(); } catch { /* ignore */ }
+    // 先把新行列同步给 PTY 再写入隐藏期间攒下的输出：CLI 尽早按新宽度重绘，减少窄栏展开时的错位
+    let syncedSize = '';
+    try {
+      const { cols, rows } = instance.term;
+      syncedSize = `${cols}x${rows}`;
+      resizePty(activeTaskId, cols, rows);
+    } catch { /* ignore */ }
     instance.flush();
     const timer = setTimeout(() => {
       if (hiddenRef.current || instancesRef.current.get(activeTaskId) !== instance) return;
@@ -1401,7 +1408,8 @@ export const TerminalViewport = React.memo(forwardRef<TerminalViewportRef, Termi
         if (!keepOnTarget) instance.term.focus();
         instance.term.refresh(0, instance.term.rows - 1);
         const { cols, rows } = instance.term;
-        resizePty(activeTaskId, cols, rows);
+        // 布局在 50ms 内又变化时才再次同步，避免与上面的同步重复触发 CLI 重绘
+        if (`${cols}x${rows}` !== syncedSize) resizePty(activeTaskId, cols, rows);
       } catch { /* ignore */ }
     }, 50);
     return () => clearTimeout(timer);
@@ -1409,9 +1417,14 @@ export const TerminalViewport = React.memo(forwardRef<TerminalViewportRef, Termi
 
   // 水平内边距切换（全宽 <-> 三栏右侧窄栏）时重新计算列数并同步 PTY
   const prevCompactPaddingRef = useRef(compactPadding);
+  const paddingPrevHiddenRef = useRef(hidden);
   useEffect(() => {
-    if (prevCompactPaddingRef.current === compactPadding) return;
+    const paddingChanged = prevCompactPaddingRef.current !== compactPadding;
+    const shownNow = paddingPrevHiddenRef.current && !hidden;
     prevCompactPaddingRef.current = compactPadding;
+    paddingPrevHiddenRef.current = hidden;
+    // 与 hidden 同一次提交变化（右侧 CLI 面板由收起变展开）时，已由上面的 effect 按新内边距 fit 并同步 PTY
+    if (!paddingChanged || shownNow) return;
     if (hiddenRef.current || !activeTaskId) return;
     const instance = instancesRef.current.get(activeTaskId);
     if (!instance) return;
@@ -1424,7 +1437,7 @@ export const TerminalViewport = React.memo(forwardRef<TerminalViewportRef, Termi
       } catch { /* ignore */ }
     }, 50);
     return () => clearTimeout(timer);
-  }, [compactPadding, activeTaskId]);
+  }, [compactPadding, activeTaskId, hidden]);
 
   // 监听来自 Electron 主进程的 PTY stdout 数据流，通过微帧缓冲合并写入对应终端
   useEffect(() => {

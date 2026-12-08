@@ -42,7 +42,8 @@ interface ProjectTreeDrawerProps {
   activePreviewPath?: string | null;
   hasActiveTerminal: boolean;
   onPreviewFile: (cwd: string, filePath: string) => void;
-  onInsertPath?: (relPath: string) => void;
+  /** 返回 false 表示没有插入成功（例如当前任务已停止），目录树改为提示失败 */
+  onInsertPath?: (relPath: string) => boolean | void;
   /** 最大化时内嵌的文件预览把选中内容 / 时间点发给当前任务 */
   workflowOf?: (cwd: string) => ProjectWorkflow;
   reviewTargetsFor?: (cwd: string) => ReviewTargets;

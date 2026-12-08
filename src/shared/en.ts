@@ -1696,4 +1696,6 @@ export const EN: Record<string, string> = {
   '预览文件时，CLI 面板会同步展示当前打开文件胶囊并支持回车自动附带或 MCP 主动读取文件内容；点击预览顶栏文件名、当前文件胶囊或终端里的文件链接可直接定位到文件树。': 'When previewing a file, the CLI pane shows an active file chip with auto-attach on Enter and read-only MCP content access; clicking the filename in the preview header, active file chip, or terminal file links locates the file in the tree.',
   '预览顶栏 / CLI 面板': 'Preview header / CLI pane',
   '单击打开并定位到文件树': 'Click to open and locate in file tree',
+  '当前任务不属于此项目，插入的路径会使用绝对路径': 'The current task is not in this project; inserted paths will be absolute',
+  '插入失败：当前没有运行中的任务': 'Insert failed: no running task',
 };

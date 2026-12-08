@@ -129,7 +129,8 @@ try {
         import { LongScreenshotStitcher } from './src/main/screenshot-stitch';
         import { LongShotWheelGate, wheelDeltaPx } from './src/renderer/src/longScreenshot';
         import { resolveShortcut } from './src/renderer/src/shortcuts';
-        import { buildFlatRows, buildGitMarks, clampCliPaneWidth, clampTreePaneWidth, CLI_PANE_DEFAULT_WIDTH, CLI_PANE_MAX_WIDTH, CLI_PANE_MIN_WIDTH, TREE_PANE_MAX_WIDTH, TREE_PANE_MIN_WIDTH } from './src/renderer/src/projectTreeModel';
+        import { buildFlatRows, buildGitMarks, clampCliPaneWidth, clampTreePaneWidth, CLI_PANE_DEFAULT_WIDTH, CLI_PANE_FLOOR_WIDTH, CLI_PANE_MAX_WIDTH, CLI_PANE_MIN_WIDTH, TREE_PANE_MAX_WIDTH, TREE_PANE_MIN_WIDTH } from './src/renderer/src/projectTreeModel';
+        import { joinPath, pickTreeTask, resolveInsertPath, resolveTreeEntryCollapse, taskBelongsToTree, treeProjectRoot } from './src/renderer/src/treeCliPane';
         import { loadSavedSettings, SETTINGS_STORAGE_KEY } from './src/renderer/src/appSettings';
         import { sanitizeTerminalData } from './src/renderer/src/terminalBuffer';
         import { resolveXtermTheme } from './src/renderer/src/terminalThemes';
@@ -1537,9 +1538,50 @@ try {
           assert.equal(clampCliPaneWidth(100, 1600), CLI_PANE_MIN_WIDTH, 'the right CLI pane never goes below 320px');
           assert.equal(clampCliPaneWidth(900, 1600), CLI_PANE_MAX_WIDTH, 'the right CLI pane is capped at 720px');
           assert.equal(clampCliPaneWidth(600, 900), 405, 'narrow containers cap the right CLI pane at 45% of container width');
-          assert.equal(clampCliPaneWidth(400, 500), CLI_PANE_MIN_WIDTH, 'very narrow containers still honor the 320px minimum width');
+          assert.equal(clampCliPaneWidth(300, 600), 270, 'below about 711px the 45% cap wins over the 320px minimum, matching the CSS max-width');
+          assert.equal(clampCliPaneWidth(400, 500), CLI_PANE_FLOOR_WIDTH, 'very narrow containers keep the CLI pane at the 240px floor');
           assert.equal(clampCliPaneWidth(450.4, 1600), 450);
           assert.equal(clampCliPaneWidth(Number.NaN, 1600), CLI_PANE_DEFAULT_WIDTH);
+          assert.equal(clampCliPaneWidth(700, 1200, 820), 380, 'the CLI pane leaves room for the tree pane plus the minimum preview width');
+          assert.equal(clampCliPaneWidth(900, 1600, 820), CLI_PANE_MAX_WIDTH, 'reserved room only matters when it is tighter than the other caps');
+          assert.equal(clampCliPaneWidth(100, 1000, 900), CLI_PANE_FLOOR_WIDTH, 'reserved room never pushes the CLI pane below the floor');
+          // 目录树三栏视图：目录树项目与 CLI 任务的归属、进入时选用的任务、插入路径相对 / 绝对、进入时折叠状态
+          {
+            const repo = 'D:/GitHub/app';
+            const wt = 'D:/GitHub/app.worktrees/feat';
+            const mk = (id, cwd, status = 'running', extra = {}) => ({ id, cwd, status, groupId: 'codex', title: id, createdAt: 0, ...extra });
+            const a = mk('a', repo);
+            const w = mk('w', wt, 'idle', { worktree: { folder: repo, branch: 'oneai/feat', baseBranch: 'main' } });
+            const o = mk('o', 'D:/other');
+            const s = mk('s', repo, 'stopped');
+            const review = mk('r', 'D:/GitHub/app.worktrees/review', 'running', { folder: repo });
+            const all = [a, w, o, s, review];
+            assert.equal(treeProjectRoot(wt, all), repo, 'a worktree tree root belongs to its original repository');
+            assert.equal(treeProjectRoot('D:/GitHub/app.worktrees/review', all), repo, 'a review task cwd with a folder override belongs to that folder');
+            assert.equal(treeProjectRoot('D:/other', all), 'D:/other');
+            assert.equal(taskBelongsToTree(w, repo, all), true, 'worktree tasks are switchable from the original repository tree');
+            assert.equal(taskBelongsToTree(a, wt, all), true, 'repository tasks are switchable from a worktree tree');
+            assert.equal(taskBelongsToTree(a, 'd:/github/APP/', all), true, 'project matching ignores case and trailing slashes');
+            assert.equal(taskBelongsToTree(o, repo, all), false, 'tasks of other projects do not belong to the tree');
+            assert.equal(taskBelongsToTree(a, '', all), false);
+            assert.equal(pickTreeTask(a, repo, all), null, 'no switch when the current task already belongs to the tree project');
+            assert.equal(pickTreeTask(w, repo, all), null, 'a worktree task stays active in its repository tree');
+            assert.equal(pickTreeTask(o, repo, [s, w, a], all), 'w', 'switches to the first alive task of the tree project, skipping stopped ones');
+            assert.equal(pickTreeTask(null, wt, all), 'a', 'with no active task, picks the first alive task of the project');
+            assert.equal(pickTreeTask(o, 'D:/empty', all), null, 'a project without alive tasks keeps the current task');
+            assert.equal(resolveInsertPath(repo, repo, 'src/a.ts'), 'src/a.ts', 'same cwd keeps the relative path');
+            assert.equal(resolveInsertPath('d:/github/APP/', repo, 'src/a.ts'), 'src/a.ts', 'cwd comparison ignores case and trailing slashes');
+            assert.equal(resolveInsertPath('D:/other', repo, 'src/a.ts'), 'D:/GitHub/app/src/a.ts', 'cross-project inserts use an absolute path');
+            assert.equal(resolveInsertPath(wt, repo, './src/a.ts'), 'D:/GitHub/app/src/a.ts', 'a worktree task gets the absolute path of the file shown in the tree');
+            assert.equal(resolveInsertPath('D:/other', undefined, 'src/a.ts'), 'src/a.ts', 'no base keeps the path unchanged');
+            assert.equal(resolveInsertPath('D:/other', repo, 'C:/shots/a.png'), 'C:/shots/a.png', 'absolute paths are kept as is');
+            assert.equal(joinPath('D:\\\\repo\\\\', 'src/ui/a.ts'), 'D:\\\\repo\\\\src\\\\ui\\\\a.ts', 'backslash bases join with backslashes');
+            assert.equal(resolveTreeEntryCollapse('default', true, false), true, 'new entries follow the default-collapse setting');
+            assert.equal(resolveTreeEntryCollapse('default', false, true), false);
+            assert.equal(resolveTreeEntryCollapse('keep', true, false), false, 'returning from Git dialogs keeps the manual expand state');
+            assert.equal(resolveTreeEntryCollapse('keep', false, true), true, 'returning from Git dialogs keeps the manual collapse state');
+            assert.equal(resolveTreeEntryCollapse('expanded', true, true), false, 'entering from the terminal side opens the CLI pane expanded');
+          }
           {
             const prevStorage = (globalThis as any).localStorage;
             const store = new Map<string, string>();

@@ -34,6 +34,7 @@ import { useConfirmDialog } from './hooks/useConfirmDialog';
 import { buildTaskModels, resolveModelInfo } from './taskModel';
 import { buildScreenshotTargets } from './screenshotTargets';
 import { relativeToCwd, type TerminalPrompt } from './previewSelection';
+import { pickTreeTask, resolveInsertPath, resolveTreeEntryCollapse, taskBelongsToTree, type TreeEntryIntent } from './treeCliPane';
 import { useScreenshot } from './hooks/useScreenshot';
 import { ScreenshotOverlay } from './components/ScreenshotOverlay';
 import { useAppUpdate } from './hooks/useAppUpdate';
@@ -253,6 +254,9 @@ export const App: React.FC = () => {
   const [isTreeMaximized, setIsTreeMaximized] = useState(false);
   const isTreeMaximizedRef = useRef(false);
   const [isTreeCliCollapsed, setIsTreeCliCollapsed] = useState(() => settings.treeCliDefaultCollapsed !== false);
+  // 下次进入三栏视图时折叠状态的来源：新入口按设置默认值；从 Git 提交 / 冲突窗口返回保持原状态；
+  // 从终端旁的预览或 CLI 面板「在文件树中定位」进入时用户正在用终端，直接展开
+  const treeEntryIntentRef = useRef<TreeEntryIntent>('default');
   // 从侧栏文件夹打开目录树时的根目录；为空时跟随当前任务目录
   const [fileTreeRoot, setFileTreeRoot] = useState<string | null>(null);
   // 从侧栏文件夹打开时递增：目录树直接最大化嵌入主区域，不弹抽屉
@@ -262,7 +266,9 @@ export const App: React.FC = () => {
     if (wasMaximized === maximized) return;
     isTreeMaximizedRef.current = maximized;
     if (!wasMaximized && maximized) {
-      setIsTreeCliCollapsed(settingsRef.current.treeCliDefaultCollapsed !== false);
+      const intent = treeEntryIntentRef.current;
+      treeEntryIntentRef.current = 'default';
+      setIsTreeCliCollapsed((prev) => resolveTreeEntryCollapse(intent, settingsRef.current.treeCliDefaultCollapsed !== false, prev));
     }
     setIsTreeMaximized(maximized);
   }, []);
@@ -334,6 +340,8 @@ export const App: React.FC = () => {
   // 新建任务 / 主页 / 快捷键默认使用的项目文件夹（工作树任务归到原项目目录）；目录树默认跟随当前任务实际 cwd
   const workspacePath = activeTask ? taskFolder(activeTask) : lastFolder;
   const activeTaskCwd = activeTask?.cwd ?? lastFolder;
+  const activeTaskCwdRef = useRef(activeTaskCwd);
+  activeTaskCwdRef.current = activeTaskCwd;
   const artifactCwd = workflowOf(workspacePath) === 'video' ? activeTaskCwd : null;
   const artifacts = useProjectArtifacts(artifactCwd);
 
@@ -1276,6 +1284,8 @@ export const App: React.FC = () => {
   }, []);
   const handleRevealInTree = useCallback((cwd: string, targetPath: string, line?: number) => {
     if (fileTreeDirtyRef.current) return;
+    // 从终端旁的预览或 CLI 面板文件条进入目录树：用户正在用终端，进入后不收起右侧 CLI
+    if (!(isTreeMaximizedRef.current && isFileTreeOpenRef.current)) treeEntryIntentRef.current = 'expanded';
     setIsHistoryOpen(false);
     setIsDashboardOpen(false);
     const matchesCurrentTree = folderKey(cwd) === folderKey(fileTreeRootPathRef.current);
@@ -1295,9 +1305,11 @@ export const App: React.FC = () => {
   const handleToggleFileTree = useCallback(() => {
     if (fileTreeDirtyRef.current) return;
     setIsHistoryOpen(false);
-    setFileTreeRoot(null);
+    // 打开时把根目录固定为当前任务目录：之后在右侧 CLI 面板切换任务，目录树不会跟着跳走并清空正在预览的文件
+    setFileTreeRoot(isFileTreeOpenRef.current ? null : activeTaskCwdRef.current);
     // 快捷键打开时同样直接最大化占满右侧主区域
     if (!isFileTreeOpenRef.current) {
+      treeEntryIntentRef.current = 'default';
       setIsDashboardOpen(false);
       setFileTreeMaximizeRequest((n) => n + 1);
     }
@@ -1309,14 +1321,20 @@ export const App: React.FC = () => {
     setIsHistoryOpen(false);
     setFileTreeRoot(folderPath);
     if (!sameFolder) {
+      treeEntryIntentRef.current = 'default';
       setIsDashboardOpen(false);
       setFileTreeMaximizeRequest((n) => n + 1);
     }
     setIsFileTreeOpen(!sameFolder);
   }, []);
-  const handleCloseFileTree = useCallback(() => setIsFileTreeOpen(false), []);
+  const handleCloseFileTree = useCallback(() => {
+    treeEntryIntentRef.current = 'default';
+    setIsFileTreeOpen(false);
+  }, []);
   const handleOpenGitCommit = useCallback(() => {
     if (fileTreeDirtyRef.current) return;
+    // 提交窗口关闭后会重新打开目录树：保留用户手动设置的 CLI 面板折叠状态
+    treeEntryIntentRef.current = 'keep';
     setIsFileTreeOpen(false);
     setGitCommitRoot(fileTreeRootPathRef.current);
   }, []);
@@ -1335,6 +1353,7 @@ export const App: React.FC = () => {
   }, [refreshGitBranches]);
   const handleOpenGitConflicts = useCallback(() => {
     if (fileTreeDirtyRef.current) return;
+    treeEntryIntentRef.current = 'keep';
     setIsFileTreeOpen(false);
     setGitConflictRoot(fileTreeRootPathRef.current);
   }, []);
@@ -1343,12 +1362,23 @@ export const App: React.FC = () => {
     setIsFileTreeOpen(true);
   }, []);
   const { screenshotOpen, openScreenshot, closeScreenshot } = useScreenshot();
-  const handleInsertPathToTerminal = useCallback((relPath: string) => {
-    if (!activeTaskIdRef.current) return;
+  // 插入路径到当前任务终端：relPath 相对 baseCwd；当前任务 cwd 与 baseCwd 不同（跨项目 / 工作树）时改用绝对路径。
+  // 任务未运行或写入失败时返回 false，不展开 CLI 面板，由调用方提示失败
+  const handleInsertPathToTerminal = useCallback((relPath: string, baseCwd?: string): boolean => {
+    const task = tasksRef.current.find((item) => item.id === activeTaskIdRef.current);
+    if (!task || !isTaskAlive(task.status)) return false;
+    const text = resolveInsertPath(task.cwd, baseCwd, relPath);
+    const ok = terminalViewportRef.current?.insertTextToActiveTerminal(`${quoteTerminalPath(text)} `) ?? false;
+    if (!ok) return false;
     setIsDashboardOpen(false);
     if (isTreeMaximizedRef.current) setIsTreeCliCollapsed(false);
-    terminalViewportRef.current?.insertTextToActiveTerminal(`${quoteTerminalPath(relPath)} `);
+    return true;
   }, []);
+  // 目录树给出的路径相对目录树根目录
+  const handleInsertTreePath = useCallback(
+    (relPath: string) => handleInsertPathToTerminal(relPath, fileTreeRootPathRef.current),
+    [handleInsertPathToTerminal],
+  );
   // 文件预览「发送到任务」：发给当前任务，终端已退出时不发送
   const handleSendPreviewPrompt = useCallback((prompt: TerminalPrompt): boolean => {
     const task = tasksRef.current.find((item) => item.id === activeTaskIdRef.current);
@@ -1584,13 +1614,22 @@ ${entry.cwd}`,
   }, [activeOpenFile, handleRevealInTree]);
   const handleInsertActiveFile = useCallback(() => {
     if (!activeOpenFile) return;
-    handleInsertPathToTerminal(activeOpenFile.relativePath);
+    handleInsertPathToTerminal(activeOpenFile.relativePath, activeOpenFile.cwd);
   }, [activeOpenFile, handleInsertPathToTerminal]);
+  // 三栏视图里 CLI 面板可切换的任务：与目录树属于同一项目的存活任务（工作树任务归到原仓库，与侧栏分组口径一致）
   const treeSwitchableTasks = useMemo(() => {
     if (!isTreeEmbedded) return [];
-    const targetKey = folderKey(fileTreeRootPath);
-    return visibleTasks.filter((task) => folderKey(taskFolder(task)) === targetKey && isTaskAlive(task.status));
-  }, [isTreeEmbedded, fileTreeRootPath, visibleTasks]);
+    return visibleTasks.filter((task) => isTaskAlive(task.status) && taskBelongsToTree(task, fileTreeRootPath, tasks));
+  }, [isTreeEmbedded, fileTreeRootPath, visibleTasks, tasks]);
+  // 当前任务不属于目录树所在项目（该项目没有存活任务时会保留当前任务）：面板顶部提示，插入路径改用绝对路径
+  const treeTaskMismatch = Boolean(isTreeEmbedded && activeTask && !taskBelongsToTree(activeTask, fileTreeRootPath, tasks));
+  // 进入三栏视图或目录树换根目录时，若当前任务不属于该项目，自动切到该项目第一个存活任务（保留目录树）
+  useEffect(() => {
+    if (!isTreeEmbedded) return;
+    const current = tasksRef.current.find((task) => task.id === activeTaskIdRef.current) ?? null;
+    const next = pickTreeTask(current, fileTreeRootPath, visibleTasksRef.current, tasksRef.current);
+    if (next) selectTaskCore(next, false, true);
+  }, [isTreeEmbedded, fileTreeRootPath, selectTaskCore]);
   const handleToggleTreeCliCollapsed = useCallback(() => setIsTreeCliCollapsed((prev) => !prev), []);
 
   return (
@@ -1714,6 +1753,7 @@ ${entry.cwd}`,
             activeTask={activeTask}
             activeCli={currentGroup}
             switchableTasks={treeSwitchableTasks}
+            taskMismatch={treeTaskMismatch}
             onSelectTask={handleSelectTaskInTreePane}
             activeOpenFile={activeOpenFile}
             canRevealActiveFile={canRevealActiveFile}
@@ -1919,7 +1959,7 @@ ${entry.cwd}`,
             activePreviewPath={filePreview?.path ?? null}
             hasActiveTerminal={Boolean(activeTask)}
             onPreviewFile={handlePreviewFile}
-            onInsertPath={handleInsertPathToTerminal}
+            onInsertPath={handleInsertTreePath}
             onSendPrompt={handleSendPreviewPrompt}
             workflowOf={previewWorkflowOf}
             reviewTargetsFor={reviewTargetsFor}

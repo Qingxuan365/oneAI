@@ -43,7 +43,7 @@ export interface ContextMenuState {
 
 export type FeedbackState = {
   key: string;
-  kind: 'inserted' | 'copied-rel' | 'copied-full' | 'copied-file' | 'copy-failed';
+  kind: 'inserted' | 'insert-failed' | 'copied-rel' | 'copied-full' | 'copied-file' | 'copy-failed';
 };
 
 export const MAX_CACHED_PROJECTS = 20;
@@ -197,14 +197,24 @@ export function clampTreePaneWidth(width: number, containerWidth: number): numbe
   return Math.max(TREE_PANE_MIN_WIDTH, Math.min(max, Math.round(width)));
 }
 
-/** 目录树三栏视图中右侧 CLI 面板的宽度：可拖动，默认 420，最小 320，最大 720，且不超过主区域宽度的 45% */
+/**
+ * 目录树三栏视图中右侧 CLI 面板的宽度：可拖动，默认 420，最小 320，最大 720，且不超过主区域宽度的 45%。
+ * 空间不够时上限优先：窄窗口下 45% 低于 320 时最小宽度让步，但不低于 240（与面板 CSS 的 max(240px, 45%) 一致）；
+ * 传入 reserved（左栏目录树宽度 + 中栏最小宽度）时再保证中栏至少留出这部分空间。
+ */
 export const CLI_PANE_MIN_WIDTH = 320;
 export const CLI_PANE_DEFAULT_WIDTH = 420;
 export const CLI_PANE_MAX_WIDTH = 720;
+export const CLI_PANE_FLOOR_WIDTH = 240;
+/** 三栏视图中间文件预览区的最小宽度：调宽右侧 CLI 面板时不再挤占这部分 */
+export const PREVIEW_PANE_MIN_WIDTH = 320;
 
-export function clampCliPaneWidth(width: number, containerWidth: number): number {
+export function clampCliPaneWidth(width: number, containerWidth: number, reserved = 0): number {
   if (!Number.isFinite(width)) return CLI_PANE_DEFAULT_WIDTH;
   const validContainer = Number.isFinite(containerWidth) && containerWidth > 0 ? containerWidth : 1200;
-  const max = Math.min(CLI_PANE_MAX_WIDTH, Math.max(CLI_PANE_MIN_WIDTH, Math.floor(validContainer * 0.45)));
-  return Math.max(CLI_PANE_MIN_WIDTH, Math.min(max, Math.round(width)));
+  const byRatio = Math.floor(validContainer * 0.45);
+  const byRoom = Number.isFinite(reserved) && reserved > 0 ? Math.floor(validContainer - reserved) : Number.POSITIVE_INFINITY;
+  const max = Math.max(CLI_PANE_FLOOR_WIDTH, Math.min(CLI_PANE_MAX_WIDTH, byRatio, byRoom));
+  const min = Math.min(CLI_PANE_MIN_WIDTH, max);
+  return Math.max(min, Math.min(max, Math.round(width)));
 }

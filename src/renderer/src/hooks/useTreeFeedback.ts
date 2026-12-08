@@ -3,8 +3,8 @@ import type { DirectoryTreeEntry } from '../types';
 import type { FeedbackState } from '../projectTreeModel';
 import { t } from '../i18n';
 
-/** 目录树行内操作（插入路径、复制路径或文件）的即时反馈：1.5 秒后自动消失 */
-export function useTreeFeedback(rootPath: string, onInsertPath?: (relPath: string) => void) {
+/** 目录树行内操作（插入路径、复制路径或文件）的即时反馈：1.5 秒后自动消失；onInsertPath 返回 false 时提示插入失败 */
+export function useTreeFeedback(rootPath: string, onInsertPath?: (relPath: string) => boolean | void) {
   const mountedRef = useRef(true);
   const feedbackTimerRef = useRef(0);
   const [feedback, setFeedback] = useState<FeedbackState | null>(null);
@@ -53,8 +53,8 @@ export function useTreeFeedback(rootPath: string, onInsertPath?: (relPath: strin
   }, [rootPath, showFeedback]);
 
   const handleInsert = useCallback((entry: DirectoryTreeEntry) => {
-    onInsertPath?.(entry.relPath);
-    showFeedback(entry.relPath, 'inserted');
+    const ok = onInsertPath?.(entry.relPath);
+    showFeedback(entry.relPath, ok === false ? 'insert-failed' : 'inserted');
   }, [onInsertPath, showFeedback]);
 
   let statusText = t('单击文件预览，右键更多操作');
@@ -62,6 +62,7 @@ export function useTreeFeedback(rootPath: string, onInsertPath?: (relPath: strin
   let statusErr = false;
   if (feedback) {
     if (feedback.kind === 'inserted') { statusText = t('已插入路径到终端'); statusOk = true; }
+    else if (feedback.kind === 'insert-failed') { statusText = t('插入失败：当前没有运行中的任务'); statusErr = true; }
     else if (feedback.kind === 'copied-rel') { statusText = t('已复制相对路径'); statusOk = true; }
     else if (feedback.kind === 'copied-full') { statusText = t('已复制完整路径'); statusOk = true; }
     else if (feedback.kind === 'copied-file') { statusText = t('已复制文件'); statusOk = true; }

@@ -431,10 +431,10 @@ await build({
         onInsertPath={(relPath) => window.events.push('tree-insert:' + relPath)}
         onRevealInExplorer={(targetPath) => window.events.push('tree-reveal:' + targetPath)} />
     </div>));
-    window.drawTreeCliPane = (collapsed = false) => flushSync(() => root.render(<div id="workspace-main" style={{ marginLeft: 240 }} className="workbench-ui relative flex h-screen">
+    window.drawTreeCliPane = (collapsed = false, insertResult = undefined) => flushSync(() => root.render(<div id="workspace-main" style={{ marginLeft: 240 }} className="workbench-ui relative flex h-screen">
       <div id="workspace-file-slot" className="contents" />
       <ProjectTreeDrawer isOpen onClose={() => window.events.push('tree-close')} rootPath="D:/GitHub/OneAI" gitBranch="main"
-        maximizeRequest={1} hasActiveTerminal onPreviewFile={() => {}} onInsertPath={() => {}} />
+        maximizeRequest={1} hasActiveTerminal onPreviewFile={() => {}} onInsertPath={() => insertResult} />
       <WorkspaceCliPane
         embedded
         collapsed={collapsed}
@@ -4957,6 +4957,38 @@ app.whenReady().then(async () => {
               check('inserting a path from the project tree automatically expands the collapsed right CLI pane',
                 cliToggle()?.getAttribute('aria-expanded') === 'true');
 
+              // 从 Git 提交窗口返回目录树：保留用户手动展开的 CLI 面板，不重置为默认收起
+              const treeCommitTrigger = document.querySelector('[data-file-workspace] button[data-git-commit-trigger]');
+              treeCommitTrigger?.click(); await wait(500);
+              const treeClosedForCommit = slot()?.childElementCount === 0;
+              window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); await wait(500);
+              check('returning from the Git commit dialog keeps the manually expanded right CLI pane',
+                Boolean(treeCommitTrigger) && treeClosedForCommit && slot()?.childElementCount > 0
+                && cliToggle()?.getAttribute('aria-expanded') === 'true');
+
+              // 目录树换到另一个项目：该项目有存活任务时 CLI 面板切到它；没有时保留当前任务、提示不一致，插入路径改用绝对路径
+              const otherRow = otherFolderBtn?.closest('[data-folder-row]');
+              const otherHasAliveTask = Boolean(otherRow?.querySelector('[data-task-id]'));
+              otherFolderBtn?.click(); await wait(500);
+              const mismatchNotice = () => document.querySelector('[data-cli-pane-mismatch]');
+              if (otherHasAliveTask) {
+                check('switching the tree to another project switches the CLI pane to that project task',
+                  slot()?.childElementCount > 0 && !mismatchNotice());
+              } else {
+                check('a tree of a project without running tasks warns that the CLI task belongs to another project',
+                  slot()?.childElementCount > 0 && cliToggle()?.getAttribute('aria-expanded') === 'true' && Boolean(mismatchNotice()));
+                const crossWritesBefore = pickerWrites.length;
+                document.querySelector('[data-tree-path="notes.md"] button[aria-label="插入路径到当前终端"]')?.click(); await wait(200);
+                check('inserting a path from another project tree writes an absolute path instead of a misleading relative one',
+                  pickerWrites.slice(crossWritesBefore).some(([, text]) => {
+                    const written = String(text || '').trim();
+                    return written.includes('notes.md') && written !== 'notes.md';
+                  }));
+              }
+              repoFolderBtn?.click(); await wait(500);
+              check('switching the tree back to the task project clears the mismatch warning',
+                slot()?.childElementCount > 0 && !mismatchNotice());
+
               repoFolderBtn?.click(); await wait(350);
               document.querySelector('[data-sidebar-settings]')?.click(); await wait(250);
               [...document.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes('终端'))?.click(); await wait(120);
@@ -4972,6 +5004,13 @@ app.whenReady().then(async () => {
               [...document.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes('终端'))?.click(); await wait(120);
               document.querySelector('[role="switch"][aria-label="查看目录树时默认收起右侧 CLI"]')?.click(); await wait(120);
               [...document.querySelectorAll('[role="dialog"] button')].find((b) => b.textContent.trim() === '完成')?.click(); await wait(200);
+
+              // 插入路径失败（当前任务未运行）：目录树提示失败，不再显示「已插入」
+              window.drawTreeCliPane(false, false); await wait(400);
+              document.querySelector('[data-tree-path="notes.md"] button[aria-label="插入路径到当前终端"]')?.click(); await wait(120);
+              const insertStatus = document.querySelector('[data-tree-status]')?.textContent || '';
+              check('a failed path insert shows an error instead of the inserted confirmation',
+                insertStatus.includes('插入失败') && !insertStatus.includes('已插入路径到终端'));
             } finally {
               window.electronAPI.listDirectory = prevTreeList;
               window.electronAPI.readPreviewFile = prevTreeRead;
