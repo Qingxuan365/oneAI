@@ -2517,7 +2517,7 @@ try {
             .sort((a, b) => a.installer!.featuredOrder - b.installer!.featuredOrder);
           assert.deepEqual(
             featured.map((cli) => cli.id),
-            ['claude', 'codex', 'agy', 'kimi', 'opencode', 'grok'],
+            ['claude', 'codex', 'agy', 'kimi', 'opencode', 'grok', 'qoder', 'mcode'],
           );
           const validInstallerCmd = (cmd: string) =>
             /^irm ['"]?https:\\/\\/[^'"]+['"]? \\| iex$/.test(cmd)
@@ -2543,8 +2543,8 @@ try {
           assert.equal(isNodeVersionAtLeast(undefined, '22.19.0'), false);
 
           // Preserves request order, deduplicates, and rejects unknown or non-installable IDs
-          const selected = selectInstallableClis(['kimi', 'aider', 'claude', 'opencode', 'kimi', 'not-a-cli', 42, null]);
-          assert.deepEqual(selected.map((cli) => cli.id), ['kimi', 'claude', 'opencode']);
+          const selected = selectInstallableClis(['kimi', 'aider', 'claude', 'opencode', 'mcode', 'qoder', 'zcode', 'kimi', 'not-a-cli', 42, null]);
+          assert.deepEqual(selected.map((cli) => cli.id), ['kimi', 'claude', 'opencode', 'mcode', 'qoder']);
           assert.deepEqual(selectInstallableClis('claude'), []);
 
           // Strips CSI and OSC sequences and normalizes carriage returns
@@ -2876,21 +2876,36 @@ try {
         });
 
 
-        test('Known CLI manifest keeps only the six supported CLIs and ignores others on PATH', async () => {
+        test('Known CLI manifest detects supported commands and aliases and ignores others on PATH', async () => {
           const ids = listKnownClis().map((cli) => cli.id);
-          assert.deepEqual([...ids].sort(), ['agy', 'claude', 'codex', 'grok', 'kimi', 'opencode']);
+          assert.deepEqual([...ids].sort(), ['agy', 'claude', 'codex', 'grok', 'kimi', 'mcode', 'opencode', 'qoder', 'zcode']);
 
           const origPath = process.env.PATH;
           const origPathAlt = process.env.Path;
           const ext = process.platform === 'win32' ? '.cmd' : '';
-          const binDir = path.join(fixtureRoot, 'path-six');
+          const binDir = path.join(fixtureRoot, 'path-known-clis');
           await fsp.mkdir(binDir, { recursive: true });
           for (const f of ['codex', 'kimi', 'pi', 'qwen', 'aider', 'kilocode']) await fsp.writeFile(path.join(binDir, f + ext), '@echo off');
           try {
             process.env.PATH = binDir;
             process.env.Path = binDir;
-            const found = await detectInstalledClis();
-            assert.deepEqual(found.map((c) => c.id).sort(), ['codex', 'kimi']);
+            assert.deepEqual((await detectInstalledClis()).map((c) => c.id).sort(), ['codex', 'kimi']);
+
+            for (const command of ['zcode-windows-x64.exe', 'qodercn' + ext, 'mcode' + ext]) {
+              await fsp.writeFile(path.join(binDir, command), '@echo off');
+            }
+            const newIds = new Set(['mcode', 'qoder', 'zcode']);
+            const detectNew = async () => (await detectInstalledClis()).filter((cli) => newIds.has(cli.id));
+            assert.deepEqual(await detectNew(), [
+              { id: 'zcode', name: 'ZCode', command: 'zcode-windows-x64.exe' },
+              { id: 'qoder', name: 'Qoder', command: 'qodercn' },
+              { id: 'mcode', name: 'MiniMax Code', command: 'mcode' },
+            ]);
+
+            for (const command of ['zcode', 'qoder']) {
+              await fsp.writeFile(path.join(binDir, command + ext), '@echo off');
+            }
+            assert.deepEqual((await detectNew()).map((cli) => cli.command), ['zcode', 'qoder', 'mcode']);
           } finally {
             process.env.PATH = origPath;
             process.env.Path = origPathAlt;

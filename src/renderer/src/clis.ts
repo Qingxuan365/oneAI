@@ -7,7 +7,7 @@ export function defaultWorkspacePath(): string {
 }
 
 /** 首页和欢迎页展示的常用 CLI，设置页在检测完成前也使用此清单 */
-export const FEATURED_CLI_IDS: readonly string[] = ['claude', 'codex', 'agy', 'grok', 'kimi', 'opencode'];
+export const FEATURED_CLI_IDS: readonly string[] = ['claude', 'codex', 'agy', 'grok', 'kimi', 'opencode', 'mcode', 'qoder', 'zcode'];
 
 export function isFeaturedCli(id: string): boolean {
   return FEATURED_CLI_IDS.includes(id);

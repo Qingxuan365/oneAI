@@ -361,7 +361,7 @@ await build({
     window.getDateLocale = dateLocale;
     window.drawOnboarding = (clis, opts = {}) => flushSync(() => root.render(<div className="workbench-ui h-screen"><OnboardingHarness key={opts.resetKey} clis={clis} mode={opts.mode} initialLanguage={opts.initialLanguage} /></div>));
     window.drawBrandIcons = () => flushSync(() => root.render(
-      <div id="brand-icon-grid" className="flex flex-wrap gap-2 p-2">
+      <div id="brand-icon-grid" data-known-count={knownClisFixture.length} className="flex flex-wrap gap-2 p-2">
         {knownClisFixture.map((cli) => (
           <span key={cli.id} data-brand-icon={cli.id}><BrandIcon icon={cli.id} size={20} /></span>
         ))}
@@ -2039,7 +2039,10 @@ app.whenReady().then(async () => {
       window.drawOnboarding([{ id: 'codex', name: 'Codex', icon: 'codex' }, { id: 'claude', name: 'Claude Code', icon: 'claude' }], { mode: 'install', initialLanguage: 'zh-CN', resetKey: 'install-1' }); await tick();
       const installCards = () => [...dialog().querySelectorAll('[data-installable-cli]')].map(el => el.getAttribute('data-installable-cli'));
       check('install mode opens directly on the welcome installer with dismissible close button and no Back button', dialog().querySelector('[data-onboarding-step="welcome"]') && dialog().querySelector('button[aria-label="关闭"]')?.disabled === false && !dialog().textContent.includes('上一步') && !dialog().textContent.includes('工作文件夹'));
-      check('already installed CLIs are filtered out and remaining CLIs are sorted alphabetically', installCards().join('|') === 'agy|grok|kimi|opencode' && [...dialog().querySelectorAll('[data-showcase-cli]')].map(el => el.getAttribute('data-showcase-cli')).join('|') === 'agy|claude|codex|grok|kimi|opencode');
+      check('already installed CLIs are filtered out and remaining CLIs are sorted alphabetically', installCards().join('|') === 'agy|grok|kimi|mcode|opencode|qoder' && [...dialog().querySelectorAll('[data-showcase-cli]')].map(el => el.getAttribute('data-showcase-cli')).join('|') === 'agy|claude|codex|grok|kimi|mcode|opencode|qoder|zcode');
+      const zcodeDocs = dialog().querySelector('[data-manual-install-cli="zcode"] button');
+      zcodeDocs?.click(); await tick();
+      check('ZCode appears with official instructions outside the automatic install queue', zcodeDocs && !dialog().querySelector('#cli-install-check-zcode') && window.events.includes('open:https://github.com/zai-org/ZCode/blob/main/apps/zcode-cli/docs/usage/01-quickstart.md'));
       const updateBtn = dialog().querySelector('[data-showcase-cli="codex"] [data-cli-update]');
       check('an installed CLI with a newer version shows an Update button with both versions in its tooltip', updateBtn && updateBtn.textContent.trim() === '可更新' && updateBtn.title.includes('0.173.0') && updateBtn.title.includes('0.174.0') && updateBtn.title.includes('codex update'));
       check('CLIs without a newer version or not installed show no Update button', dialog().querySelectorAll('[data-cli-update]').length === 1 && !dialog().querySelector('[data-showcase-cli="agy"] [data-cli-update]'));
@@ -2064,7 +2067,7 @@ app.whenReady().then(async () => {
       window.electronAPI.checkCliUpdates = originalCheckCliUpdates;
       window.cliUpdatesFixture = undefined;
       const installListEl = dialog().querySelector('[data-installable-cli-list]');
-      check('installable CLI list holds the remaining featured CLIs without an internal scrollbar', installListEl.scrollHeight <= installListEl.clientHeight && getComputedStyle(installListEl).overflowY !== 'auto');
+      check('the long installer list scrolls inside the welcome panel', installListEl.scrollHeight > installListEl.clientHeight && getComputedStyle(installListEl).overflowY === 'auto');
       check('Git and Node warnings stay hidden until a dependent CLI is checked while OpenCode shows a Node requirement badge', !dialog().querySelector('[data-cli-prereq="git"]') && !dialog().querySelector('[data-cli-prereq="node"]') && Boolean(dialog().querySelector('[data-cli-node-badge="opencode"]')));
       dialog().querySelector('#cli-install-check-kimi').click(); await tick();
       check('checking Kimi without Git shows the auto-install Git notice naming Kimi Code and winget, and updates install button count', Boolean(dialog().querySelector('[data-cli-prereq="git"]')) && dialog().querySelector('[data-cli-prereq="git"]').textContent.includes('Kimi Code') && dialog().querySelector('[data-cli-prereq="git"]').textContent.includes('winget') && dialog().querySelector('[data-cli-install-start]')?.textContent.includes('1'));
@@ -2072,10 +2075,19 @@ app.whenReady().then(async () => {
       check('checking OpenCode without Node.js shows the Node.js warning with download link', Boolean(dialog().querySelector('[data-cli-prereq="node"]')) && dialog().querySelector('[data-cli-prereq="node"]').textContent.includes('OpenCode') && (dialog().querySelector('[data-cli-prereq="node"] button').click(), window.events.includes('open:https://nodejs.org/')));
       dialog().querySelector('#cli-install-check-opencode').click(); await tick();
       dialog().querySelector('[data-cli-select-all]').click(); await tick();
-      check('select all checks every remaining installable CLI', dialog().querySelector('[data-cli-install-start]')?.textContent.includes('4') && dialog().querySelector('[data-cli-select-all]')?.textContent.includes('取消全选'));
+      check('select all checks every remaining installable CLI', dialog().querySelector('[data-cli-install-start]')?.textContent.includes('6') && dialog().querySelector('[data-cli-select-all]')?.textContent.includes('取消全选'));
       dialog().querySelector('[aria-label="复制 Antigravity 安装命令"]').click(); await tick();
       dialog().querySelector('[aria-label="查看 Antigravity 官方文档"]').click(); await tick();
       check('copy command and open docs actions invoke clipboard and shell APIs', window.events.some(e => e.startsWith('copy:irm https://antigravity.google/cli/install.ps1')) && window.events.includes('open:https://antigravity.google/docs/getting-started'));
+      const commandBlock = dialog().querySelector('[data-installable-cli="qoder"] code.block');
+      commandBlock.style.width = '165px';
+      const commandRange = document.createRange();
+      commandRange.selectNodeContents(commandBlock);
+      dialog().querySelector('[aria-label="复制 Qoder 安装命令"]').click(); await tick();
+      check('long install commands wrap without overflow and copy as one complete line',
+        commandRange.getClientRects().length > 1 && commandBlock.scrollWidth <= commandBlock.clientWidth
+        && window.events.includes('copy:irm https://download.qoder.com/qodercli/install.ps1 | iex'));
+      commandBlock.style.removeProperty('width');
 
       let resolveInstall;
       window.cliInstallHandler = (ids) => new Promise((resolve) => {
@@ -2104,6 +2116,9 @@ app.whenReady().then(async () => {
       resolveInstall({ ok: true, results: { agy: { ok: true, detectedAfterInstall: true }, opencode: { ok: false, error: 'Network error' } }, installedIds: ['codex', 'claude', 'agy'] });
       await tick();
       check('finished batch refreshes detected CLIs, marks done and shows retry on failed item', window.events.includes('onboarding-redetect') && dialog().querySelector('[data-installable-cli="agy"]')?.getAttribute('data-install-status') === 'done' && dialog().querySelector('[data-installable-cli="opencode"]')?.getAttribute('data-install-status') === 'error' && dialog().querySelector('[data-installable-cli="opencode"]')?.textContent.includes('Network error') && dialog().querySelector('[data-installable-cli="opencode"]')?.textContent.includes('重试'));
+      check('failed installs explain how to install manually while successful ones omit the hint',
+        dialog().querySelector('[data-installable-cli="opencode"]')?.textContent.includes('在 PowerShell 中手动安装')
+        && !dialog().querySelector('[data-installable-cli="agy"]')?.textContent.includes('在 PowerShell 中手动安装'));
 
       // 提前返回 ok: false 时不应卡在 queued，而是转为 error 并展示错误原因
       window.cliInstallHandler = async () => ({ ok: false, error: 'Unsupported platform' });
@@ -2127,7 +2142,7 @@ app.whenReady().then(async () => {
       dialog().querySelector('#cli-install-check-opencode').click(); await tick();
       check('Node.js 20.18.0 satisfies OpenCode (no minimum version) without warning', !dialog().querySelector('[data-cli-prereq="node"]'));
 
-      // 全部 6 款常用 CLI 已安装时显示完成态；其他已安装的 CLI（如 Pi）不出现在欢迎页
+      // 全部常用 CLI 已安装时显示完成态；其他已安装的 CLI（如 Pi）不出现在欢迎页
       window.drawOnboarding([
         { id: 'claude', name: 'Claude Code', icon: 'claude' },
         { id: 'codex', name: 'Codex', icon: 'codex' },
@@ -2136,9 +2151,12 @@ app.whenReady().then(async () => {
         { id: 'kimi', name: 'Kimi Code', icon: 'kimi' },
         { id: 'opencode', name: 'OpenCode', icon: 'opencode' },
         { id: 'grok', name: 'Grok Build', icon: 'grok' },
+        { id: 'mcode', name: 'MiniMax Code', icon: 'mcode' },
+        { id: 'qoder', name: 'Qoder', icon: 'qoder' },
+        { id: 'zcode', name: 'ZCode', icon: 'zcode' },
       ], { mode: 'install', initialLanguage: 'zh-CN', resetKey: 'install-all-done' }); await tick();
-      check('when all 6 featured CLIs are installed the empty-ready panel is shown', Boolean(dialog().querySelector('[data-all-clis-installed]')) && dialog().querySelector('[data-all-clis-installed]').textContent.includes('6'));
-      check('the welcome page lists only featured CLIs among the detected ones', [...dialog().querySelectorAll('[data-onboarding-clis] li')].map(li => li.textContent.trim()).join('|') === 'Antigravity|Claude Code|Codex|Grok Build|Kimi Code|OpenCode' && !dialog().querySelector('[data-showcase-cli="pi"]'));
+      check('when all featured CLIs are installed the empty-ready panel is shown', Boolean(dialog().querySelector('[data-all-clis-installed]')) && dialog().querySelector('[data-all-clis-installed]').textContent.includes('9') && !dialog().querySelector('[data-manual-install-cli="zcode"]'));
+      check('the welcome page lists only featured CLIs among the detected ones', [...dialog().querySelectorAll('[data-onboarding-clis] li')].map(li => li.textContent.trim()).join('|') === 'Antigravity|Claude Code|Codex|Grok Build|Kimi Code|MiniMax Code|OpenCode|Qoder|ZCode' && !dialog().querySelector('[data-showcase-cli="pi"]'));
       window.cliEnvFixture = { hasGit: true, hasNode: true, nodeVersion: '22.20.0', platform: 'win32' };
       window.cliInstallHandler = async () => ({ ok: true, results: {}, installedIds: [] });
 
@@ -4153,7 +4171,7 @@ app.whenReady().then(async () => {
       window.drawBrandIcons(); await wait(60);
       const iconNodes = [...document.querySelectorAll('#brand-icon-grid [data-brand-icon]')];
       const fallbackIcons = iconNodes.filter((el) => Boolean(el.querySelector('polyline[points="4 17 10 11 4 5"]'))).map((el) => el.getAttribute('data-brand-icon'));
-      check('every known CLI renders a dedicated official brand icon without generic fallback', iconNodes.length === 6 && fallbackIcons.length === 0);
+      check('every known CLI renders a dedicated official brand icon without generic fallback', iconNodes.length === Number(document.getElementById('brand-icon-grid').getAttribute('data-known-count')) && fallbackIcons.length === 0);
 
       // 右键任务卡片：版本号紧跟 OneAI 右侧；AI 任务按需检测改动并展示角标且短缓存复用，系统终端任务不显示「一键审核」
       window.events = [];

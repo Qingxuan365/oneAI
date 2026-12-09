@@ -689,6 +689,7 @@ export interface KnownCliInfo {
   command: string;
   aliases?: string[];
   installer?: CliInstallerMeta;
+  manualInstallDocsUrl?: string;
   update?: CliUpdateMeta;
 }
 

@@ -37,9 +37,9 @@ See [docs/features.md](docs/features.md) for the detailed behavior of every feat
 
 ## Supported CLIs
 
-OneAI supports six CLIs. At startup it looks up their commands on your `PATH` and offers the ones it finds. The list lives in [`src/main/known-clis.json`](src/main/known-clis.json), and Settings → CLI updates lists the ones installed on this computer.
+OneAI supports nine CLIs. At startup it looks up their commands on your `PATH` and offers the ones it finds. The list lives in [`src/main/known-clis.json`](src/main/known-clis.json), and Settings → CLI updates lists the ones installed on this computer.
 
-Antigravity, Claude Code, Codex, Grok Build, Kimi Code and OpenCode.
+Antigravity, Claude Code, Codex, Grok Build, Kimi Code, MiniMax Code, OpenCode, Qoder and ZCode.
 
 A CLI that is not listed can be added under Settings → CLI updates with a name and a start command. All CLIs run in a normal terminal. Extra features depend on each CLI's local session format:
 
@@ -50,7 +50,10 @@ A CLI that is not listed can be added under Settings → CLI updates with a name
 | Kimi Code | yes | yes | yes | not yet | yes |
 | Antigravity | yes | | yes | yes | switch only |
 | Grok Build | | | | | yes |
+| MiniMax Code | | | | | |
 | OpenCode | | | yes | | |
+| Qoder | | | | | |
+| ZCode | | | | | |
 | Custom CLIs | | | | | |
 
 A custom CLI that wraps Claude Code, Codex or Kimi Code can set a "Session format" to show task summaries and the default account's quota in the status bar.

@@ -10,6 +10,7 @@
 ## 2. 进度看板
 
 ### 已完成
+- [x] 2026-12-09 16:38 发布 OneAI 3.0.12：新增 ZCode、Qoder（命令含 `qodercli` / `qodercn` 等别名）与 MiniMax Code（`mcode`）三款常用 CLI，欢迎页与设置页图标墙扩展到 9 款并各自使用官方 Logo；没有官方安装脚本的 ZCode 单独列在安装列表下方，只提供「查看官方文档」入口，不再混入自动安装队列；较长的安装命令自动换行但仍可整条复制，安装失败时提示复制命令到 PowerShell 手动安装或查看官方文档。验证：`tsc`、`check:i18n`（1721 键零缺失）、`check:main`（100/100）、`check:ui`（1092/1092）与 `build:win`（已签名 `OneAI-Setup-3.0.12.exe`，86,612,060 字节）通过（GitHub Release v3.0.12 已上传）。[功能说明](D:/GitHub/OneAI/docs/features.zh-CN.md)
 - [x] 2026-12-08 19:34 项目历史会话：右侧 CLI 面板可查看当前项目及其工作树的会话，支持搜索、CLI 筛选和恢复。项目范围在全局条数上限前应用，可查到较早的归档会话。主进程 100 项测试和 Electron 定向交互检查通过。
 - [x] 2026-12-08 16:52 OneAI 3.0.9 打包与提交：一键安装 CLI 前先并发预检官方下载域名与 npm 镜像（npmmirror），官方源不可达而镜像可达时（Codex、Claude Code、OpenCode）自动改用 npm 镜像并先装好 Node.js，卡片同时展示真正会执行的镜像命令；官方源可达时仍走官方脚本、不会多装依赖，没有登记镜像包的 CLI 只提示风险并保留官方尝试。安装超时改为总时长 30 分钟 + 连续 10 分钟无输出才判定卡死，长时间静默每 30 秒在日志里报一次已用时，避免 Codex 约 188 MB 安装包在慢速网络下被十分钟误杀；`tsc`、`check:i18n`（1703 键零缺失）、`check:main`（97/97）、`check:ui`（1076/1076）与 `build:win`（已签名 `OneAI-Setup-3.0.9.exe`）通过（GitHub Release v3.0.9 已上传）。[功能说明](D:/GitHub/OneAI/docs/features.zh-CN.md)
 - [x] 2026-12-08 16:07 OneAI 3.0.8 打包与提交：目录树三栏视图与右侧 CLI 面板配合打磨——换到其他项目时自动切到该项目的存活任务、没有存活任务时提示不属于此项目并按绝对路径插入、当前任务未运行时插入提示失败、打开目录树固定根目录、从终端侧进入时展开 CLI 面板 / 从 Git 提交与冲突窗口返回时保留折叠状态、窄窗口面板宽度按 45% 上限收到 240 px 下限并给中间预览留 320 px，以及终端恢复显示时先同步行列再回放缓冲；`tsc`、`check:i18n`（1697 键零缺失）、`check:main`（94/94）、`check:ui`（1072/1072）与 `build:win`（已签名 `OneAI-Setup-3.0.8.exe`）通过（GitHub Release v3.0.8 已上传）。[功能说明](D:/GitHub/OneAI/docs/features.zh-CN.md)

@@ -77,6 +77,9 @@ function cliDescription(id: string): string {
     case 'kimi': return t('月之暗面 Kimi Code 终端助手');
     case 'grok': return t('xAI 官方 Grok Build 终端代理');
     case 'opencode': return t('开源多模型终端 AI 编程代理');
+    case 'mcode': return t('MiniMax 官方终端编程助手');
+    case 'qoder': return t('阿里 Qoder 终端编程助手');
+    case 'zcode': return t('智谱 ZCode 终端编程助手');
     default: return '';
   }
 }
@@ -255,6 +258,13 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
     return installableClis.filter((cli) => !detectedIdSet.has(cli.id) || batchSet.has(cli.id));
   }, [installableClis, detectedClis, detectedIdSet, batchSet]);
 
+  const manualInstallClis = useMemo(() => {
+    if (detectedClis === null) return [];
+    return sortClisAlphabetically(knownList.filter((cli): cli is KnownCliInfo & { manualInstallDocsUrl: string } => (
+      isFeaturedCli(cli.id) && Boolean(cli.manualInstallDocsUrl) && !detectedIdSet.has(cli.id)
+    )));
+  }, [knownList, detectedClis, detectedIdSet]);
+
   // 仍处于未安装、可勾选状态的项
   const selectableIds = useMemo(
     () => visibleInstallList
@@ -401,7 +411,8 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
   const isWelcomeStep = step === 2;
   const isInstallOnly = mode === 'install';
   const canInstallAction = Boolean(window.electronAPI?.installClis);
-  const hasAllRecommendedInstalled = detectedClis !== null && installableClis.length > 0 && visibleInstallList.length === 0;
+  const hasAllRecommendedInstalled = detectedClis !== null && showcaseClis.length > 0
+    && showcaseClis.every((cli) => detectedIdSet.has(cli.id)) && visibleInstallList.length === 0;
   const finishLabel = isInstallOnly
     ? t('完成')
     : selectedIds.length > 0 && !isInstalling
@@ -655,15 +666,15 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                 <div className="space-y-1">
                   <p className="text-ui font-semibold text-fg">{t('推荐 CLI 已全部安装')}</p>
                   <p className="text-xs leading-relaxed text-fg-muted">
-                    {t('展示的 {n} 款常用 CLI 均已就绪，可以直接开始使用。', { n: installableClis.length })}
+                    {t('展示的 {n} 款常用 CLI 均已就绪，可以直接开始使用。', { n: showcaseClis.length })}
                   </p>
                 </div>
               </div>
-            ) : installableClis.length === 0 ? (
+            ) : manualInstallClis.length === 0 && installableClis.length === 0 ? (
               <div className="flex flex-1 items-center justify-center rounded-lg border border-dashed border-line px-4 py-8 text-xs text-fg-faint">
                 {t('暂未读取到可自动安装的 CLI 清单，可前往「设置 → CLI 更新」手动管理。')}
               </div>
-            ) : (
+            ) : visibleInstallList.length > 0 && (
               // 最多完整展示 5 张安装卡片（单卡约 5.5rem + 边框，间距 0.5rem），超出时内部滚动，避免撑高欢迎页弹窗
               <div
                 className={
@@ -812,7 +823,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                       </div>
 
                       <div className="mt-1.5 pl-6">
-                        <code className="block truncate rounded bg-canvas/80 px-2 py-1 font-mono text-2xs text-fg-faint select-text" title={effectiveCommand}>
+                        <code className="block select-text whitespace-pre-wrap rounded bg-canvas/80 px-2 py-1 font-mono text-2xs text-fg-faint [overflow-wrap:anywhere]">
                           {effectiveCommand}
                         </code>
                         {networkHint && (
@@ -827,6 +838,11 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                         {errMsg && (
                           <p className="mt-1 break-words text-xs text-danger">{errMsg}</p>
                         )}
+                        {isError && (
+                          <p className="mt-1 text-xs leading-relaxed text-fg-muted">
+                            {t('请复制上方命令，在 PowerShell 中手动安装，或查看官方文档。')}
+                          </p>
+                        )}
                         {warnMsg && (
                           <p className="mt-1 break-words text-xs text-warning">{warnMsg}</p>
                         )}
@@ -836,6 +852,27 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                 })}
               </div>
             )}
+
+            {manualInstallClis.map((cli) => (
+              <div key={cli.id} data-manual-install-cli={cli.id} className="flex shrink-0 items-center gap-2.5 rounded-lg border border-line bg-muted px-3 py-2.5">
+                <BrandIcon icon={cli.id} size={20} />
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-ui font-medium text-fg">{cli.name}</span>
+                    <code className="rounded bg-canvas px-1.5 py-0.5 font-mono text-2xs text-fg-subtle">{cli.command}</code>
+                  </div>
+                  <p className="mt-0.5 text-xs text-fg-muted">{cliDescription(cli.id)}</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void window.electronAPI?.openExternal?.(cli.manualInstallDocsUrl)}
+                  className="btn-secondary shrink-0 px-2.5 py-1 text-xs"
+                  aria-label={t('查看 {name} 官方文档', { name: cli.name })}
+                >
+                  <ExternalLink size={12} />{t('查看官方文档')}
+                </button>
+              </div>
+            ))}
 
             {(installLog || isInstalling) && (
               <div className="shrink-0 rounded-lg border border-line bg-surface" data-cli-install-log>

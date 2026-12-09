@@ -37,9 +37,9 @@ OneAI 把 Codex、Claude Code、Kimi Code、OpenCode 等 AI 编程 CLI 放进同
 
 ## 支持的 CLI
 
-OneAI 支持 6 款 CLI。启动时按你的 `PATH` 查找它们的命令，只提供找到的 CLI。清单在 [`src/main/known-clis.json`](src/main/known-clis.json)，「设置 → CLI 更新」列出本机已安装的那些。
+OneAI 支持 9 款 CLI。启动时按你的 `PATH` 查找它们的命令，只提供找到的 CLI。清单在 [`src/main/known-clis.json`](src/main/known-clis.json)，「设置 → CLI 更新」列出本机已安装的那些。
 
-Antigravity、Claude Code、Codex、Grok Build、Kimi Code、OpenCode。
+Antigravity、Claude Code、Codex、Grok Build、Kimi Code、MiniMax Code、OpenCode、Qoder、ZCode。
 
 不在清单里的 CLI，可在「设置 → CLI 更新」填写名称和启动命令添加。所有 CLI 都在普通终端里运行，额外功能取决于各 CLI 的本机会话格式：
 
@@ -50,7 +50,10 @@ Antigravity、Claude Code、Codex、Grok Build、Kimi Code、OpenCode。
 | Kimi Code | 支持 | 支持 | 支持 | 暂不支持 | 支持 |
 | Antigravity | 支持 | | 支持 | 支持 | 仅切换 |
 | Grok Build | | | | | 支持 |
+| MiniMax Code | | | | | |
 | OpenCode | | | 支持 | | |
+| Qoder | | | | | |
+| ZCode | | | | | |
 | 自定义 CLI | | | | | |
 
 包装 Claude Code、Codex 或 Kimi Code 的自定义 CLI，可设置「会话格式」来显示任务摘要和状态栏里默认账号的额度。

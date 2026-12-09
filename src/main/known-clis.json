@@ -76,5 +76,35 @@
       "probeUrl": "https://antigravity.google/cli/install.ps1"
     },
     "update": { "versionUrl": "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/{platform}.json", "command": "agy update" }
+  },
+  {
+    "id": "zcode",
+    "name": "ZCode",
+    "command": "zcode",
+    "aliases": ["zcode-windows-x64.exe", "zcode-windows-arm64.exe"],
+    "manualInstallDocsUrl": "https://github.com/zai-org/ZCode/blob/main/apps/zcode-cli/docs/usage/01-quickstart.md"
+  },
+  {
+    "id": "qoder",
+    "name": "Qoder",
+    "command": "qoder",
+    "aliases": ["qodercli", "qodercn", "qoderclicn"],
+    "installer": {
+      "featuredOrder": 8,
+      "powershellCommand": "irm https://download.qoder.com/qodercli/install.ps1 | iex",
+      "docsUrl": "https://docs.qoder.com/cli/installation",
+      "probeUrl": "https://download.qoder.com/qodercli/install.ps1"
+    }
+  },
+  {
+    "id": "mcode",
+    "name": "MiniMax Code",
+    "command": "mcode",
+    "installer": {
+      "featuredOrder": 9,
+      "powershellCommand": "irm https://filecdn.minimax.chat/public/install.ps1 | iex",
+      "docsUrl": "https://github.com/MiniMax-AI/minimax-code#quick-start",
+      "probeUrl": "https://filecdn.minimax.chat/public/install.ps1"
+    }
   }
 ]

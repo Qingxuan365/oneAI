@@ -1523,7 +1523,7 @@ export const App: React.FC = () => {
   // 没有活动任务时的引导：仅在当前没有活动任务时构建 JSX，避免常规运行期间每次状态更新无谓重算
   const hasActiveTask = Boolean(activeTask);
   const hasMissingRecommendedCli = useMemo(
-    () => Boolean(installed) && knownClis.some((cli) => isFeaturedCli(cli.id) && Boolean(cli.installer?.powershellCommand) && !installed?.[cli.id]),
+    () => Boolean(installed) && knownClis.some((cli) => isFeaturedCli(cli.id) && Boolean(cli.installer?.powershellCommand || cli.manualInstallDocsUrl) && !installed?.[cli.id]),
     [installed, knownClis],
   );
   const workspaceBranch = gitBranches[folderKey(workspacePath)];

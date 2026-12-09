@@ -111,6 +111,21 @@ export const BrandIcon: React.FC<BrandIconProps> = React.memo(({ icon, className
         </svg>
       );
 
+    case 'mcode':
+    case 'qoder':
+    case 'zcode':
+      // 产品官网使用的图标，随应用打包。
+      return (
+        <img
+          src={icon === 'mcode' ? './minimax-code-logo.png' : `./${icon}-logo.png`}
+          width={size}
+          height={size}
+          alt=""
+          draggable={false}
+          className={`shrink-0 ${className}`}
+        />
+      );
+
     case 'agy':
     case 'antigravity':
       // Google Antigravity 官方渐变徽标，取自本机 Antigravity IDE 安装包 media/antigravity-gradient-logo.svg
