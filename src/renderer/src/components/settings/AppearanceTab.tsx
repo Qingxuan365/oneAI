@@ -186,18 +186,8 @@ export function AppearanceTab({ settings, update, appearance }: SettingsTabProps
           </button>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            data-bg-choose-image
-            disabled={bgSelecting}
-            onClick={() => void handleSelectBackgroundImage()}
-            className="btn-secondary py-1 text-xs"
-          >
-            <ImageIcon size={13} />
-            <span>{settings.workspaceBackgroundImage ? t('更换图片') : t('选择本地图片')}</span>
-          </button>
-          {bgPreset !== 'none' && (
+        {bgPreset !== 'none' && (
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               data-bg-clear
@@ -207,13 +197,13 @@ export function AppearanceTab({ settings, update, appearance }: SettingsTabProps
               <Trash2 size={13} />
               <span>{t('清除背景')}</span>
             </button>
-          )}
-          {bgPreset === 'custom' && settings.workspaceBackgroundImage && (
-            <span className="min-w-0 flex-1 truncate font-mono text-2xs text-fg-faint" title={settings.workspaceBackgroundImage}>
-              {settings.workspaceBackgroundImage.split(/[\\/]/).pop()}
-            </span>
-          )}
-        </div>
+            {bgPreset === 'custom' && settings.workspaceBackgroundImage && (
+              <span className="min-w-0 flex-1 truncate font-mono text-2xs text-fg-faint" title={settings.workspaceBackgroundImage}>
+                {settings.workspaceBackgroundImage.split(/[\\/]/).pop()}
+              </span>
+            )}
+          </div>
+        )}
 
         {bgError && (
           <p role="alert" className="text-xs text-danger">{bgError}</p>

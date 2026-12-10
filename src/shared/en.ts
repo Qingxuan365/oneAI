@@ -1039,8 +1039,6 @@ export const EN: Record<string, string> = {
   '无背景': 'None',
   '纯色主题': 'Theme color',
   '自定义图片': 'Custom image',
-  '选择本地图片': 'Choose local image',
-  '更换图片': 'Change image',
   '清除背景': 'Clear background',
   '背景可见度': 'Background visibility',
   '背景模糊度': 'Background blur',

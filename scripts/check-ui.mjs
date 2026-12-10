@@ -1720,7 +1720,7 @@ app.whenReady().then(async () => {
       bgPresets[1].click(); await tick(100);
       const bgLayer = () => document.querySelector('[data-workspace-background]');
       check('selecting built-in macOS Tahoe wallpaper mounts background layer and reveals visibility/blur sliders', window.currentSettings().workspaceBackgroundPreset === 'tahoe' && bgLayer()?.dataset.workspaceBackground === 'tahoe' && Boolean(document.querySelector('[data-bg-opacity-slider]')) && Boolean(document.querySelector('[data-bg-blur-slider]')));
-      document.querySelector('[data-bg-choose-image]').click(); await tick(120);
+      document.querySelector('[data-bg-preset="custom"]').click(); await tick(120);
       check('selecting a custom local image updates preset to custom and mounts custom background layer', window.currentSettings().workspaceBackgroundPreset === 'custom' && window.currentSettings().workspaceBackgroundImage === 'C:/Pictures/custom-wall.png' && bgLayer()?.dataset.workspaceBackground === 'custom');
       document.querySelector('[data-bg-clear]').click(); await tick(100);
       check('clearing workspace background restores none and unmounts background layer', window.currentSettings().workspaceBackgroundPreset === 'none' && !bgLayer());
