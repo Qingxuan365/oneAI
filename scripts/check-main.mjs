@@ -861,6 +861,12 @@ try {
           assert.equal(claude.prompts[1].at, now - 2_000);
           assert.equal(claude.truncated, undefined);
 
+          await fsp.appendFile(path.join(claudeDir, 'claude-sess.jsonl'), Array.from({ length: 501 }, (_, i) => JSON.stringify({ type: 'user', message: { content: 'extra ' + i } })).join('\\n') + '\\n');
+          const clippedHistory = await readTaskPrompts({ taskId: 'c1', tasks: [claudeTask] });
+          assert.equal(clippedHistory.truncated, true);
+          assert.equal(clippedHistory.prompts.length, 500);
+          assert.equal(firstSessionPrompt(clippedHistory), null);
+
           // Codex：只认 event_msg/user_message；同文件夹两个任务按创建时间各自归属
           const codexHome = path.join(fixtureRoot, 'prompt-codex');
           const writeRollout = async (id: string, birthOffset: number, prompts: string[]) => {
@@ -2517,7 +2523,7 @@ try {
             .sort((a, b) => a.installer!.featuredOrder - b.installer!.featuredOrder);
           assert.deepEqual(
             featured.map((cli) => cli.id),
-            ['claude', 'codex', 'agy', 'kimi', 'opencode', 'grok', 'qoder', 'mcode'],
+            ['claude', 'codex', 'agy', 'kimi', 'grok', 'qoder', 'mcode'],
           );
           const validInstallerCmd = (cmd: string) =>
             /^irm ['"]?https:\\/\\/[^'"]+['"]? \\| iex$/.test(cmd)
@@ -2529,7 +2535,7 @@ try {
           }
           assert.equal(featured.find((cli) => cli.id === 'claude')?.installer?.requiresGit, true);
           assert.equal(featured.find((cli) => cli.id === 'kimi')?.installer?.requiresGit, true);
-          assert.equal(featured.find((cli) => cli.id === 'opencode')?.installer?.requiresNode, true);
+          assert.equal(known.find((cli) => cli.id === 'opencode')?.manualInstallDocsUrl, 'https://opencode.ai/docs/');
 
           // Node.js version parsing and minimum version comparison
           assert.equal(parseNodeVersion('v22.19.0\\n'), '22.19.0');
@@ -2544,7 +2550,7 @@ try {
 
           // Preserves request order, deduplicates, and rejects unknown or non-installable IDs
           const selected = selectInstallableClis(['kimi', 'aider', 'claude', 'opencode', 'mcode', 'qoder', 'zcode', 'kimi', 'not-a-cli', 42, null]);
-          assert.deepEqual(selected.map((cli) => cli.id), ['kimi', 'claude', 'opencode', 'mcode', 'qoder']);
+          assert.deepEqual(selected.map((cli) => cli.id), ['kimi', 'claude', 'mcode', 'qoder']);
           assert.deepEqual(selectInstallableClis('claude'), []);
 
           // Strips CSI and OSC sequences and normalizes carriage returns
@@ -2631,12 +2637,12 @@ try {
           // 没有预检报告时保持官方安装，不因为网络抖动误装 Node.js
           assert.deepEqual(prepareInstallClis(known, null).map((cli) => cli.source), ['official', 'official']);
 
-          // 登记清单必须能预检，镜像包只登记官方确实发布的三个
+          // 登记清单必须能预检，镜像包只登记受支持的 Windows 安装包
           const installers = listKnownClis().filter((cli) => cli.installer);
           for (const cli of installers) assert.ok(cli.installer!.probeUrl?.startsWith('https://'), cli.id + ' has a probe URL');
           assert.deepEqual(
             installers.filter((cli) => cli.installer!.npmMirrorPackage).map((cli) => cli.id).sort(),
-            ['claude', 'codex', 'opencode'],
+            ['claude', 'codex'],
           );
 
           // 网络不可用时探测返回不可达而不是抛错（测试环境的 net.fetch 会直接失败）
@@ -2750,6 +2756,17 @@ try {
           assert.deepEqual(ran, ['git', 'node', 'kimi', 'pi', 'codex']);
           assert.equal(result.results.pi.ok, true);
         });
+        test('CLI install fails when the script succeeds but its command is missing', async () => {
+          const service = new CliInstallerService({
+            runCommand: async () => ({ ok: true, exitCode: 0 }),
+            detectInstalledIds: async () => new Set<string>(),
+            refreshPath: async () => {},
+          });
+          const result = await service.runQueue([{ id: 'codex', command: 'mock' }], { skipInstalled: true });
+          assert.equal(result.results.codex.ok, false);
+          assert.equal(result.results.codex.detectedAfterInstall, false);
+        });
+
         test('CLI update check parses versions, resolves npm or manifest sources, returns update commands and caches latest versions', async () => {
           assert.equal(parseCliVersion('2.1.334 (Claude Code)'), '2.1.334');
           assert.equal(parseCliVersion('codex-cli 0.173.0'), '0.173.0');
@@ -2913,6 +2930,8 @@ try {
         });
 
         test('One-click review builds single-line localized prompts and non-duplicating review titles', () => {
+          assert.match(buildReviewPrompt({ taskTitle: 'A' }), /git diff --cached/);
+          assert.match(buildReviewPrompt({ taskTitle: 'A', scope: 'session', historyTruncated: true }), /历史记录读取不完整/);
           setRendererLanguage('zh-CN');
           assert.equal(buildReviewTaskTitle('Auth Refactor'), '审核：Auth Refactor');
           assert.equal(buildReviewTaskTitle('审核：Auth Refactor'), '审核：Auth Refactor');
@@ -3134,8 +3153,10 @@ try {
             assert.equal(await fsp.readFile(path.join(root, '.tmp', 'handoffs', '.gitignore'), 'utf8'), '*\\n');
             assert.equal(await statHandoffFile(root, rel), null, 'not written yet');
             await fsp.writeFile(path.join(root, rel), '# notes\\n');
+            assert.equal(await statHandoffFile(root, rel), null, 'partial file must not release gate');
+            await fsp.appendFile(path.join(root, rel), '<!-- ONEAI_HANDOFF_COMPLETE -->');
             const stat = await statHandoffFile(root, rel);
-            assert.equal(stat?.size, 8);
+            assert.equal(stat?.size, 8 + Buffer.byteLength('<!-- ONEAI_HANDOFF_COMPLETE -->'));
             // 同名文件已存在：换一个新名字，不会读到旧内容
             assert.deepEqual(await prepareHandoffFile(root, rel), { ok: true, path: '.tmp/handoffs/20261205-0900-登录重构-2.md' });
             // 已有的 .gitignore 不覆盖
@@ -5399,7 +5420,7 @@ try {
   const fixtureRoot = path.join(outDir, 'fixtures');
   await fs.mkdir(fixtureRoot, { recursive: true });
   const exitCode = await new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [suiteFile], {
+    const child = spawn(process.execPath, [...(process.argv[2] ? ['--test-name-pattern', process.argv[2]] : []), suiteFile], {
       stdio: 'inherit',
       windowsHide: true,
       env: { ...process.env, ONEAI_CHECK_FIXTURE_ROOT: fixtureRoot },

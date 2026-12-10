@@ -3,6 +3,7 @@ import { AlertTriangle, Check, GitBranch, GitCommitHorizontal, GitMerge, Loader2
 import type { GitChangeDiffResult, GitChangeStatus, GitStatusEntry, GitStatusResult } from '../../../shared/types';
 import { t } from '../i18n';
 import { Modal } from './Modal';
+import { GitSplitDiff } from './GitSplitDiff';
 
 const MAX_DIFF_LINES = 6000;
 
@@ -57,6 +58,7 @@ export function GitCommitModal({ rootPath, onClose, onOpenConflicts, onCommitted
   const [checkedPaths, setCheckedPaths] = useState<Set<string>>(() => new Set());
   const [selectedPath, setSelectedPath] = useState('');
   const [diff, setDiff] = useState<GitChangeDiffResult | null>(null);
+  const [splitDiff, setSplitDiff] = useState(true);
   const [message, setMessage] = useState('');
   const [committing, setCommitting] = useState(false);
   const [commitError, setCommitError] = useState<string | null>(null);
@@ -207,6 +209,8 @@ export function GitCommitModal({ rootPath, onClose, onOpenConflicts, onCommitted
 
   const lines = diff?.ok && diff.diff ? diff.diff.replace(/\r?\n$/, '').split(/\r?\n/) : [];
   const isConflictDiff = selectedEntry?.status === 'conflicted';
+  const visibleLines = lines.slice(0, MAX_DIFF_LINES);
+  const canSplitDiff = !isConflictDiff && visibleLines.some((line) => line.startsWith('@@ '));
 
   return (
     <Modal
@@ -376,6 +380,11 @@ export function GitCommitModal({ rootPath, onClose, onOpenConflicts, onCommitted
                 <p className="min-w-0 truncate font-mono text-fg" title={selectedEntry?.originalPath ? `${selectedEntry.originalPath} -> ${selectedPath}` : selectedPath}>
                   {selectedEntry?.originalPath ? `${selectedEntry.originalPath} → ${selectedPath}` : selectedPath}
                 </p>
+                {canSplitDiff && (
+                  <button type="button" className="btn-secondary shrink-0" onClick={() => setSplitDiff(!splitDiff)}>
+                    {splitDiff ? t('单栏差异') : t('并排对比')}
+                  </button>
+                )}
                 {selectedEntry && (
                   <span className={`shrink-0 text-2xs font-medium ${statusBadge(selectedEntry.status).className}`}>
                     {statusBadge(selectedEntry.status).label}
@@ -397,13 +406,15 @@ export function GitCommitModal({ rootPath, onClose, onOpenConflicts, onCommitted
                 </div>
               ) : (
                 <div className="min-h-0 flex-1 overflow-auto" tabIndex={0}>
-                  <pre className="min-w-max py-1 font-mono text-xs leading-5" data-git-change-diff>
-                    {lines.slice(0, MAX_DIFF_LINES).map((line, index) => (
-                      <span key={index} className={`block px-3 ${diffLineClass(line, isConflictDiff)}`}>
-                        {line || ' '}
-                      </span>
-                    ))}
-                  </pre>
+                  {canSplitDiff && splitDiff ? <GitSplitDiff lines={visibleLines} /> : (
+                    <pre className="min-w-max py-1 font-mono text-xs leading-5" data-git-change-diff>
+                      {visibleLines.map((line, index) => (
+                        <span key={index} className={`block px-3 ${diffLineClass(line, isConflictDiff)}`}>
+                          {line || ' '}
+                        </span>
+                      ))}
+                    </pre>
+                  )}
                   {lines.length > MAX_DIFF_LINES && (
                     <p className="px-3 py-2 text-xs text-fg-subtle">
                       {t('仅显示前 {count} 行差异', { count: MAX_DIFF_LINES })}

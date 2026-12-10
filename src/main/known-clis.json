@@ -43,14 +43,7 @@
     "id": "opencode",
     "name": "OpenCode",
     "command": "opencode",
-    "installer": {
-      "featuredOrder": 6,
-      "powershellCommand": "npm install -g @opencode/cli@latest",
-      "docsUrl": "https://opencode.ai/docs",
-      "requiresNode": true,
-      "probeUrl": "https://registry.npmjs.org/@opencode%2Fcli/latest",
-      "npmMirrorPackage": "@opencode/cli"
-    },
+    "manualInstallDocsUrl": "https://opencode.ai/docs/",
     "update": { "npmPackage": "@opencode/cli", "command": "opencode upgrade" }
   },
   {

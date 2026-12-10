@@ -1,31 +1,29 @@
-// 白噪音：用 Web Audio 实时合成雨声、风声和棕噪音，不依赖音频资源文件，关闭时关闭 AudioContext，零后台开销。
-export type WhiteNoiseKind = 'off' | 'follow' | 'rain' | 'wind' | 'brown';
-export type WhiteNoiseSound = 'rain' | 'wind' | 'brown';
+// 白噪音：用 Web Audio 实时合成雨声、夜虫鸣、落叶声和冬风，不依赖音频资源文件，关闭时关闭 AudioContext，零后台开销。
+import type { AtmosphereEffect, WorkspaceAtmosphere } from './workspaceAtmosphere';
 
-export const WHITE_NOISE_KINDS: WhiteNoiseKind[] = ['off', 'follow', 'rain', 'wind', 'brown'];
+export type WhiteNoiseSound = 'rain' | 'insects' | 'leaves' | 'winterWind';
 
-export function isWhiteNoiseKind(value: unknown): value is WhiteNoiseKind {
-  return typeof value === 'string' && (WHITE_NOISE_KINDS as string[]).includes(value);
-}
+export const ATMOSPHERE_SOUNDS: Record<AtmosphereEffect, WhiteNoiseSound> = {
+  rain: 'rain',
+  fireflies: 'insects',
+  leaves: 'leaves',
+  snow: 'winterWind',
+};
 
 export function clampWhiteNoiseVolume(value: unknown, fallback = 40): number {
   if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
   return Math.max(0, Math.min(100, Math.round(value)));
 }
 
-/** 把设置换算成实际播放的声音与 0~1 的响度；「跟随雨雪」按画面强度选声音并随之调节响度。 */
 export function resolveWhiteNoise(
-  kind: WhiteNoiseKind,
+  atmosphere: WorkspaceAtmosphere,
+  muted: boolean,
   volume: number,
-  rainIntensity: number,
-  snowIntensity: number,
 ): { sound: WhiteNoiseSound | null; level: number } {
   const base = clampWhiteNoiseVolume(volume, 0) / 100;
-  if (kind === 'off' || base <= 0) return { sound: null, level: 0 };
-  if (kind !== 'follow') return { sound: kind, level: base };
-  if (rainIntensity > 0) return { sound: 'rain', level: base * (0.4 + 0.6 * rainIntensity / 100) };
-  if (snowIntensity > 0) return { sound: 'wind', level: base * (0.4 + 0.6 * snowIntensity / 100) };
-  return { sound: null, level: 0 };
+  if (!atmosphere.enabled || muted || base <= 0) return { sound: null, level: 0 };
+  const { effect, strengths } = atmosphere;
+  return { sound: ATMOSPHERE_SOUNDS[effect], level: base * (0.4 + 0.6 * strengths[effect] / 100) };
 }
 
 const FADE_SECONDS = 0.6;
@@ -102,24 +100,44 @@ function buildSound(audio: AudioContext, sound: WhiteNoiseSound, dest: AudioNode
     bodyGain.gain.value = 0.5;
     body.connect(bodyFilter).connect(bodyGain).connect(out);
     sources.push(hiss, body, lfo(audio, 0.07, 0.08, hissGain.gain));
-  } else if (sound === 'wind') {
+  } else if (sound === 'insects') {
+    const chirps = audio.createBuffer(1, audio.sampleRate * 12, audio.sampleRate);
+    const samples = chirps.getChannelData(0);
+    for (const [start, frequency, count] of [[0.8, 3100, 3], [3.4, 2600, 2], [6.2, 3350, 4], [9.8, 2900, 3]]) {
+      for (let pulse = 0; pulse < count; pulse++) {
+        const offset = Math.round((start + pulse * 0.16) * audio.sampleRate);
+        const length = Math.round(0.09 * audio.sampleRate);
+        for (let i = 0; i < length; i++) {
+          const time = i / audio.sampleRate;
+          const envelope = Math.sin(Math.PI * i / length) ** 2;
+          samples[offset + i] = 0.08 * envelope * Math.sin(2 * Math.PI * (frequency * time + 250 * time ** 2));
+        }
+      }
+    }
+    const src = loopSource(audio, chirps);
+    src.connect(out);
+    sources.push(src);
+  } else if (sound === 'winterWind') {
     // 棕噪音经带通滤波，中心频率与响度各自缓慢摆动，形成阵风
     const src = loopSource(audio, brown!);
     const filter = audio.createBiquadFilter();
     filter.type = 'bandpass';
-    filter.frequency.value = 520;
+    filter.frequency.value = 300;
     filter.Q.value = 1.1;
     const gust = audio.createGain();
     gust.gain.value = 0.9;
     src.connect(filter).connect(gust).connect(out);
-    sources.push(src, lfo(audio, 0.11, 260, filter.frequency), lfo(audio, 0.06, 0.35, gust.gain));
+    sources.push(src, lfo(audio, 0.11, 140, filter.frequency), lfo(audio, 0.06, 0.35, gust.gain));
   } else {
-    const src = loopSource(audio, brown!);
+    const src = loopSource(audio, white!);
     const filter = audio.createBiquadFilter();
-    filter.type = 'lowpass';
-    filter.frequency.value = 700;
-    src.connect(filter).connect(out);
-    sources.push(src);
+    filter.type = 'bandpass';
+    filter.frequency.value = 1900;
+    filter.Q.value = 0.9;
+    const rustle = audio.createGain();
+    rustle.gain.value = 0.12;
+    src.connect(filter).connect(rustle).connect(out);
+    sources.push(src, lfo(audio, 0.47, 0.1, rustle.gain), lfo(audio, 0.19, 420, filter.frequency));
   }
 
   sources.forEach((s) => s.start());

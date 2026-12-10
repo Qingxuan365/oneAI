@@ -1,5 +1,5 @@
 // 安装前网络预检：并发探测官方安装源与 npm 镜像是否可达。
-// 只发 HEAD 请求（任何 HTTP 响应都算可达，包括 404 / 403），只用于决定走官方脚本还是 npm 镜像。
+// 检查 HTTP 成功状态；不支持 HEAD 时回退 GET，并立即取消响应体。
 import { net } from 'electron';
 import type { CliInstallProbe, CliInstallProbeReport, KnownCliInfo } from '../shared/types';
 import { hostOfUrl, npmMirrorUrlOf, officialProbeUrlOf } from '../shared/cliInstallSource';
@@ -14,13 +14,20 @@ type Reachability = { ok: boolean; error?: string };
 
 async function probeReachable(url: string): Promise<Reachability> {
   try {
-    await net.fetch(url, {
-      method: 'HEAD',
-      redirect: 'follow',
-      signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
+    const signal = AbortSignal.timeout(PROBE_TIMEOUT_MS);
+    let response = await net.fetch(url, {
+      method: 'HEAD', redirect: 'follow', signal,
       headers: { 'cache-control': 'no-cache' },
     });
-    return { ok: true };
+    if (response.status === 405 || response.status === 501) {
+      await response.body?.cancel();
+      response = await net.fetch(url, {
+        method: 'GET', redirect: 'follow', signal,
+        headers: { 'cache-control': 'no-cache', Range: 'bytes=0-0' },
+      });
+    }
+    await response.body?.cancel();
+    return response.ok ? { ok: true } : { ok: false, error: `HTTP ${response.status}` };
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : String(error) };
   }

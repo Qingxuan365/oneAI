@@ -19,6 +19,8 @@ export const THEME_MODE: Record<ThemeId, 'light' | 'dark'> = {
   'solarized-light': 'light',
   'idea-classic-light': 'light',
   'one-dark': 'dark',
+  'github-light': 'light',
+  'gruvbox-dark': 'dark',
 };
 
 export type ThemeGroup = 'basic' | 'eyecare' | 'editor';
@@ -41,4 +43,6 @@ export const THEME_OPTIONS: ReadonlyArray<{ id: ThemeId; label: string; group: T
   { id: 'solarized-light', label: 'Solarized Light', group: 'editor', swatch: ['#fdf6e3', '#1e76b4'] },
   { id: 'idea-classic-light', label: 'IntelliJ Light', group: 'editor', swatch: ['#ffffff', '#2470b3'] },
   { id: 'one-dark', label: 'One Dark', group: 'editor', swatch: ['#282c34', '#61afef'] },
+  { id: 'github-light', label: 'GitHub Light', group: 'editor', swatch: ['#ffffff', '#0969da'] },
+  { id: 'gruvbox-dark', label: 'Gruvbox Dark', group: 'editor', swatch: ['#282828', '#fabd2f'] },
 ];

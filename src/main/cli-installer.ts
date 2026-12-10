@@ -282,10 +282,10 @@ export class CliInstallerService {
         installedNow = await this.deps.detectInstalledIds(false);
         const detectedAfterInstall = cli.detect ? await cli.detect().catch(() => false) : installedNow.has(cli.id);
 
-        if (cli.detect && outcome.ok && !detectedAfterInstall) {
+        if (outcome.ok && !detectedAfterInstall) {
           // 安装命令成功但仍检测不到（或 Node.js 版本仍不够），按依赖没装好处理
-          failedPrerequisites.add(cli.id);
-          const message = t('{name} 安装命令已完成，但仍未检测到可用版本，可能需要重启 OneAI 或手动安装。', { name: CLI_PREREQUISITES[cli.id as CliPrerequisiteId].name });
+          if (cli.detect) failedPrerequisites.add(cli.id);
+          const message = t('{name} 安装命令已完成，但仍未检测到可用版本，可能需要重启 OneAI 或手动安装。', { name: CLI_PREREQUISITES[cli.id as CliPrerequisiteId]?.name ?? listKnownClis().find((item) => item.id === cli.id)?.name ?? cli.id });
           results[cli.id] = { ok: false, detectedAfterInstall, error: message };
           this.emit({ type: 'status', cliId: cli.id, status: 'error', error: message, detectedAfterInstall });
         } else if (outcome.ok) {

@@ -1,8 +1,8 @@
 import React, { useEffect, useMemo } from 'react';
 import { ArrowUpCircle, ChevronRight, ChevronsDownUp, ChevronsUpDown, FolderPlus, History, House, LayoutDashboard, MonitorPlay, PanelLeftOpen, Plus, Scissors, Settings } from 'lucide-react';
 import { isTaskAlive } from '../taskStatus';
-import { Account, CliDef, FolderEntry, GitStatusResult, HistoryEntry, MusicStream, TaskSession, UpdateState, WorkScheduleGreetings } from '../types';
-import { folderKey, orderedTasks, RecentFolder, taskFolder } from '../workspaceState';
+import { Account, CliDef, FolderEntry, GitStatusResult, MusicStream, TaskSession, UpdateState, WorkScheduleGreetings } from '../types';
+import { folderKey, orderedTasks, taskFolder } from '../workspaceState';
 import { AppLogo } from './AppLogo';
 import { MusicPlayer } from './MusicPlayer';
 import { HomeGreeting } from './HomeGreeting';
@@ -12,7 +12,6 @@ import { attentionTasks, describeUpdateBadge, groupTasksByFolder, clampSidebarWi
 import { useSidebarResize } from '../hooks/useSidebarResize';
 import { useTaskRename } from '../hooks/useTaskRename';
 import { useSidebarDrag } from '../hooks/useSidebarDrag';
-import { useRecentSection } from '../hooks/useRecentSection';
 import { useFolderGitChanges } from '../hooks/useFolderGitChanges';
 import { useTaskRuntimeInfo } from '../hooks/useTaskRuntimeInfo';
 import { useSidebarMenu } from '../hooks/useSidebarMenu';
@@ -24,7 +23,6 @@ import { SidebarContextMenu } from './sidebar/SidebarContextMenu';
 import { CollapsedTaskStrip } from './sidebar/CollapsedTaskStrip';
 import { SidebarHeader } from './sidebar/SidebarHeader';
 import { FolderSection } from './sidebar/FolderSection';
-import { RecentTasks } from './sidebar/RecentTasks';
 import { AttentionTasks } from './sidebar/AttentionTasks';
 import type { ProjectWorkflow } from '../../../shared/workflows';
 
@@ -51,8 +49,6 @@ export interface SidebarProps {
   workEndTime?: string;
   /** 各时段自定义提示语，空串使用默认提示语 */
   greetingMessages?: Partial<WorkScheduleGreetings>;
-  /** 由历史会话归类出的「最近任务」文件夹 */
-  recentFolders?: RecentFolder[];
   activeTaskId: string | null;
   /** Dashboard 主视图是否处于激活状态 */
   isDashboardActive?: boolean;
@@ -67,8 +63,6 @@ export interface SidebarProps {
   onToggleCollapse?: () => void;
   onToggleAllFolders?: (expand: boolean) => void;
   onClearStoppedTasks?: (folderPath: string) => void;
-  onPinRecentFolder?: (folderPath: string) => void;
-  onRemoveRecentFolder?: (folderPath: string) => void;
   onAddFolder: () => void;
   onOpenDashboard?: () => void;
   onOpenHome?: () => void;
@@ -108,7 +102,6 @@ export interface SidebarProps {
   /** 提示词历史：打开任务会话里发过的提示词列表；canOpenPromptHistory 判断该任务的 CLI 是否有可读的会话记录 */
   onOpenPromptHistory?: (taskId: string) => void;
   canOpenPromptHistory?: (task: TaskSession) => boolean;
-  onResumeHistory?: (entry: HistoryEntry) => void;
   onOpenHistory?: () => void;
   onOpenSettings?: () => void;
   /** 底栏截图按钮：在 OneAI 窗口内框选区域截图 */
@@ -128,7 +121,7 @@ export { SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_WIDTH } from '../sidebarModel';
 
 const NO_STREAMS: MusicStream[] = [];
 
-/** 左侧导航：品牌区（图标、名称、版本、任务状态弧线）、数据面板 / 主页卡片、「项目」分区（文件夹与任务树）、「最近任务」分区、音乐播放器与底栏（设置、截图）；各部分在 ./sidebar/ */
+/** 左侧导航：品牌区（图标、名称、版本、任务状态弧线）、数据面板 / 主页卡片、「项目」分区（文件夹与任务树）、音乐播放器与底栏（设置、截图）；各部分在 ./sidebar/ */
 export const Sidebar: React.FC<SidebarProps> = React.memo(({
   isCollapsed,
   clis,
@@ -144,7 +137,6 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
   workStartTime,
   workEndTime,
   greetingMessages,
-  recentFolders = [],
   activeTaskId,
   isDashboardActive = false,
   unreadTaskIds,
@@ -155,8 +147,6 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
   onToggleCollapse,
   onToggleAllFolders,
   onClearStoppedTasks,
-  onPinRecentFolder,
-  onRemoveRecentFolder,
   onAddFolder,
   onOpenDashboard,
   onOpenHome,
@@ -183,7 +173,6 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
   onHandoffTask,
   onOpenPromptHistory,
   canOpenPromptHistory,
-  onResumeHistory,
   onOpenHistory,
   onOpenSettings,
   onStartScreenshot,
@@ -197,7 +186,6 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
   const { asideRef, resizeHandleRef, startSidebarResize } = useSidebarResize(isCollapsed, width, onResizeWidth);
   const rename = useTaskRename(onRenameTask);
   const drag = useSidebarDrag();
-  const recent = useRecentSection();
 
   // 切换、恢复或快捷键选中任务后，保证当前任务行在侧栏可见区域内（含折叠窄条与刚展开侧栏时）
   const activeTask = tasks.find((task) => task.id === activeTaskId);
@@ -229,7 +217,7 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
   const allFoldersExpanded = folders.length > 0 && folders.every((folder) => folder.isExpanded);
   const updateBadge = describeUpdateBadge(updateState, ignoredUpdateVersion, Boolean(onOpenUpdate));
 
-  // 右键菜单：新建任务（文件夹「+」）、文件夹行、任务行、最近任务文件夹共用
+  // 右键菜单：新建任务（文件夹「+」）、文件夹行、任务行共用
   const menuCtl = useSidebarMenu();
   const { menu, setMenu, menuTriggerRef, openNewMenu } = menuCtl;
 
@@ -242,7 +230,7 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
     [folders, tasks, unreadTaskIds, isDashboardActive, activeTaskId, attentionSince],
   );
 
-  // 「项目」分区整体收起，与「最近任务」一样记在本机
+  // 「项目」分区整体收起，记在本机
   const [projectsCollapsed, setProjectsCollapsed] = usePersistentState('oneai_projects_collapsed', (raw) => raw === 'true');
 
   // 折叠窄条点文件夹：展开该文件夹与侧栏，渲染后滚动到它
@@ -283,8 +271,6 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
       onOpenFolder={onOpenFolder}
       onClearStoppedTasks={onClearStoppedTasks}
       onRemoveFolder={onRemoveFolder}
-      onPinRecentFolder={onPinRecentFolder}
-      onRemoveRecentFolder={onRemoveRecentFolder}
       onReviewTask={onReviewTask}
       onHandoffTask={onHandoffTask}
       onOpenPromptHistory={onOpenPromptHistory}
@@ -515,16 +501,6 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
             />
           ))}
         </div>}
-
-        <RecentTasks
-          recentFolders={recentFolders}
-          gitBranches={gitBranches}
-          recent={recent}
-          menuTriggerRef={menuTriggerRef}
-          setMenu={setMenu}
-          onOpenHistory={onOpenHistory}
-          onResumeHistory={onResumeHistory}
-        />
       </div>
 
       {showMusicPlayer && <MusicPlayer key="music-player" directory={musicDirectory} streams={musicStreams} />}

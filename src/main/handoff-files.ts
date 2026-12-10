@@ -67,7 +67,14 @@ export async function statHandoffFile(cwd: unknown, relPath: unknown): Promise<H
   if (!await isDirectory(cwd) || !isValidHandoffPath(relPath)) return null;
   try {
     const stat = await fs.promises.stat(path.join(cwd as string, relPath));
-    return stat.isFile() ? { size: stat.size, mtimeMs: stat.mtimeMs } : null;
+    if (!stat.isFile()) return null;
+    const handle = await fs.promises.open(path.join(cwd as string, relPath), 'r');
+    try {
+      const tail = Buffer.alloc(Math.min(stat.size, 256));
+      await handle.read(tail, 0, tail.length, Math.max(0, stat.size - tail.length));
+      if (!tail.toString('utf8').trimEnd().endsWith('<!-- ONEAI_HANDOFF_COMPLETE -->')) return null;
+    } finally { await handle.close(); }
+    return { size: stat.size, mtimeMs: stat.mtimeMs };
   } catch {
     return null;
   }

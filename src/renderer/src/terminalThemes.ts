@@ -127,6 +127,22 @@ const ONE_DARK_TERMINAL_THEME = {
   brightMagenta: '#e48bff', brightCyan: '#63d4e0', brightWhite: '#ffffff',
 };
 
+const GITHUB_LIGHT_TERMINAL_THEME = {
+  background: '#ffffff', foreground: '#24292f', cursor: '#0969da', selectionBackground: '#0969da30',
+  black: '#24292f', red: '#cf222e', green: '#116329', yellow: '#4d2d00', blue: '#0969da',
+  magenta: '#8250df', cyan: '#1b7c83', white: '#57606a', brightBlack: '#6e7781',
+  brightRed: '#a40e26', brightGreen: '#1a7f37', brightYellow: '#633c01', brightBlue: '#218bff',
+  brightMagenta: '#a475f9', brightCyan: '#3192aa', brightWhite: '#24292f',
+};
+
+const GRUVBOX_DARK_TERMINAL_THEME = {
+  background: '#282828', foreground: '#ebdbb2', cursor: '#fabd2f', selectionBackground: '#665c54',
+  black: '#504945', red: '#cc241d', green: '#98971a', yellow: '#d79921', blue: '#458588',
+  magenta: '#b16286', cyan: '#689d6a', white: '#a89984', brightBlack: '#928374',
+  brightRed: '#fb4934', brightGreen: '#b8bb26', brightYellow: '#fabd2f', brightBlue: '#83a598',
+  brightMagenta: '#d3869b', brightCyan: '#8ec07c', brightWhite: '#ebdbb2',
+};
+
 const TERMINAL_THEMES: Record<ThemeId, typeof DARK_TERMINAL_THEME> = {
   light: LIGHT_TERMINAL_THEME,
   dark: DARK_TERMINAL_THEME,
@@ -144,6 +160,8 @@ const TERMINAL_THEMES: Record<ThemeId, typeof DARK_TERMINAL_THEME> = {
   'solarized-light': SOLARIZED_LIGHT_TERMINAL_THEME,
   'idea-classic-light': IDEA_CLASSIC_LIGHT_TERMINAL_THEME,
   'one-dark': ONE_DARK_TERMINAL_THEME,
+  'github-light': GITHUB_LIGHT_TERMINAL_THEME,
+  'gruvbox-dark': GRUVBOX_DARK_TERMINAL_THEME,
 };
 
 /** 启用工作区壁纸时终端底色透明，透出底层壁纸与主题遮罩 */

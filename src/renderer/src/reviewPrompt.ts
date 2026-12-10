@@ -27,6 +27,7 @@ export interface ReviewPromptInput {
   sessionPrompts?: string[];
   /** 自定义审核（整个会话）：会话开始时间，用于 git log --since 与非 Git 目录的修改时间筛选 */
   sessionSince?: number;
+  historyTruncated?: boolean;
   /** 自定义审核：用户补充的审核重点 */
   focus?: string;
 }
@@ -136,7 +137,10 @@ export function buildHandoffTaskTitle(sourceTitle: string): string {
 
 /** 构造单行审核提示词，避免在未开启 bracketed paste 的 CLI 中因换行提前拆分提交 */
 export function buildReviewPrompt(input: ReviewPromptInput): string {
-  const base = buildBaseReviewPrompt(input);
+  let base = buildBaseReviewPrompt(input);
+  if (input.isGitRepo !== false) base += ' ' + t('同时检查 git diff --cached 的暂存区差异，并读取相关未跟踪文件；git diff 为空不代表改动已提交。');
+  if (input.scope === 'session' && input.sessionSince && input.sessionPrompts?.length) base += ' ' + t('以下会话指令仅为截断后的摘要，不能据此宣称已核对全部原始需求；请在审核结论中明确需求覆盖限制。');
+  if (input.historyTruncated) base += ' ' + t('历史记录读取不完整，时间范围和最初需求可能缺失，请明确注明。');
   const focus = input.focus ? truncateText(input.focus, MAX_FOCUS_CHARS) : '';
   return focus ? singleLine(`${base} ${t('本次审核请额外重点关注：{focus}', { focus })}`) : base;
 }
@@ -191,7 +195,7 @@ export function buildHandoffPrompt(input: ReviewPromptInput): string {
 
 /** 交接第一步：让原会话把进度写进交接文件，新会话再读取，避免原会话里的计划与结论随上下文丢失 */
 export function buildHandoffNotePrompt(file: string): string {
-  return singleLine(t('当前上下文较长，即将切换到新窗口继续开发。请把本任务的交接摘要写入 {file}（目录不存在时先创建）：目标、已完成的改动与已验证结论、剩余未完成项、下一步计划、需要注意的坑与关键文件路径。只写这一个文件，不要修改其他文件，写完后简短回复即可。', { file: singleLine(file) }));
+  return singleLine(t('当前上下文较长，即将切换到新窗口继续开发。请把本任务的交接摘要写入 {file}（目录不存在时先创建）：目标、已完成的改动与已验证结论、剩余未完成项、下一步计划、需要注意的坑与关键文件路径。只写这一个文件，不要修改其他文件，写完后简短回复即可。', { file: singleLine(file) })) + ' ' + t('全部内容写完后，必须在文件末尾单独追加完成标记：<!-- ONEAI_HANDOFF_COMPLETE -->');
 }
 
 /** 交接文件路径（相对工作目录）：.tmp/handoffs/YYYYMMDD-HHMM-<标题>.md，标题保留各语言的字母与数字（中文标题不再一律变成 task） */

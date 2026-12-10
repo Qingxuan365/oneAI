@@ -35,22 +35,24 @@ export function parseCodexUserLine(line: string): TaskPrompt | null {
 /** 逐行流式解析会话文件末尾 MAX_READ_BYTES（首行可能被截断，解析失败自动跳过），只保留最近 MAX_PROMPTS 条 */
 async function collectPrompts(file: string, parse: (line: string) => TaskPrompt | null): Promise<{ prompts: TaskPrompt[]; truncated: boolean }> {
   const prompts: TaskPrompt[] = [];
+  let clipped = false;
   const push = (line: string) => {
     const prompt = parse(line);
     if (!prompt) return;
+    if (prompt.text.length > MAX_PROMPT_CHARS || prompts.length >= MAX_PROMPTS) clipped = true;
     prompts.push({ ...prompt, text: clipPrompt(prompt.text) });
     if (prompts.length > MAX_PROMPTS) prompts.shift();
   };
   if (file.endsWith('.zst')) {
     const text = await readZstTail(file, MAX_READ_BYTES);
     for (const line of text.split('\n')) push(line);
-    return { prompts, truncated: text.length >= MAX_READ_BYTES };
+    return { prompts, truncated: clipped || text.length >= MAX_READ_BYTES };
   }
   const { size } = await fs.promises.stat(file);
   const start = Math.max(0, size - MAX_READ_BYTES);
   const lines = readline.createInterface({ input: fs.createReadStream(file, { start, encoding: 'utf8' }), crlfDelay: Infinity });
   for await (const line of lines) push(line);
-  return { prompts, truncated: start > 0 };
+  return { prompts, truncated: clipped || start > 0 };
 }
 
 /** 与侧栏摘要同一套归属规则，找到任务对应的会话 */

@@ -40,8 +40,8 @@ await build({
     import { UpdateModal } from './src/renderer/src/components/UpdateModal';
     import { BrandIcon } from './src/renderer/src/components/BrandIcon';
     import { ScreenshotOverlay } from './src/renderer/src/components/ScreenshotOverlay';
-    import { WorkspaceRain } from './src/renderer/src/components/WorkspaceRain';
-    import { WorkspaceSnow } from './src/renderer/src/components/WorkspaceSnow';
+    import { WorkspaceAtmosphereLayer } from './src/renderer/src/components/WorkspaceAtmosphereLayer';
+    import { DEFAULT_ATMOSPHERE } from './src/renderer/src/workspaceAtmosphere';
     import { WorkspaceBackground } from './src/renderer/src/components/WorkspaceBackground';
     import knownClisFixture from './src/main/known-clis.json';
     import { THEME_IDS } from './src/shared/types';
@@ -263,11 +263,9 @@ await build({
       const st = (id, fallback = 'idle') => runningSet.has(id) ? 'running' : fallback;
       const tasks = [mkTask('side-a', 'codex', 'D:/GitHub/OneAI', { title: 'Side a', status: st('side-a') }), mkTask('side-b', 'codex', 'D:/GitHub/OneAI', { title: 'Side b', status: st('side-b') }), mkTask('side-c', 'claude', 'D:/sports', { title: 'Side c', status: st('side-c') }), mkTask('side-d', 'claude', 'D:/sports', { title: 'Side d', status: st('side-d', 'stopped') }), mkTask('side-t', 'terminal', 'D:/sports', { title: 'Side t', status: st('side-t') })];
       const folders = window.sidebarFolders ?? [{ path: 'D:/GitHub/OneAI', isExpanded: true }, { path: 'D:/sports', isExpanded: true }, { path: 'D:/empty', isExpanded: true }];
-      const entry = (id, cliId, title, ago) => ({ id, cliId, title, cwd: 'D:/plan', updatedAt: Date.now() - ago, command: cliId + ' resume ' + id });
-      const recent = [{ key: keyOf('D:/plan'), path: 'D:/plan', updatedAt: Date.now() - 3600000, total: 7, entries: [entry('h1', 'codex', 'History one', 3600000), entry('h2', 'claude', 'History two', 7200000)] }];
       flushSync(() => root.render(<div className="workbench-ui flex h-screen">
         <Sidebar isCollapsed={isCollapsed} isDashboardActive={isDashboardActive} width={customWidth} clis={CLIS} folders={folders} tasks={tasks} activeTaskId="side-a" unreadTaskIds={new Set(['side-a', 'side-b'])}
-          gitBranches={{ [keyOf('D:/GitHub/OneAI')]: 'main', [keyOf('D:/sports')]: 'feature/x', [keyOf('D:/plan')]: 'dev' }} recentFolders={recent}
+          gitBranches={{ [keyOf('D:/GitHub/OneAI')]: 'main', [keyOf('D:/sports')]: 'feature/x' }}
           workStartTime={greetingOpts?.workStartTime}
           workEndTime={greetingOpts?.workEndTime}
           greetingMessages={greetingOpts?.greetingMessages}
@@ -279,7 +277,6 @@ await build({
           onToggleCollapse={() => window.events.push('toggle-collapse')}
           onToggleAllFolders={(expand) => window.events.push('toggle-all:' + expand)}
           onClearStoppedTasks={(p) => window.events.push('clear-stopped:' + p)}
-          onPinRecentFolder={(p) => window.events.push('pin-recent:' + p)}
           onAddFolder={() => window.events.push('add-folder')} onOpenSettings={() => window.events.push('open-settings')} onStartScreenshot={() => window.events.push('screenshot')} onOpenDashboard={() => window.events.push('open-dashboard')} onSelectTask={(id) => window.events.push('select:' + id)}
           onToggleFolder={(p) => window.events.push('toggle:' + p)} onOpenFolderTree={(p) => window.events.push('open-tree:' + p)} onReorderFolder={(s, t) => window.events.push('reorder-folder:' + s + '>' + t)}
           onToggleFolderPin={(p) => window.events.push('pin-folder:' + p)}
@@ -290,7 +287,7 @@ await build({
           onOpenPromptHistory={(id) => window.events.push('prompt-history:' + id)} canOpenPromptHistory={(task) => task.groupId !== 'terminal'}
           onReorderTask={(s, t) => window.events.push('reorder:' + s + '>' + t)}
           onRestartTask={(id) => window.events.push('restart:' + id)} onOpenFolder={(p) => window.events.push('open:' + p)} onRemoveFolder={(p) => window.events.push('remove:' + p)}
-          onResumeHistory={(e) => window.events.push('resume:' + e.id)} onOpenHistory={() => window.events.push('history')}
+          onOpenHistory={() => window.events.push('history')}
           musicStreams={withMusic ? MUSIC_STREAMS : undefined} />
       </div>));
     };
@@ -334,7 +331,7 @@ await build({
       </div>));
     };
     function SettingsHarness({ initialCustomClis = [], detected = { codex: true, claude: true, grok: true, kimi: false } }) {
-      const [settings, setSettings] = React.useState({ theme: 'dark', glassMaterial: 'tinted', rainIntensity: 0, snowIntensity: 0, workspaceBackgroundPreset: 'none', workspaceBackgroundImage: '', workspaceBackgroundOpacity: 32, workspaceBackgroundBlur: 0, voiceReminderEnabled: true, workReminderHours: 1, workStartTime: '09:00', workEndTime: '18:00', greetingMessages: { morning: '', noon: '', afternoon: '', evening: '' }, terminalFontSize: 15, terminalLineHeight: 1.3, uiScale: 'comfortable', terminalCursorStyle: 'bar', terminalCursorBlink: true, previewMinimap: true, treeCliDefaultCollapsed: true, musicDirectory: '', musicPlayerVisible: true, musicStreams: [], topbarDateVisible: true, language: 'zh-CN', onboardingDone: true, accounts: [], customClis: initialCustomClis });
+      const [settings, setSettings] = React.useState({ theme: 'dark', glassMaterial: 'tinted', workspaceAtmosphere: DEFAULT_ATMOSPHERE, workspaceBackgroundPreset: 'none', workspaceBackgroundImage: '', workspaceBackgroundOpacity: 32, workspaceBackgroundBlur: 0, voiceReminderEnabled: true, workReminderHours: 1, workStartTime: '09:00', workEndTime: '18:00', greetingMessages: { morning: '', noon: '', afternoon: '', evening: '' }, terminalFontSize: 15, terminalLineHeight: 1.3, uiScale: 'comfortable', terminalCursorStyle: 'bar', terminalCursorBlink: true, previewMinimap: true, treeCliDefaultCollapsed: true, musicDirectory: '', musicPlayerVisible: true, musicStreams: [], topbarDateVisible: true, language: 'zh-CN', onboardingDone: true, accounts: [], customClis: initialCustomClis });
       setLanguage(settings.language);
       window.currentSettings = () => settings;
       window.currentCustomClis = () => settings.customClis;
@@ -344,8 +341,7 @@ await build({
         : null;
       return <>
         <WorkspaceBackground preset={settings.workspaceBackgroundPreset} customImageUrl={customBgUrl} opacity={settings.workspaceBackgroundOpacity} blur={settings.workspaceBackgroundBlur} />
-        <WorkspaceRain intensity={settings.rainIntensity} theme={settings.theme === 'system' ? 'dark' : settings.theme} />
-        <WorkspaceSnow intensity={settings.snowIntensity} theme={settings.theme === 'system' ? 'dark' : settings.theme} />
+        <WorkspaceAtmosphereLayer atmosphere={settings.workspaceAtmosphere} theme={settings.theme === 'system' ? 'dark' : settings.theme} />
         <SettingsModal isOpen onClose={() => {}} settings={settings} onUpdateSettings={setSettings} onResetDefault={() => {}} onLoginAccount={(a) => window.events.push('login:' + a.name)} onSwitchAgyAccount={() => window.events.push('agy-switch')}
           fallbackKnownClis={[{ id: 'codex', name: 'Codex', command: 'codex' }, { id: 'claude', name: 'Claude Code', command: 'claude' }, { id: 'opencode', name: 'OpenCode', command: 'opencode' }, { id: 'grok', name: 'Grok Build', command: 'grok' }]} installed={detected}
           onCustomClisChange={(list) => setSettings((prev) => ({ ...prev, customClis: list }))} onRedetectClis={() => window.events.push('redetect')} onOpenCliInstaller={() => window.events.push('open-cli-installer')}
@@ -566,6 +562,11 @@ app.whenReady().then(async () => {
   const win = new BrowserWindow({ show: false, width: 1440, height: 900, webPreferences: { backgroundThrottling: false } });
   win.webContents.setAudioMuted(true);
   win.webContents.on('console-message', (_event, level, message) => { if (level >= 3) console.error(message); });
+  const origExecJs = win.webContents.executeJavaScript.bind(win.webContents);
+  win.webContents.executeJavaScript = async (code, ...args) => {
+    try { return await origExecJs(code, ...args); }
+    catch (error) { console.error('FAILED_SCRIPT_START>>>' + String(code).slice(0, 400) + '<<<FAILED_SCRIPT_END'); throw error; }
+  };
   try {
     await win.loadFile(require('node:path').join(__dirname, 'fixture.html'));
     if (process.env.ONEAI_P1_VIDEO) {
@@ -992,7 +993,7 @@ app.whenReady().then(async () => {
     await win.webContents.debugger.sendCommand('Input.insertText', { text: '重命名后的任务' });
     await key('Enter', 'Enter', 13, '\\r');
     result.push({ name: 'F2 renames task without leaving a blue focus outline on the task card', ok: await win.webContents.executeJavaScript("(() => { const btn = document.querySelector('[data-task-id=task] button[data-keep-focus]'); return window.events.includes('rename:重命名后的任务') && document.activeElement === btn && btn?.dataset.renameFocused === 'true' && getComputedStyle(btn).outlineStyle === 'none'; })()") });
-    // 侧栏交互：文件夹树、Git 分支、「+」CLI 菜单、右键菜单、中键关闭、键盘与拖拽排序（任务只能在文件夹内、文件夹整体排序）、最近任务
+    // 侧栏交互：文件夹树、Git 分支、「+」CLI 菜单、右键菜单、中键关闭、键盘与拖拽排序（任务只能在文件夹内、文件夹整体排序）
     result.push(...await win.webContents.executeJavaScript(\`(async () => {
       const checks = [];
       const check = (name, ok) => checks.push({ name, ok: Boolean(ok) });
@@ -1127,25 +1128,14 @@ app.whenReady().then(async () => {
       drag(folderRows()[1], 'drop'); await tick();
       check('dragging a folder onto another reorders the folders', window.events.includes('reorder-folder:D:/GitHub/OneAI>D:/sports'));
 
-      const recentSection = document.querySelector('[data-recent-section]');
-      check('recent section lists folders collapsed by default', recentSection && recentSection.textContent.includes('最近任务') && recentSection.textContent.includes('plan') && !recentSection.querySelector('[data-history-id]'));
-      check('recent folder shows its git branch and session total', recentSection.querySelector('[data-git-branch]')?.textContent === 'dev' && recentSection.textContent.includes('7'));
-      recentSection.querySelector('button[aria-expanded]').click(); await tick();
-      check('expanding a recent folder lists its sessions and the remainder', recentSection.querySelectorAll('[data-history-id]').length === 2 && recentSection.textContent.includes('还有 5 个'));
-      window.events = [];
-      recentSection.querySelector('[data-history-id="h1"]').click();
-      check('clicking a recent session resumes it', window.events.includes('resume:h1'));
-      [...recentSection.querySelectorAll('button')].find(b => b.textContent.includes('还有 5 个')).click();
-      check('the remainder link opens the full history', window.events.includes('history'));
-      check('recent section header no longer repeats the history entry',
-        !recentSection.querySelector('.sidebar-section-head button[aria-label="查看所有历史会话"]') && !recentSection.querySelector('.sidebar-section-head').textContent.includes('全部'));
+      check('the sidebar omits the Recent tasks section', !document.querySelector('[data-recent-section]'));
       {
         const projectsToggle = document.querySelector('[data-sidebar-projects-toggle]');
         projectsToggle.click(); await tick();
         const collapsedOk = projectsToggle.getAttribute('aria-expanded') === 'false' && folderRows().length === 0
-          && localStorage.getItem('oneai_projects_collapsed') === 'true' && Boolean(document.querySelector('[data-recent-section]'));
+          && localStorage.getItem('oneai_projects_collapsed') === 'true';
         projectsToggle.click(); await tick();
-        check('the Projects section collapses and expands like Recent tasks and remembers the state',
+        check('the Projects section collapses and expands and remembers the state',
           collapsedOk && projectsToggle.getAttribute('aria-expanded') === 'true' && folderRows().length === 3 && localStorage.getItem('oneai_projects_collapsed') === 'false');
       }
       document.querySelector('[data-sidebar-new-project]').click();
@@ -1705,7 +1695,7 @@ app.whenReady().then(async () => {
       [...document.querySelectorAll('[role="tab"]')].find(t => t.textContent.includes('外观')).click(); await tick(200);
       const names = label => [...document.querySelectorAll('[aria-label="' + label + '"] button')].map(b => b.textContent.trim()).join('|');
       check('settings lists the eye-care themes', names('护眼主题色') === '豆沙绿|羊皮纸|薰衣草|雾灰|暖夜|北极灰蓝|森夜|墨夜');
-      check('settings lists exactly six classic editor themes', names('编辑器配色主题') === 'Darcula|Monokai|Solarized Dark|Solarized Light|IntelliJ Light|One Dark');
+      check('settings lists exactly eight classic editor themes', names('编辑器配色主题') === 'Darcula|Monokai|Solarized Dark|Solarized Light|IntelliJ Light|One Dark|GitHub Light|Gruvbox Dark');
       const glassButtons = [...document.querySelectorAll('[aria-label="界面玻璃材质"] button[data-glass-option]')];
       check('appearance settings exposes the 3 macOS 27 glass material tiers with tinted selected by default', glassButtons.map(b => b.dataset.glassOption).join('|') === 'clear|tinted|solid' && glassButtons[1]?.getAttribute('aria-pressed') === 'true');
       glassButtons[0].click(); await tick(100);
@@ -1735,37 +1725,25 @@ app.whenReady().then(async () => {
       document.querySelector('[data-bg-clear]').click(); await tick(100);
       check('clearing workspace background restores none and unmounts background layer', window.currentSettings().workspaceBackgroundPreset === 'none' && !bgLayer());
 
-      // 工作区下雨效果：默认关闭零开销、开关恢复、强度预设与 Canvas pointer-events: none
-      const rainSwitch = () => document.querySelector('[role="switch"][aria-label="开启下雨效果"]');
-      const rainCanvas = () => document.querySelector('[data-workspace-rain]');
-      check('workspace rain canvas is not mounted by default when intensity is 0', !rainCanvas() && rainSwitch()?.getAttribute('aria-checked') === 'false');
-      rainSwitch().click(); await tick(100);
-      check('toggling rain switch on mounts rain canvas with default 35% intensity and pointer-events none', window.currentSettings().rainIntensity === 35 && Boolean(rainCanvas()) && rainCanvas().dataset.rainIntensity === '35' && getComputedStyle(rainCanvas()).pointerEvents === 'none' && rainSwitch()?.getAttribute('aria-checked') === 'true');
-      const stormBtn = document.querySelector('[data-rain-preset="100"]');
-      stormBtn.click(); await tick(100);
-      check('rain intensity preset adjusts rain size to 100%', window.currentSettings().rainIntensity === 100 && rainCanvas()?.dataset.rainIntensity === '100');
-      rainSwitch().click(); await tick(100);
-      check('toggling rain switch off sets intensity to 0 and unmounts rain canvas', window.currentSettings().rainIntensity === 0 && !rainCanvas() && rainSwitch()?.getAttribute('aria-checked') === 'false');
-      rainSwitch().click(); await tick(100);
-      check('toggling rain switch back on restores previous non-zero intensity', window.currentSettings().rainIntensity === 100 && rainCanvas()?.dataset.rainIntensity === '100');
-      document.querySelector('[data-rain-preset="0"]').click(); await tick(100);
-      check('rain preset Off turns rain off cleanly', window.currentSettings().rainIntensity === 0 && !rainCanvas());
-
-      // 工作区下雪效果：默认关闭、开关恢复、强度预设与 Canvas pointer-events: none
-      const snowSwitch = () => document.querySelector('[role="switch"][aria-label="开启下雪效果"]');
-      const snowCanvas = () => document.querySelector('[data-workspace-snow]');
-      check('workspace snow canvas is not mounted by default when intensity is 0', !snowCanvas() && snowSwitch()?.getAttribute('aria-checked') === 'false');
-      snowSwitch().click(); await tick(100);
-      check('toggling snow switch on mounts snow canvas with default 40% intensity and pointer-events none', window.currentSettings().snowIntensity === 40 && Boolean(snowCanvas()) && snowCanvas().dataset.snowIntensity === '40' && getComputedStyle(snowCanvas()).pointerEvents === 'none' && snowSwitch()?.getAttribute('aria-checked') === 'true');
-      const blizzardBtn = document.querySelector('[data-snow-preset="100"]');
-      blizzardBtn.click(); await tick(100);
-      check('snow intensity preset adjusts snow size to 100%', window.currentSettings().snowIntensity === 100 && snowCanvas()?.dataset.snowIntensity === '100');
-      snowSwitch().click(); await tick(100);
-      check('toggling snow switch off sets intensity to 0 and unmounts snow canvas', window.currentSettings().snowIntensity === 0 && !snowCanvas() && snowSwitch()?.getAttribute('aria-checked') === 'false');
-      snowSwitch().click(); await tick(100);
-      check('toggling snow switch back on restores previous non-zero intensity', window.currentSettings().snowIntensity === 100 && snowCanvas()?.dataset.snowIntensity === '100');
-      document.querySelector('[data-snow-preset="0"]').click(); await tick(100);
-      check('snow preset Off turns snow off cleanly', window.currentSettings().snowIntensity === 0 && !snowCanvas());
+      const atmosphereSwitch = document.querySelector('[role="switch"][aria-label="开启工作区氛围"]');
+      const atmosphereCanvas = () => document.querySelector('[data-ambient-layer]');
+      const effects = [...document.querySelectorAll('[data-atmosphere-effect]')];
+      check('atmosphere defaults to spring rain with no canvas', effects.length === 4 && effects[0].checked && !atmosphereCanvas());
+      atmosphereSwitch.click(); await tick(100);
+      check('enabled atmosphere paints one click-through canvas', atmosphereCanvas()?.dataset.rainIntensity === '35'
+        && getComputedStyle(atmosphereCanvas()).pointerEvents === 'none');
+      document.querySelector('[data-atmosphere-preset="100"]').click(); await tick(100);
+      check('the shared preset updates rain intensity', atmosphereCanvas()?.dataset.rainIntensity === '100');
+      for (const [effect, expected] of [['fireflies', '35'], ['leaves', '35'], ['snow', '40'], ['rain', '100']]) {
+        effects.find((input) => input.dataset.atmosphereEffect === effect).click(); await tick(100);
+        check('single selection and saved intensity for ' + effect,
+          effects.filter((input) => input.checked).length === 1
+          && document.querySelectorAll('[data-ambient-layer]').length === 1
+          && atmosphereCanvas()?.getAttribute('data-' + effect + '-intensity') === expected);
+      }
+      atmosphereSwitch.click(); await tick(100);
+      check('switching off removes the canvas and keeps strength',
+        !atmosphereCanvas() && window.currentSettings().workspaceAtmosphere.strengths.rain === 100);
       const tab =[...document.querySelectorAll('[role="tab"]')].find(t => t.textContent.includes('账号'));
       check('settings has an accounts tab', Boolean(tab));
       tab.click(); await tick(300);
@@ -2039,10 +2017,12 @@ app.whenReady().then(async () => {
       window.drawOnboarding([{ id: 'codex', name: 'Codex', icon: 'codex' }, { id: 'claude', name: 'Claude Code', icon: 'claude' }], { mode: 'install', initialLanguage: 'zh-CN', resetKey: 'install-1' }); await tick();
       const installCards = () => [...dialog().querySelectorAll('[data-installable-cli]')].map(el => el.getAttribute('data-installable-cli'));
       check('install mode opens directly on the welcome installer with dismissible close button and no Back button', dialog().querySelector('[data-onboarding-step="welcome"]') && dialog().querySelector('button[aria-label="关闭"]')?.disabled === false && !dialog().textContent.includes('上一步') && !dialog().textContent.includes('工作文件夹'));
-      check('already installed CLIs are filtered out and remaining CLIs are sorted alphabetically', installCards().join('|') === 'agy|grok|kimi|mcode|opencode|qoder' && [...dialog().querySelectorAll('[data-showcase-cli]')].map(el => el.getAttribute('data-showcase-cli')).join('|') === 'agy|claude|codex|grok|kimi|mcode|opencode|qoder|zcode');
+      check('already installed CLIs are filtered out and remaining CLIs are sorted alphabetically', installCards().join('|') === 'agy|grok|kimi|mcode|qoder' && [...dialog().querySelectorAll('[data-showcase-cli]')].map(el => el.getAttribute('data-showcase-cli')).join('|') === 'agy|claude|codex|grok|kimi|mcode|opencode|qoder|zcode');
+      const manualInstallCards = () => [...dialog().querySelectorAll('[data-manual-install-cli]')].map(el => el.getAttribute('data-manual-install-cli'));
+      const opencodeDocs = dialog().querySelector('[data-manual-install-cli="opencode"] button');
       const zcodeDocs = dialog().querySelector('[data-manual-install-cli="zcode"] button');
-      zcodeDocs?.click(); await tick();
-      check('ZCode appears with official instructions outside the automatic install queue', zcodeDocs && !dialog().querySelector('#cli-install-check-zcode') && window.events.includes('open:https://github.com/zai-org/ZCode/blob/main/apps/zcode-cli/docs/usage/01-quickstart.md'));
+      opencodeDocs?.click(); zcodeDocs?.click(); await tick();
+      check('OpenCode (no Windows package manager install) and ZCode (no script) appear with official instructions outside the automatic install queue', manualInstallCards().join('|') === 'opencode|zcode' && !dialog().querySelector('#cli-install-check-opencode') && !dialog().querySelector('#cli-install-check-zcode') && window.events.includes('open:https://opencode.ai/docs/') && window.events.includes('open:https://github.com/zai-org/ZCode/blob/main/apps/zcode-cli/docs/usage/01-quickstart.md'));
       const updateBtn = dialog().querySelector('[data-showcase-cli="codex"] [data-cli-update]');
       check('an installed CLI with a newer version shows an Update button with both versions in its tooltip', updateBtn && updateBtn.textContent.trim() === '可更新' && updateBtn.title.includes('0.173.0') && updateBtn.title.includes('0.174.0') && updateBtn.title.includes('codex update'));
       check('CLIs without a newer version or not installed show no Update button', dialog().querySelectorAll('[data-cli-update]').length === 1 && !dialog().querySelector('[data-showcase-cli="agy"] [data-cli-update]'));
@@ -2067,15 +2047,12 @@ app.whenReady().then(async () => {
       window.electronAPI.checkCliUpdates = originalCheckCliUpdates;
       window.cliUpdatesFixture = undefined;
       const installListEl = dialog().querySelector('[data-installable-cli-list]');
-      check('the long installer list scrolls inside the welcome panel', installListEl.scrollHeight > installListEl.clientHeight && getComputedStyle(installListEl).overflowY === 'auto');
-      check('Git and Node warnings stay hidden until a dependent CLI is checked while OpenCode shows a Node requirement badge', !dialog().querySelector('[data-cli-prereq="git"]') && !dialog().querySelector('[data-cli-prereq="node"]') && Boolean(dialog().querySelector('[data-cli-node-badge="opencode"]')));
+      check('five remaining installable CLIs need no inner scrollbar', installListEl.scrollHeight <= installListEl.clientHeight && getComputedStyle(installListEl).overflowY !== 'auto');
+      check('Git and Node warnings stay hidden until a dependent CLI is checked and no official script needs Node.js', !dialog().querySelector('[data-cli-prereq="git"]') && !dialog().querySelector('[data-cli-prereq="node"]') && !dialog().querySelector('[data-cli-node-badge]'));
       dialog().querySelector('#cli-install-check-kimi').click(); await tick();
       check('checking Kimi without Git shows the auto-install Git notice naming Kimi Code and winget, and updates install button count', Boolean(dialog().querySelector('[data-cli-prereq="git"]')) && dialog().querySelector('[data-cli-prereq="git"]').textContent.includes('Kimi Code') && dialog().querySelector('[data-cli-prereq="git"]').textContent.includes('winget') && dialog().querySelector('[data-cli-install-start]')?.textContent.includes('1'));
-      dialog().querySelector('#cli-install-check-opencode').click(); await tick();
-      check('checking OpenCode without Node.js shows the Node.js warning with download link', Boolean(dialog().querySelector('[data-cli-prereq="node"]')) && dialog().querySelector('[data-cli-prereq="node"]').textContent.includes('OpenCode') && (dialog().querySelector('[data-cli-prereq="node"] button').click(), window.events.includes('open:https://nodejs.org/')));
-      dialog().querySelector('#cli-install-check-opencode').click(); await tick();
       dialog().querySelector('[data-cli-select-all]').click(); await tick();
-      check('select all checks every remaining installable CLI', dialog().querySelector('[data-cli-install-start]')?.textContent.includes('6') && dialog().querySelector('[data-cli-select-all]')?.textContent.includes('取消全选'));
+      check('select all checks every remaining installable CLI', dialog().querySelector('[data-cli-install-start]')?.textContent.includes('5') && dialog().querySelector('[data-cli-select-all]')?.textContent.includes('取消全选'));
       dialog().querySelector('[aria-label="复制 Antigravity 安装命令"]').click(); await tick();
       dialog().querySelector('[aria-label="查看 Antigravity 官方文档"]').click(); await tick();
       check('copy command and open docs actions invoke clipboard and shell APIs', window.events.some(e => e.startsWith('copy:irm https://antigravity.google/cli/install.ps1')) && window.events.includes('open:https://antigravity.google/docs/getting-started'));
@@ -2096,28 +2073,22 @@ app.whenReady().then(async () => {
       });
       dialog().querySelector('[data-cli-select-all]').click(); await tick();
       dialog().querySelector('#cli-install-check-agy').click();
-      dialog().querySelector('#cli-install-check-opencode').click(); await tick();
+      dialog().querySelector('#cli-install-check-qoder').click(); await tick();
       dialog().querySelector('[data-cli-install-start]').click(); await tick();
-      check('starting install locks close button, shows cancel button and calls installClis', window.events.includes('install:agy,opencode') && dialog().querySelector('button[aria-label="关闭"]')?.disabled === true && Boolean(dialog().querySelector('[data-cli-install-cancel]')));
+      check('starting install locks close button, shows cancel button and calls installClis', window.events.includes('install:agy,qoder') && dialog().querySelector('button[aria-label="关闭"]')?.disabled === true && Boolean(dialog().querySelector('[data-cli-install-cancel]')));
       window.emitCliInstallEvent({ type: 'status', cliId: 'agy', status: 'installing' });
       window.emitCliInstallEvent({ type: 'log', cliId: 'agy', chunk: 'Downloading Antigravity...' });
       await tick();
       check('live status and log stream update the active card and log viewer', dialog().querySelector('[data-installable-cli="agy"]')?.getAttribute('data-install-status') === 'installing' && dialog().querySelector('[data-cli-install-log]')?.textContent.includes('Downloading Antigravity'));
-      window.emitCliInstallEvent({ type: 'status', cliId: 'node', status: 'installing' });
-      await tick();
-      check('Node.js prerequisite shows its own install progress in the notice', dialog().querySelector('[data-cli-prereq="node"]')?.getAttribute('data-phase') === 'installing' && dialog().querySelector('[data-cli-prereq="node"] [data-cli-prereq-status]')?.textContent.includes('正在安装'));
-      window.emitCliInstallEvent({ type: 'status', cliId: 'node', status: 'error', error: 'winget not found' });
-      await tick();
-      check('failed prerequisite shows the error and keeps the manual download link', dialog().querySelector('[data-cli-prereq="node"] [data-cli-prereq-status]')?.textContent.includes('winget not found') && Boolean(dialog().querySelector('[data-cli-prereq="node"] button')));
       dialog().querySelector('[data-cli-install-cancel]').click(); await tick();
       check('clicking stop install requests cancellation', window.events.includes('cli-install-cancel'));
       window.emitCliInstallEvent({ type: 'status', cliId: 'agy', status: 'done', detectedAfterInstall: true });
-      window.emitCliInstallEvent({ type: 'status', cliId: 'opencode', status: 'error', error: 'Network error', detectedAfterInstall: false });
-      resolveInstall({ ok: true, results: { agy: { ok: true, detectedAfterInstall: true }, opencode: { ok: false, error: 'Network error' } }, installedIds: ['codex', 'claude', 'agy'] });
+      window.emitCliInstallEvent({ type: 'status', cliId: 'qoder', status: 'error', error: 'Network error', detectedAfterInstall: false });
+      resolveInstall({ ok: true, results: { agy: { ok: true, detectedAfterInstall: true }, qoder: { ok: false, error: 'Network error' } }, installedIds: ['codex', 'claude', 'agy'] });
       await tick();
-      check('finished batch refreshes detected CLIs, marks done and shows retry on failed item', window.events.includes('onboarding-redetect') && dialog().querySelector('[data-installable-cli="agy"]')?.getAttribute('data-install-status') === 'done' && dialog().querySelector('[data-installable-cli="opencode"]')?.getAttribute('data-install-status') === 'error' && dialog().querySelector('[data-installable-cli="opencode"]')?.textContent.includes('Network error') && dialog().querySelector('[data-installable-cli="opencode"]')?.textContent.includes('重试'));
+      check('finished batch refreshes detected CLIs, marks done and shows retry on failed item', window.events.includes('onboarding-redetect') && dialog().querySelector('[data-installable-cli="agy"]')?.getAttribute('data-install-status') === 'done' && dialog().querySelector('[data-installable-cli="qoder"]')?.getAttribute('data-install-status') === 'error' && dialog().querySelector('[data-installable-cli="qoder"]')?.textContent.includes('Network error') && dialog().querySelector('[data-installable-cli="qoder"]')?.textContent.includes('重试'));
       check('failed installs explain how to install manually while successful ones omit the hint',
-        dialog().querySelector('[data-installable-cli="opencode"]')?.textContent.includes('在 PowerShell 中手动安装')
+        dialog().querySelector('[data-installable-cli="qoder"]')?.textContent.includes('在 PowerShell 中手动安装')
         && !dialog().querySelector('[data-installable-cli="agy"]')?.textContent.includes('在 PowerShell 中手动安装'));
 
       // 提前返回 ok: false 时不应卡在 queued，而是转为 error 并展示错误原因
@@ -2126,21 +2097,38 @@ app.whenReady().then(async () => {
       dialog().querySelector('[data-cli-install-start]').click(); await tick();
       check('early install rejection marks queued items as error instead of hanging in queued', dialog().querySelector('[data-installable-cli="kimi"]')?.getAttribute('data-install-status') === 'error' && dialog().querySelector('[data-installable-cli="kimi"]')?.textContent.includes('Unsupported platform'));
 
-      // 预检：官方源不可达时，有 npm 镜像包的提示改用镜像，没有镜像包的提示可能失败
-      window.cliProbeHandler = (ids) => ({ checkedAt: 9, probes: ids.map((cliId) => ({ cliId, url: 'https://' + cliId + '.test/i.ps1', host: cliId + '.test', official: cliId !== 'opencode' && cliId !== 'kimi', mirror: cliId === 'opencode' ? true : null })) });
-      window.drawOnboarding([{ id: 'codex', name: 'Codex', icon: 'codex' }, { id: 'claude', name: 'Claude Code', icon: 'claude' }], { mode: 'install', initialLanguage: 'zh-CN', resetKey: 'install-probe' }); await tick();
+      // 预检：官方源不可达时，有 npm 镜像包的提示改用镜像（并因此需要 Node.js），没有镜像包的提示可能失败
+      window.cliEnvFixture = { hasGit: true, hasNode: false, platform: 'win32' };
+      window.events.length = 0;
+      const mirrorProbeHandler = (ids) => ({ checkedAt: 9, probes: ids.map((cliId) => ({ cliId, url: 'https://' + cliId + '.test/i.ps1', host: cliId + '.test', official: cliId !== 'codex' && cliId !== 'kimi', mirror: cliId === 'codex' ? true : null })) });
+      window.cliProbeHandler = mirrorProbeHandler;
+      window.drawOnboarding([], { mode: 'install', initialLanguage: 'zh-CN', resetKey: 'install-probe' }); await tick(300);
       window.cliProbeHandler = undefined;
       const probeHint = (id) => dialog().querySelector('[data-cli-network="' + id + '"]');
-      check('preflight tells users an unreachable official host will use the npm mirror', probeHint('opencode')?.getAttribute('data-network-tone') === 'accent' && probeHint('opencode')?.textContent.includes('opencode.test') && probeHint('opencode')?.textContent.includes('npm 镜像'));
+      check('preflight tells users an unreachable official host will use the npm mirror', probeHint('codex')?.getAttribute('data-network-tone') === 'accent' && probeHint('codex')?.textContent.includes('codex.test') && probeHint('codex')?.textContent.includes('npm 镜像'));
       check('preflight warns when the official host is unreachable and no mirror package is registered', probeHint('kimi')?.getAttribute('data-network-tone') === 'warning' && probeHint('kimi')?.textContent.includes('kimi.test') && probeHint('kimi')?.textContent.includes('可能失败'));
-      check('mirror fallback shows and copies the npm mirror command instead of the official one', dialog().querySelector('[data-installable-cli="opencode"]')?.textContent.includes('--registry=https://registry.npmmirror.com'));
+      check('mirror fallback shows the npm mirror command instead of the official one', dialog().querySelector('[data-installable-cli="codex"]')?.textContent.includes('--registry=https://registry.npmmirror.com'));
       check('reachable official hosts show no network hint', !probeHint('agy') && !probeHint('grok'));
+      const scrollListEl = dialog().querySelector('[data-installable-cli-list]');
+      check('more than five installable CLIs scroll inside the welcome panel', scrollListEl.scrollHeight > scrollListEl.clientHeight && getComputedStyle(scrollListEl).overflowY === 'auto');
 
-      // 旧版本 Node.js（20.18.0）满足不限版本的 OpenCode，不出现升级提示
+      // 镜像安装同样依赖 Node.js：缺少时提示会先自动安装，并显示依赖自己的安装进度
+      dialog().querySelector('#cli-install-check-codex').click(); await tick();
+      check('a mirror install without Node.js warns that Node.js LTS will be installed first with a download link', Boolean(dialog().querySelector('[data-cli-prereq="node"]')) && dialog().querySelector('[data-cli-prereq="node"]').textContent.includes('Codex') && dialog().querySelector('[data-cli-prereq="node"]').textContent.includes('Node.js LTS') && (dialog().querySelector('[data-cli-prereq="node"] button').click(), window.events.includes('open:https://nodejs.org/')));
+      window.emitCliInstallEvent({ type: 'status', cliId: 'node', status: 'installing' });
+      await tick();
+      check('Node.js prerequisite shows its own install progress in the notice', dialog().querySelector('[data-cli-prereq="node"]')?.getAttribute('data-phase') === 'installing' && dialog().querySelector('[data-cli-prereq="node"] [data-cli-prereq-status]')?.textContent.includes('正在安装'));
+      window.emitCliInstallEvent({ type: 'status', cliId: 'node', status: 'error', error: 'winget not found' });
+      await tick();
+      check('failed prerequisite shows the error and keeps the manual download link', dialog().querySelector('[data-cli-prereq="node"] [data-cli-prereq-status]')?.textContent.includes('winget not found') && Boolean(dialog().querySelector('[data-cli-prereq="node"] button')));
+
+      // 已安装 Node.js 时，同样的镜像安装不再提示
       window.cliEnvFixture = { hasGit: true, hasNode: true, nodeVersion: '20.18.0', platform: 'win32' };
-      window.drawOnboarding([{ id: 'codex', name: 'Codex', icon: 'codex' }, { id: 'claude', name: 'Claude Code', icon: 'claude' }], { mode: 'install', initialLanguage: 'zh-CN', resetKey: 'install-old-node' }); await tick();
-      dialog().querySelector('#cli-install-check-opencode').click(); await tick();
-      check('Node.js 20.18.0 satisfies OpenCode (no minimum version) without warning', !dialog().querySelector('[data-cli-prereq="node"]'));
+      window.cliProbeHandler = mirrorProbeHandler;
+      window.drawOnboarding([], { mode: 'install', initialLanguage: 'zh-CN', resetKey: 'install-node-ready' }); await tick(300);
+      window.cliProbeHandler = undefined;
+      dialog().querySelector('#cli-install-check-codex').click(); await tick();
+      check('Node.js already installed clears the mirror Node.js warning', !dialog().querySelector('[data-cli-prereq="node"]'));
 
       // 全部常用 CLI 已安装时显示完成态；其他已安装的 CLI（如 Pi）不出现在欢迎页
       window.drawOnboarding([
@@ -2856,16 +2844,6 @@ app.whenReady().then(async () => {
       check('folder menu offers clearing stopped tasks when present', Boolean(clearItem));
       clearItem?.click(); await wait(50);
       check('clear stopped tasks passes the folder path', window.events.includes('clear-stopped:D:/sports'));
-
-      document.querySelector('button[aria-label="收起最近任务"]').click(); await wait(80);
-      const collapsedRecent = !document.querySelector('[data-recent-key]');
-      document.querySelector('button[aria-label="展开最近任务"]').click(); await wait(80);
-      check('recent tasks section can collapse and expand', collapsedRecent && Boolean(document.querySelector('[data-recent-key]')));
-
-      document.querySelector('[data-recent-key] button[aria-expanded]').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 60, clientY: 220 })); await wait(80);
-      const pinItem = [...document.querySelectorAll('[role="menuitem"]')].find(b => b.textContent.includes('加入工作区'));
-      pinItem?.click(); await wait(50);
-      check('recent folder menu offers pinning folder to workspace', window.events.includes('pin-recent:D:/plan'));
 
       const resizer = document.querySelector('#oneai-sidebar [role="separator"][aria-orientation="vertical"]');
       resizer?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, clientX: 320 }));
@@ -4036,9 +4014,13 @@ app.whenReady().then(async () => {
         Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(el, val);
         el.dispatchEvent(new Event('input', { bubbles: true }));
       };
-      check('GitCommitModal lists changed files, checks all by default and previews the first diff', commitDialog()?.textContent.includes('已选 2 / 2 个文件') && commitDialog().querySelector('[data-git-change-diff]')?.textContent.includes('+new src/App.tsx') && commitBtn()?.disabled === true);
+      const changeDiff = () => commitDialog().querySelector('[data-git-change-diff]');
+      const splitRow = changeDiff()?.lastElementChild;
+      check('GitCommitModal lists changed files, checks all by default and previews the first diff side by side', commitDialog()?.textContent.includes('已选 2 / 2 个文件') && splitRow?.firstElementChild?.textContent.includes('old src/App.tsx') && splitRow?.lastElementChild?.textContent.includes('new src/App.tsx') && commitBtn()?.disabled === true);
       commitDialog().querySelector('[data-git-change-row="notes.md"] button').click(); await wait(70);
-      check('clicking another changed file switches the diff preview', commitDialog().querySelector('[data-git-change-diff]')?.textContent.includes('+new notes.md'));
+      check('clicking another changed file switches the diff preview', changeDiff()?.lastElementChild?.lastElementChild?.textContent.includes('new notes.md'));
+      [...commitDialog().querySelectorAll('button')].find((button) => button.textContent === '单栏差异').click(); await wait(50);
+      check('GitCommitModal can switch to the unified diff', changeDiff()?.tagName === 'PRE' && changeDiff()?.textContent.includes('+new notes.md'));
       commitDialog().querySelector('[data-git-change-row="notes.md"] input[type="checkbox"]').click(); await wait(50);
       check('unchecking a file updates the selection count and commit button count', commitDialog().textContent.includes('已选 1 / 2 个文件') && commitBtn().textContent.includes('提交 (1)'));
       setTextarea(commitMsgBox(), 'feat: commit app'); await wait(50);
@@ -4406,6 +4388,7 @@ app.whenReady().then(async () => {
       await wait(80);
       const customForm = document.querySelector('[data-custom-review-form]');
       const customClis = [...(customForm?.querySelectorAll('[data-custom-review-cli]') ?? [])].map((b) => b.getAttribute('data-custom-review-cli'));
+      console.error('REVIEW_DEBUG ' + JSON.stringify({ form: Boolean(customForm), submenu: Boolean(document.querySelector('[data-task-review-submenu]')), customClis, recent: customForm?.querySelector('[data-custom-review-scope="recent"]')?.getAttribute('aria-checked'), focused: document.activeElement?.hasAttribute('data-custom-review-focus') }));
       check('Custom review opens a dialog with agents (current CLI last), recent scope selected and closes the menu',
         Boolean(customForm) && !document.querySelector('[data-task-review-submenu]') && customClis.length >= 2 && customClis[customClis.length - 1] === 'codex'
         && customForm.querySelector('[data-custom-review-scope="recent"]').getAttribute('aria-checked') === 'true'

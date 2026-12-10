@@ -72,13 +72,20 @@ export function useQueuedPrompts({ instancesRef, tasksRef, activeTaskIdRef, hidd
       return;
     }
     cancelQueuedPrompt(taskId);
-    if (!instance) return;
+    const failed = () => onQueuedPromptBlockedRef.current?.(taskId, pending.prompt, 'write');
+    if (!instance) { failed(); return; }
     const inputVersion = ++instance.inputVersion;
     const input = !pending.raw && instance.term.modes.bracketedPasteMode ? `\x1b[200~${pending.prompt}\x1b[201~` : pending.prompt;
-    if (await writePty(taskId, input) !== true) return;
+    try {
+      if (await writePty(taskId, input) !== true) { failed(); return; }
+    } catch { failed(); return; }
+    instance.hasDraft = true;
     await new Promise<void>((resolve) => window.setTimeout(resolve, 250));
     if (instancesRef.current.get(taskId) !== instance || instance.inputVersion !== inputVersion) return;
-    await writePty(taskId, '\r');
+    try {
+      if (await writePty(taskId, '\r') !== true) { failed(); return; }
+    } catch { failed(); return; }
+    instance.hasDraft = false;
     if (activeTaskIdRef.current === taskId && !hiddenRef.current) instance.term.focus();
   };
 

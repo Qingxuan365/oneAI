@@ -1,3 +1,4 @@
+import type { AtmosphereEffect } from '../workspaceAtmosphere';
 export interface StatusTextSurface {
   node: Text;
   left: number;
@@ -33,7 +34,9 @@ export function resolveAmbientDpr(width: number, height: number): number {
   return Math.max(0.5, Math.min(raw, budget));
 }
 
-type AmbientLayerId = 'rain' | 'snow';
+type AmbientLayerId = AtmosphereEffect;
+
+const ATMOSPHERE_EFFECTS: readonly AmbientLayerId[] = ['rain', 'snow', 'fireflies', 'leaves'];
 
 const layers = new Map<AmbientLayerId, AmbientCanvasLayer>();
 let sharedCanvas: HTMLCanvasElement | null = null;
@@ -52,21 +55,15 @@ const shouldPauseAmbient = () => sharedReducedMotion || document.hidden;
 
 const syncCanvasAttributes = () => {
   if (!sharedCanvas) return;
-  const rain = layers.get('rain');
-  if (rain) {
-    sharedCanvas.setAttribute('data-workspace-rain', '');
-    sharedCanvas.setAttribute('data-rain-intensity', String(rain.intensity));
-  } else {
-    sharedCanvas.removeAttribute('data-workspace-rain');
-    sharedCanvas.removeAttribute('data-rain-intensity');
-  }
-  const snow = layers.get('snow');
-  if (snow) {
-    sharedCanvas.setAttribute('data-workspace-snow', '');
-    sharedCanvas.setAttribute('data-snow-intensity', String(snow.intensity));
-  } else {
-    sharedCanvas.removeAttribute('data-workspace-snow');
-    sharedCanvas.removeAttribute('data-snow-intensity');
+  for (const id of ATMOSPHERE_EFFECTS) {
+    const layer = layers.get(id);
+    if (layer) {
+      sharedCanvas.setAttribute(`data-workspace-${id}`, '');
+      sharedCanvas.setAttribute(`data-${id}-intensity`, String(layer.intensity));
+    } else {
+      sharedCanvas.removeAttribute(`data-workspace-${id}`);
+      sharedCanvas.removeAttribute(`data-${id}-intensity`);
+    }
   }
 };
 
@@ -145,7 +142,7 @@ const ensureSharedCanvas = () => {
   if (!sharedCanvas) {
     const canvas = document.createElement('canvas');
     canvas.setAttribute('aria-hidden', 'true');
-    // 长截图期间按此标记隐藏（index.css）：雨雪每帧都在变，会让相邻两帧对不上
+    // 长截图期间按此标记隐藏（index.css）：氛围动画每帧都在变，会让相邻两帧对不上
     canvas.setAttribute('data-ambient-layer', '');
     canvas.className = 'pointer-events-none fixed inset-0 z-40 h-full w-full';
     document.body.appendChild(canvas);

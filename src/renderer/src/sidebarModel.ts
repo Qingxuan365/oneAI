@@ -18,7 +18,7 @@ export type ReviewGitHint =
   | { kind: 'unknown'; status: GitStatusResult };
 
 export type MenuAnchorRect = { left: number; right: number; top: number; bottom: number; width: number; height: number };
-export type MenuState = { x: number; y: number; kind: 'new' | 'folder' | 'task' | 'recent-folder'; folderPath?: string; taskId?: string; focusFirst?: boolean; anchorRect?: MenuAnchorRect };
+export type MenuState = { x: number; y: number; kind: 'new' | 'folder' | 'task'; folderPath?: string; taskId?: string; focusFirst?: boolean; anchorRect?: MenuAnchorRect };
 
 export interface FolderTaskRoute {
   id: string;

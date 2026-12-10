@@ -113,7 +113,7 @@ d:/GitHub/OneAI/
 │           ├── App.tsx                   # 组合各 hook、跨模块的交互处理（新建 / 关闭 / 重启任务等）与页面布局
 │           ├── appSettings.ts            # 设置默认值、读取校验与界面缩放档位
 │           ├── shortcuts.ts              # 全局快捷键的按键判定（纯函数）
-│           ├── hooks/                    # 状态与副作用：useAppSettings / useAppearance / useAppUpdate / useConfirmDialog / useWorkReminder / usePersistentState / useWorkspace / useSessions / useQuotas / useSessionHistory / useGitBranches / useTaskSummaries / usePromptHistory / useTitleBarOverlay / useShortcuts / useDashboardStats / useProjectTreeCache / useProjectGit / useProjectSearch / useTreeFeedback / useAppearanceControls / useSidebarResize / useGreetingSlot / useTaskRename / useSidebarDrag / useRecentSection / useFolderGitChanges / useSidebarMenu / useReviewGitHint / useTerminalSearch / useQueuedPrompts / useScreenshot / useTreePaneResize / useCliPaneResize / usePreviewDefinitionJump / useTaskBusyTime / useTaskRuntimeInfo / useMotionPause / useMarkdownOutlineSpy / usePreviewSelectionSend / useSubtitleTrack / useRunningOverview / useProjectWorkflows
+│           ├── hooks/                    # 状态与副作用：useAppSettings / useAppearance / useAppUpdate / useConfirmDialog / useWorkReminder / usePersistentState / useWorkspace / useSessions / useQuotas / useSessionHistory / useGitBranches / useTaskSummaries / usePromptHistory / useTitleBarOverlay / useShortcuts / useDashboardStats / useProjectTreeCache / useProjectGit / useProjectSearch / useTreeFeedback / useAppearanceControls / useSidebarResize / useGreetingSlot / useTaskRename / useSidebarDrag / useFolderGitChanges / useSidebarMenu / useReviewGitHint / useTerminalSearch / useQueuedPrompts / useScreenshot / useTreePaneResize / useCliPaneResize / usePreviewDefinitionJump / useTaskBusyTime / useTaskRuntimeInfo / useMotionPause / useMarkdownOutlineSpy / usePreviewSelectionSend / useSubtitleTrack / useRunningOverview / useProjectWorkflows
 │           ├── index.css                 # 语义颜色 token、各主题配色变量、通用控件类（icon-btn / btn-* / input / option）与底部状态栏容器查询断点
 │           ├── themes.ts                 # 主题明暗基调与设置页主题选项（浅 / 深、护眼、编辑器三组）；新增主题须同步 shared/types.ts、index.css、index.html 与 terminalThemes.ts
 │           ├── motionPause.ts            # 无人观看（窗口失焦、隐藏或 60 秒无键鼠操作）的判定：装饰性循环动画据此切到静态样式（useMotionPause 维护 <html data-motion-paused>）
@@ -136,7 +136,7 @@ d:/GitHub/OneAI/
 │           ├── treeCliPane.ts            # 目录树三栏视图纯逻辑：目录树项目与 CLI 任务归属（工作树归到原仓库）、进入时自动选用的任务、插入路径相对 / 绝对判定、进入时折叠状态取值
 │           ├── dashboardMetrics.ts       # Dashboard 纯计算与格式化模块：按时间范围与 Agent / 项目 / 账号过滤会话记录、计算 KPI / 热力图 / 月度与日趋势 / Top 5 / 构成 / 模型明细
 │           ├── musicStreams.ts           # 在线音乐：id 生成、读取过滤与添加前校验
-│           ├── workspaceState.ts         # 文件夹树的状态：folderKey、排序、旧数据迁移、状态校验、最近任务归类与读写
+│           ├── workspaceState.ts         # 文件夹树的状态：folderKey、排序、旧数据迁移、状态校验与读写
 │           ├── accounts.ts               # 多账号：支持的 CLI 与登录命令、环境变量文本解析、账号校验
 │           ├── reviewPrompt.ts           # 任务右键「一键审核」与「一键交接」：生成审核/交接任务标题与单行提示词
 │           ├── quotaRelay.ts             # 额度用尽一键接力：判断账号额度是否用尽、按剩余额度挑选同一 CLI 的接力账号
@@ -155,7 +155,7 @@ d:/GitHub/OneAI/
 │           ├── guideContent.ts           # 设置 → 说明的功能介绍（按章节，文案经 T() 登记、只显示当前语言）与关键词过滤；新增功能时在这里补一条
 │           ├── runningOverview.ts        # 「运行中」总览纯逻辑：存活任务按侧栏顺序列出、终端快照裁剪（末尾 14 行、合并空行）与比较
 │           ├── components/
-│           │   ├── Sidebar.tsx           # 左侧导航（参照 macOS 侧栏）：品牌区（左对齐图标、名称、等宽版本号与更新徽标、按工作时段切换的提示语（HomeGreeting.tsx））、一行三张入口卡片（数据面板、会话面板（打开「运行中」总览）、主页）、「待我处理」分区（sidebar/AttentionTasks.tsx，待查看与等待输入的任务）、「项目」分区（标题右侧有历史与新建项目）、文件夹树（Git 分支、项目类型标记、任务）与「最近任务」分区，底栏以轻玻璃工具坞放截图与设置两个按钮；头部、文件夹段、任务行、折叠窄条、最近任务、项目类型菜单（FolderWorkflowItems.tsx）与右键菜单在 sidebar/
+│           │   ├── Sidebar.tsx           # 左侧导航（参照 macOS 侧栏）：品牌区（左对齐图标、名称、等宽版本号与更新徽标、按工作时段切换的提示语（HomeGreeting.tsx））、一行三张入口卡片（数据面板、会话面板（打开「运行中」总览）、主页）、「待我处理」分区（sidebar/AttentionTasks.tsx，待查看与等待输入的任务）、「项目」分区（标题右侧有历史与新建项目）、文件夹树（Git 分支、项目类型标记、任务），底栏以轻玻璃工具坞放截图与设置两个按钮；头部、文件夹段、任务行、折叠窄条、项目类型菜单（FolderWorkflowItems.tsx）与右键菜单在 sidebar/
 │           │   ├── RunningOverview.tsx   # 「运行中」总览：盖在终端区上、一行两张卡片（状态、项目与分支、终端屏幕快照、最近消息与模型），点击进入终端、Esc 返回；快照由 useRunningOverview 在打开且窗口可见时每秒读取
 │           │   ├── ScreenshotOverlay.tsx # 区域截图遮罩：框选（遮罩与边框只画在选区外）、工具条（长截图 / 复制 / 保存 / 发送到当前任务或其他任务），长截图时滚轮穿透到下方内容并边滚边拼接
 │           │   ├── ScreenshotTaskMenu.tsx # 截图工具条「发送到其他任务」菜单：按文件夹分组列出其他运行中的任务

@@ -17,9 +17,9 @@ export function useAppSettings() {
   setLanguage(settings.language);
 
   useEffect(() => {
-    const { sound, level } = resolveWhiteNoise(settings.whiteNoiseKind, settings.whiteNoiseVolume, settings.rainIntensity, settings.snowIntensity);
+    const { sound, level } = resolveWhiteNoise(settings.workspaceAtmosphere, settings.whiteNoiseMuted, settings.whiteNoiseVolume);
     setWhiteNoise(sound, level);
-  }, [settings.whiteNoiseKind, settings.whiteNoiseVolume, settings.rainIntensity, settings.snowIntensity]);
+  }, [settings.workspaceAtmosphere, settings.whiteNoiseMuted, settings.whiteNoiseVolume]);
 
   const closeToTray = settings.closeToTray === true;
   useEffect(() => {

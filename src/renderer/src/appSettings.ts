@@ -1,8 +1,7 @@
 import type { AppSettings } from './types';
 import { THEME_IDS } from './types';
-import { clampRainIntensity } from './components/WorkspaceRain';
-import { clampSnowIntensity } from './components/WorkspaceSnow';
-import { clampWhiteNoiseVolume, isWhiteNoiseKind } from './whiteNoise';
+import { DEFAULT_ATMOSPHERE, restoreWorkspaceAtmosphere } from './workspaceAtmosphere';
+import { clampWhiteNoiseVolume } from './whiteNoise';
 import { clampBackgroundBlur, clampBackgroundOpacity, isWorkspaceBackgroundPreset } from './workspaceBackgrounds';
 import { sanitizeAccounts } from './accounts';
 import { sanitizeCustomClis } from './customClis';
@@ -20,9 +19,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   onboardingDone: false,
   theme: 'system',
   glassMaterial: 'tinted',
-  rainIntensity: 0,
-  snowIntensity: 0,
-  whiteNoiseKind: 'off',
+  workspaceAtmosphere: DEFAULT_ATMOSPHERE,
+  whiteNoiseMuted: false,
   whiteNoiseVolume: 40,
   workspaceBackgroundPreset: 'none',
   workspaceBackgroundImage: '',
@@ -65,7 +63,7 @@ export function loadSavedSettings(): AppSettings {
   try {
     const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
     if (raw) {
-      const { clockOffsetHours: _clockOffsetHours, ...saved } = JSON.parse(raw) ?? {};
+      const { clockOffsetHours: _clockOffsetHours, rainIntensity, snowIntensity, whiteNoiseKind: _whiteNoiseKind, ...saved } = JSON.parse(raw) ?? {};
       return {
         ...DEFAULT_SETTINGS,
         ...saved,
@@ -73,9 +71,8 @@ export function loadSavedSettings(): AppSettings {
         glassMaterial: saved?.glassMaterial === 'clear' || saved?.glassMaterial === 'tinted' || saved?.glassMaterial === 'solid'
           ? saved.glassMaterial
           : DEFAULT_SETTINGS.glassMaterial,
-        rainIntensity: clampRainIntensity(saved?.rainIntensity, DEFAULT_SETTINGS.rainIntensity),
-        snowIntensity: clampSnowIntensity(saved?.snowIntensity, DEFAULT_SETTINGS.snowIntensity),
-        whiteNoiseKind: isWhiteNoiseKind(saved?.whiteNoiseKind) ? saved.whiteNoiseKind : DEFAULT_SETTINGS.whiteNoiseKind,
+        workspaceAtmosphere: restoreWorkspaceAtmosphere(saved.workspaceAtmosphere, rainIntensity, snowIntensity),
+        whiteNoiseMuted: saved.whiteNoiseMuted === true,
         whiteNoiseVolume: clampWhiteNoiseVolume(saved?.whiteNoiseVolume, DEFAULT_SETTINGS.whiteNoiseVolume),
         workspaceBackgroundPreset: isWorkspaceBackgroundPreset(saved?.workspaceBackgroundPreset)
           ? saved.workspaceBackgroundPreset

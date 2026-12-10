@@ -381,7 +381,13 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
   const prerequisiteNotices = useMemo(() => {
     const selected = selectedIds
       .map((id) => installableClis.find((cli) => cli.id === id))
-      .filter((cli): cli is KnownCliInfo & { installer: NonNullable<KnownCliInfo['installer']> } => Boolean(cli));
+      .filter((cli): cli is KnownCliInfo & { installer: NonNullable<KnownCliInfo['installer']> } => Boolean(cli))
+      // 官方源不可达、要改用 npm 镜像时同样需要 Node.js，提前按需要 Node.js 处理，提示会先自动安装
+      .map((cli) => {
+        const probe = probes[cli.id];
+        const useMirror = Boolean(probe && !probe.official && probe.mirror === true && cli.installer.npmMirrorPackage);
+        return useMirror ? { ...cli, installer: { ...cli.installer, requiresNode: true } } : cli;
+      });
     return planCliPrerequisites(selected, envInfo).map((plan) => {
       const names = plan.neededBy.join(' / ');
       let text: string;
@@ -396,7 +402,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
       }
       return { id: plan.id, text, url: plan.id === 'git' ? GIT_DOWNLOAD_URL : NODE_DOWNLOAD_URL, linkLabel: plan.id === 'git' ? t('下载 Git') : t('下载 Node.js') };
     });
-  }, [envInfo, selectedIds, installableClis]);
+  }, [envInfo, selectedIds, installableClis, probes]);
 
   const prerequisiteStatusText = (id: string): string | null => {
     const status = installStatuses[id];

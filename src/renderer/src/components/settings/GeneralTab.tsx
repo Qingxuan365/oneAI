@@ -1,27 +1,15 @@
 import { Minus, Plus, Volume2 } from 'lucide-react';
 import { playTaskDoneSound } from '../../taskDoneSound';
 import { playRestReminderVoice, stopRestReminderVoice } from '../../restReminderVoice';
-import { T, t } from '../../i18n';
+import { t } from '../../i18n';
 import { MusicStreamsSettings } from '../MusicStreamsSettings';
-import { WhiteNoiseKind, clampWhiteNoiseVolume, isWhiteNoiseKind } from '../../whiteNoise';
-import { Section, Switch, IntField, optionClass, SETTINGS_ROW_CLASS } from './controls';
+import { Section, Switch, IntField, SETTINGS_ROW_CLASS } from './controls';
 import type { SettingsTabProps } from './types';
 
 const row = SETTINGS_ROW_CLASS;
 
-const WHITE_NOISE_OPTIONS: { value: WhiteNoiseKind; label: string }[] = [
-  { value: 'off', label: T('已关闭') },
-  { value: 'follow', label: T('跟随雨雪') },
-  { value: 'rain', label: T('雨声') },
-  { value: 'wind', label: T('风声') },
-  { value: 'brown', label: T('棕噪音') },
-];
-
-
-/** 设置 → 提醒：工作时长提醒、完成提示音、白噪音与音乐播放器 */
+/** 设置 → 提醒：工作时长提醒、完成提示音与音乐播放器 */
 export function GeneralTab({ settings, update }: SettingsTabProps) {
-  const whiteNoiseKind = isWhiteNoiseKind(settings.whiteNoiseKind) ? settings.whiteNoiseKind : 'off';
-  const whiteNoiseVolume = clampWhiteNoiseVolume(settings.whiteNoiseVolume, 40);
   const reminderHours = Number.isFinite(settings.workReminderHours) ? settings.workReminderHours : 1;
   const setReminderHours = (hours: number) => update({ workReminderHours: Number.isFinite(hours) ? Math.max(1, Math.min(12, Math.trunc(hours))) : 1 });
   return (
@@ -102,48 +90,6 @@ export function GeneralTab({ settings, update }: SettingsTabProps) {
               </span>
             </div>
           </>
-        )}
-      </Section>
-
-      <Section title={t('白噪音')} hint={t('实时合成的环境声，不占安装包体积；关闭后不占用音频资源')}>
-        <div className="grid grid-cols-5 gap-1.5" role="group" aria-label={t('白噪音')}>
-          {WHITE_NOISE_OPTIONS.map((option) => {
-            const active = whiteNoiseKind === option.value;
-            return (
-              <button
-                key={option.value}
-                type="button"
-                data-white-noise={option.value}
-                aria-pressed={active}
-                onClick={() => update({ whiteNoiseKind: option.value })}
-                className={`py-1.5 text-center ${optionClass(active)}`}
-              >
-                {t(option.label)}
-              </button>
-            );
-          })}
-        </div>
-        {whiteNoiseKind === 'follow' && (
-          <div className="text-xs text-fg-faint">{t('下雨时播放雨声，下雪时播放风声；音量随雨雪强度变化')}</div>
-        )}
-        {whiteNoiseKind !== 'off' && (
-          <div className={row}>
-            <span className="block">{t('音量')}</span>
-            <span className="flex shrink-0 items-center gap-2">
-              <input
-                type="range"
-                min="0"
-                max="100"
-                step="5"
-                aria-label={t('白噪音音量')}
-                data-white-noise-slider
-                value={whiteNoiseVolume}
-                onChange={(e) => update({ whiteNoiseVolume: clampWhiteNoiseVolume(Number(e.target.value), 40) })}
-                className="slim w-36"
-              />
-              <span className="w-9 text-right font-mono text-xs text-fg-faint">{whiteNoiseVolume}%</span>
-            </span>
-          </div>
         )}
       </Section>
 

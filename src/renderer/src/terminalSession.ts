@@ -11,7 +11,7 @@ export const writePty = (id: string, data: string) => { noteUserActivity(id); re
 export const resizePty = (id: string, cols: number, rows: number) => { noteUserActivity(id); return window.electronAPI?.resizeSession(id, cols, rows); };
 
 /** 排队的提示词没有自动发送的原因：CLI 在等待确认信任目录或登录、启动后长时间没有输出，或用户已在终端里自己输入过 */
-export type QueuedPromptBlockReason = 'auth' | 'timeout' | 'input';
+export type QueuedPromptBlockReason = 'auth' | 'timeout' | 'input' | 'write';
 
 /**
  * 根据用户发给终端的一段输入推断 CLI 输入框里是否留有未发送的内容（只用于自动投递前的保护，宁可误判为有）：

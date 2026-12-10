@@ -13,13 +13,12 @@ import { WorkspaceCliPane } from './components/WorkspaceCliPane';
 import { Modal } from './components/Modal';
 import { ConfirmDialog } from './components/ConfirmDialog';
 import { HomeStart } from './components/HomeStart';
-import { WorkspaceRain } from './components/WorkspaceRain';
-import { WorkspaceSnow } from './components/WorkspaceSnow';
+import { WorkspaceAtmosphereLayer } from './components/WorkspaceAtmosphereLayer';
 import { WorkspaceBackground } from './components/WorkspaceBackground';
 import { ActiveOpenFilePayload, CustomCli, GitStatusResult, TaskSession, TaskWorktree, QuotaData, HistoryEntry, Account, KnownCliInfo, CliUpdateInfo } from './types';
 import { BUILTIN_CLIS, MODEL_PICKER_COMMANDS, isFeaturedCli, mergeDetectedExtras, sortClisAlphabetically } from './clis';
 import { buildPromptHistoryRequest, formatAgo } from './taskSummary';
-import { ensureFolder, setFolderWorkflow, folderKey, folderName, groupRecent, historySessionKey, nextTaskTitle, orderedTasks, suggestProjectParentDir, taskFolder, tasksInFolder } from './workspaceState';
+import { ensureFolder, setFolderWorkflow, folderKey, folderName, historySessionKey, nextTaskTitle, orderedTasks, suggestProjectParentDir, taskFolder, tasksInFolder } from './workspaceState';
 import { accountCli, homeDir, quotaKey, toSessionAccount } from './accounts';
 import { quotaCliOf, toCliDef } from './customClis';
 import { DEFAULT_SETTINGS } from './appSettings';
@@ -391,28 +390,10 @@ export const App: React.FC = () => {
     }
   }, []);
 
-  // 历史会话：「最近任务」由它按文件夹归类
   const { history, applyHistoryEntries } = useSessionHistory(settings.accounts, settings.language);
-  const [removedRecentProjects, setRemovedRecentProjects] = usePersistentState<string[]>(
-    'oneai_removed_recent_projects',
-    (raw) => {
-      const saved: unknown = JSON.parse(raw ?? '[]');
-      return Array.isArray(saved) ? saved.filter((key): key is string => typeof key === 'string') : [];
-    },
-    JSON.stringify,
-  );
-  const handleRemoveRecentFolder = useCallback((folderPath: string) => {
-    const key = folderKey(folderPath);
-    setRemovedRecentProjects((prev) => prev.includes(key) ? prev : [...prev, key]);
-  }, [setRemovedRecentProjects]);
-  const recentFolders = useMemo(() => {
-    const cliIds = new Set(visibleClis.map((cli) => cli.id));
-    const excluded = new Set([...removedRecentProjects, ...folders.map((folder) => folderKey(folder.path))]);
-    return groupRecent(history.filter((entry) => cliIds.has(entry.cliId)), excluded);
-  }, [history, visibleClis, folders, removedRecentProjects]);
 
-  // Git 分支徽标：当前项目目录、当前任务实际目录、侧栏文件夹与最近任务的文件夹
-  const { gitBranches, applyGitBranch, refreshGitBranches } = useGitBranches([workspacePath, activeTaskCwd, ...folders.map((folder) => folder.path), ...recentFolders.map((recent) => recent.path)]);
+  // Git 分支徽标：当前项目目录、当前任务实际目录与侧栏文件夹
+  const { gitBranches, applyGitBranch, refreshGitBranches } = useGitBranches([workspacePath, activeTaskCwd, ...folders.map((folder) => folder.path)]);
   const [gitChangesTick, setGitChangesTick] = useState(0);
   const handleGitBranchChanged = useCallback((dir: string, branch: string) => {
     applyGitBranch(dir, branch);
@@ -520,11 +501,6 @@ export const App: React.FC = () => {
 
   const handleToggleAllFolders = useCallback((expand: boolean) => {
     setFolders((prev) => prev.map((folder) => ({ ...folder, isExpanded: expand })));
-  }, []);
-
-  const handlePinRecentFolder = useCallback((folderPath: string) => {
-    setFolders((prev) => ensureFolder(prev, folderPath, true));
-    setLastFolder(folderPath);
   }, []);
 
   // 清理指定文件夹内已停止或启动失败的任务；若含独立工作树任务先提醒，避免静默孤立工作树目录与分支
@@ -861,6 +837,7 @@ export const App: React.FC = () => {
         scope: options?.scope,
         sessionPrompts,
         sessionSince,
+        historyTruncated: history?.truncated,
         focus: options?.focus,
       });
       const reviewTitle = buildReviewTaskTitle(sourceTask.title);
@@ -959,6 +936,8 @@ export const App: React.FC = () => {
     const copied = await window.electronAPI?.writeClipboardText?.(prompt).then(() => true, () => false) ?? false;
     const message = isAgySwitch && reason === 'auth'
       ? t('如果终端显示登录方式选择，说明当前已退出登录，直接选择「Google OAuth」登录要使用的账号即可；如果是信任目录提示，确认后粘贴已复制的 /logout 发送。')
+      : reason === 'write'
+        ? t('提示词发送失败，可能已有部分内容留在终端输入框。请先检查输入框再手动提交或重试；若剪贴板复制成功，可从剪贴板恢复提示词。')
       : !copied
       ? reason === 'input'
         ? t('你在「{title}」的终端里输入过内容，为避免和它混在一起，提示词未自动发送，请重新执行该操作。', { title })
@@ -1479,7 +1458,6 @@ export const App: React.FC = () => {
     if (!result.success) void notify(t('恢复会话失败'), result.error || t('终端启动失败'));
   }, [handleCreateTask, handleSelectTask, notify]);
 
-  const handleResumeHistoryVoid = useCallback((entry: HistoryEntry) => { void handleResumeHistory(entry); }, [handleResumeHistory]);
   const handleHistoryEntriesChange = applyHistoryEntries;
 
   // 全局快捷键：按键判定在 shortcuts.ts，这里只给出界面状态与对应操作
@@ -1539,10 +1517,17 @@ export const App: React.FC = () => {
     || Boolean(gitCommitRoot)
     || Boolean(gitConflictRoot)
     || screenshotOpen;
+  const [homeRecentClearedAt, setHomeRecentClearedAt] = usePersistentState('oneai_home_recent_cleared_at', (raw) => {
+    const timestamp = Number(raw);
+    return Number.isSafeInteger(timestamp) && timestamp > 0 ? timestamp : 0;
+  });
+  const clearHomeRecent = useCallback(() => {
+    setHomeRecentClearedAt(history.reduce((latest, entry) => Math.max(latest, entry.updatedAt), Date.now()));
+  }, [history, setHomeRecentClearedAt]);
   const emptyState = useMemo(() => {
     if (hasActiveTask) return undefined;
     const recentForEmpty = history
-      .filter((entry) => entry.cwd && !entry.cwdMissing && visibleClis.some((cli) => cli.id === entry.cliId))
+      .filter((entry) => entry.updatedAt > homeRecentClearedAt && entry.cwd && !entry.cwdMissing && visibleClis.some((cli) => cli.id === entry.cliId))
       .sort((a, b) => b.updatedAt - a.updatedAt)
       .slice(0, 3);
     return (
@@ -1550,6 +1535,7 @@ export const App: React.FC = () => {
         paused={isHomePaused}
         folderName={folderName(workspacePath)}
         branch={workspaceBranch}
+        onClearRecent={clearHomeRecent}
         recent={recentForEmpty.map((entry) => ({
           key: `${entry.cliId}:${entry.accountId ?? 'default'}:${entry.id}`,
           cliId: entry.cliId,
@@ -1573,7 +1559,7 @@ ${entry.cwd}`,
         onInstallCli={hasMissingRecommendedCli ? handleOpenCliInstaller : undefined}
       />
     );
-  }, [hasActiveTask, isHomePaused, history, visibleClis, workspacePath, workspaceBranch, hasMissingRecommendedCli, settings.language, handleOpenNewProject, handleOpenCliInstaller, handleResumeHistory, handleQuickNewTask, handleOpenNewTask, workflowOf]);
+  }, [hasActiveTask, isHomePaused, history, homeRecentClearedAt, clearHomeRecent, visibleClis, workspacePath, workspaceBranch, hasMissingRecommendedCli, settings.language, handleOpenNewProject, handleOpenCliInstaller, handleResumeHistory, handleQuickNewTask, handleOpenNewTask, workflowOf]);
 
   // 低频弹窗与 Dashboard 首次打开前不加载分包、不挂载；首次打开后保持挂载交由显隐控制，保留内部状态
   const everOpenedModalsRef = useRef({ newTask: false, newProject: false, history: false, usage: false, settings: false, fileTree: false, dashboard: false, update: false });
@@ -1667,8 +1653,6 @@ ${entry.cwd}`,
         onToggleCollapse={handleToggleSidebar}
         onToggleAllFolders={handleToggleAllFolders}
         onClearStoppedTasks={handleClearStoppedTasks}
-        onPinRecentFolder={handlePinRecentFolder}
-        onRemoveRecentFolder={handleRemoveRecentFolder}
         clis={visibleClis}
         pinnedCliIds={settings.pinnedCliIds}
         onToggleCliPin={handleToggleCliPin}
@@ -1682,7 +1666,6 @@ ${entry.cwd}`,
         workStartTime={settings.workStartTime}
         workEndTime={settings.workEndTime}
         greetingMessages={settings.greetingMessages}
-        recentFolders={recentFolders}
         activeTaskId={activeTaskId}
         isDashboardActive={isDashboardOpen}
         onAddFolder={handleOpenNewProject}
@@ -1711,7 +1694,6 @@ ${entry.cwd}`,
         onRestartTask={handleRestartTask}
         onOpenFolder={handleOpenDirectory}
         onRemoveFolder={handleRemoveFolder}
-        onResumeHistory={handleResumeHistoryVoid}
         onOpenHistory={handleOpenHistory}
         unreadTaskIds={unreadTaskIds}
         attentionSince={attentionSince}
@@ -1892,8 +1874,7 @@ ${entry.cwd}`,
       </div>
 
       {/* 全工作区雨雪氛围层（pointer-events: none，不遮挡弹窗且强度为 0 时零开销） */}
-      <WorkspaceRain intensity={settings.rainIntensity} theme={resolvedTheme} />
-      <WorkspaceSnow intensity={settings.snowIntensity} theme={resolvedTheme} />
+      <WorkspaceAtmosphereLayer atmosphere={settings.workspaceAtmosphere} theme={resolvedTheme} />
 
       {/* 新建子任务弹窗 */}
       {everOpenedModalsRef.current.newTask && (

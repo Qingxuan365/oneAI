@@ -34,6 +34,7 @@ interface HomeStartProps {
   folderName: string;
   branch?: string | null;
   recent: HomeRecentItem[];
+  onClearRecent?: () => void;
   clis: HomeCliItem[];
   /** 主页被数据面板、运行中总览或全屏弹窗遮挡时暂停头部动画 */
   paused?: boolean;
@@ -63,7 +64,7 @@ const SectionHead: React.FC<{ label: string; children?: React.ReactNode }> = ({ 
  * 没有活动任务时的启动页：头部全宽 AI 神经空间光场与徽标轨道环，卡片只用浅底色悬停，
  * 只用语义色变量，随 25 套主题自动适配；动效只改 opacity / transform，并尊重「减少动态效果」。
  */
-export const HomeStart: React.FC<HomeStartProps> = ({ folderName, branch, recent, clis, paused = false, onNewProject, onInstallCli }) => {
+export const HomeStart: React.FC<HomeStartProps> = ({ folderName, branch, recent, onClearRecent, clis, paused = false, onNewProject, onInstallCli }) => {
   const wide = clis.length > 4;
   const emblemRef = useRef<HTMLDivElement>(null);
   return (
@@ -98,7 +99,13 @@ export const HomeStart: React.FC<HomeStartProps> = ({ folderName, branch, recent
 
       {recent.length > 0 && (
         <section className="home-reveal home-fill mt-6 text-left" style={{ '--home-delay': 2 } as React.CSSProperties} data-empty-recent>
-          <SectionHead label={t('继续上次')} />
+          <SectionHead label={t('继续上次')}>
+            {onClearRecent && (
+              <button type="button" onClick={onClearRecent} className="home-link" title={t('清除首页最近会话')} data-home-clear-recent>
+                {t('清除')}
+              </button>
+            )}
+          </SectionHead>
           <div className="mt-2 space-y-1.5">
             {recent.map((entry) => (
               <button key={entry.key} type="button" onClick={entry.onOpen} title={entry.tooltip} className="hud-item home-row group">

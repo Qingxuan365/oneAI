@@ -1,5 +1,5 @@
 import { BUILTIN_CLIS, defaultWorkspacePath } from './clis';
-import { CliDef, FolderEntry, HistoryEntry, TaskSession } from './types';
+import { CliDef, FolderEntry, TaskSession } from './types';
 import { isProjectWorkflow, type ProjectWorkflow } from '../../shared/workflows';
 import { folderKey } from '../../shared/paths';
 
@@ -12,14 +12,6 @@ export interface AppState {
   activeTaskId: string | null;
   lastFolder: string;         // 没有活动任务时新建任务默认使用的文件夹
   extraClis: CliDef[];        // 自动检测到的、不在内置列表里的 CLI（如 Antigravity、Pi）
-}
-
-export interface RecentFolder {
-  key: string;
-  path: string;
-  updatedAt: number;
-  entries: HistoryEntry[];    // 最近的会话，已截断
-  total: number;              // 该文件夹的会话总数
 }
 
 export function folderName(folder: string): string {
@@ -258,24 +250,6 @@ export function suggestProjectParentDir(
 
 export const historySessionKey = (cliId: string, accountId: string | undefined, sessionId: string) =>
   `${cliId}:${accountId ?? 'default'}:${sessionId}`;
-
-/** 历史会话按文件夹归类为「最近任务」：排除已在侧栏显示的文件夹，按最近使用排序并截断 */
-export function groupRecent(history: HistoryEntry[], excludeKeys: ReadonlySet<string>, folderLimit = 8, perFolder = 5): RecentFolder[] {
-  const byFolder = new Map<string, HistoryEntry[]>();
-  for (const entry of history) {
-    if (!entry.cwd || entry.cwdMissing) continue;
-    const key = folderKey(entry.cwd);
-    if (excludeKeys.has(key)) continue;
-    byFolder.set(key, [...(byFolder.get(key) ?? []), entry]);
-  }
-  return [...byFolder.entries()]
-    .map(([key, entries]) => {
-      const sorted = [...entries].sort((a, b) => b.updatedAt - a.updatedAt);
-      return { key, path: sorted[0].cwd, updatedAt: sorted[0].updatedAt, entries: sorted.slice(0, perFolder), total: sorted.length };
-    })
-    .sort((a, b) => b.updatedAt - a.updatedAt)
-    .slice(0, folderLimit);
-}
 
 // ---------- 读写（依赖 localStorage 与 window.electronAPI，纯函数部分不依赖） ----------
 

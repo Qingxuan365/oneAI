@@ -1,5 +1,6 @@
+import { WorkspaceAtmosphereSettings } from './WorkspaceAtmosphereSettings';
 import React from 'react';
-import { CloudRain, Image as ImageIcon, Monitor, Moon, Snowflake, Sun, Trash2 } from 'lucide-react';
+import { Image as ImageIcon, Monitor, Moon, Sun, Trash2 } from 'lucide-react';
 import { AppSettings } from '../../types';
 import { THEME_OPTIONS } from '../../themes';
 import { LANGUAGES, T, t } from '../../i18n';
@@ -34,26 +35,8 @@ const PREVIEW_BACKGROUNDS = [
   { color: '#18263b', name: T('深蓝') },
 ];
 
-const RAIN_PRESETS: { value: number; label: string }[] = [
-  { value: 0, label: T('已关闭') },
-  { value: 25, label: T('细雨') },
-  { value: 55, label: T('中雨') },
-  { value: 80, label: T('大雨') },
-  { value: 100, label: T('暴雨') },
-];
-
-const SNOW_PRESETS: { value: number; label: string }[] = [
-  { value: 0, label: T('已关闭') },
-  { value: 25, label: T('小雪') },
-  { value: 55, label: T('中雪') },
-  { value: 80, label: T('大雪') },
-  { value: 100, label: T('暴雪') },
-];
-
-
-/** 设置 → 外观：语言、主题、界面缩放、玻璃材质、背景与天气氛围 */
 export function AppearanceTab({ settings, update, appearance }: SettingsTabProps & { appearance: AppearanceControls }) {
-  const { lastRainIntensity, lastSnowIntensity, bgError, setBgError, bgSelecting, rainIntensity, snowIntensity, bgPreset, bgOpacity, bgBlur, setRainIntensity, setSnowIntensity, handleSelectBackgroundImage } = appearance;
+  const { bgError, setBgError, bgSelecting, bgPreset, bgOpacity, bgBlur, handleSelectBackgroundImage } = appearance;
   const previewColor = (settings.previewBackgroundColor ?? '').toLowerCase();
   const previewBackgrounds = PREVIEW_BACKGROUNDS.some(({ color }) => color === previewColor)
     ? PREVIEW_BACKGROUNDS
@@ -88,7 +71,7 @@ export function AppearanceTab({ settings, update, appearance }: SettingsTabProps
         </div>
         {([
           { group: 'eyecare', title: t('护眼配色'), label: t('护眼主题色'), cols: 'grid-cols-4' },
-          { group: 'editor', title: t('编辑器配色（Sublime Text、JetBrains 等风格）'), label: t('编辑器配色主题'), cols: 'grid-cols-3' },
+          { group: 'editor', title: t('编辑器配色（Sublime Text、JetBrains 等风格）'), label: t('编辑器配色主题'), cols: 'grid-cols-4' },
         ] as const).map(({ group, title, label, cols }) => (
           <React.Fragment key={group}>
             <div className="pt-1 text-xs text-fg-faint">{title}</div>
@@ -272,119 +255,10 @@ export function AppearanceTab({ settings, update, appearance }: SettingsTabProps
         )}
       </Section>
 
-      <Section
-        title={t('工作区雨景')}
-        hint={t('在全工作区叠加氛围雨滴，可连续调节雨势大小')}
-        aside={(
-          <span className="inline-flex items-center gap-1 rounded-full border border-line bg-muted px-2 py-0.5 font-mono text-2xs text-fg-subtle">
-            <CloudRain size={11} className={rainIntensity > 0 ? 'text-accent' : 'text-fg-faint'} aria-hidden="true" />
-            <span>{rainIntensity > 0 ? `${rainIntensity}%` : t('已关闭')}</span>
-          </span>
-        )}
-      >
-        <div className={row}>
-          <span>
-            <span className="block">{t('开启下雨效果')}</span>
-            <span className="block text-xs text-fg-faint">{t('关闭后不再绘制雨滴动画，零后台开销')}</span>
-          </span>
-          <Switch
-            label={t('开启下雨效果')}
-            checked={rainIntensity > 0}
-            onChange={(checked) => setRainIntensity(checked ? lastRainIntensity : 0)}
-          />
-        </div>
-        <div className="space-y-2.5 rounded-xl border border-line/80 bg-muted/65 p-3">
-          <div className="flex items-center gap-3">
-            <span className="w-16 shrink-0 text-xs text-fg-subtle">{t('雨势大小')}</span>
-            <input
-              type="range"
-              min={0}
-              max={100}
-              step={5}
-              aria-label={t('工作区下雨强度')}
-              data-rain-slider
-              value={rainIntensity}
-              onChange={(e) => setRainIntensity(Number(e.target.value))}
-              className="slim flex-1"
-            />
-            <span className="w-10 shrink-0 text-right font-mono text-xs tabular-nums text-fg-muted">{rainIntensity}%</span>
-          </div>
-          <div className="grid grid-cols-5 gap-1.5" role="group" aria-label={t('工作区下雨强度')}>
-            {RAIN_PRESETS.map((preset) => {
-              const active = rainIntensity === preset.value;
-              return (
-                <button
-                  key={preset.value}
-                  type="button"
-                  data-rain-preset={preset.value}
-                  aria-pressed={active}
-                  onClick={() => setRainIntensity(preset.value)}
-                  className={`py-1.5 text-center ${optionClass(active)}`}
-                >
-                  {t(preset.label)}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      </Section>
-
-      <Section
-        title={t('工作区雪景')}
-        hint={t('在全工作区叠加氛围雪花，可连续调节雪势大小')}
-        aside={(
-          <span className="inline-flex items-center gap-1 rounded-full border border-line bg-muted px-2 py-0.5 font-mono text-2xs text-fg-subtle">
-            <Snowflake size={11} className={snowIntensity > 0 ? 'text-accent' : 'text-fg-faint'} aria-hidden="true" />
-            <span>{snowIntensity > 0 ? `${snowIntensity}%` : t('已关闭')}</span>
-          </span>
-        )}
-      >
-        <div className={row}>
-          <span>
-            <span className="block">{t('开启下雪效果')}</span>
-            <span className="block text-xs text-fg-faint">{t('关闭后不再绘制雪花动画，零后台开销')}</span>
-          </span>
-          <Switch
-            label={t('开启下雪效果')}
-            checked={snowIntensity > 0}
-            onChange={(checked) => setSnowIntensity(checked ? lastSnowIntensity : 0)}
-          />
-        </div>
-        <div className="space-y-2.5 rounded-xl border border-line/80 bg-muted/65 p-3">
-          <div className="flex items-center gap-3">
-            <span className="w-16 shrink-0 text-xs text-fg-subtle">{t('雪势大小')}</span>
-            <input
-              type="range"
-              min={0}
-              max={100}
-              step={5}
-              aria-label={t('工作区下雪强度')}
-              data-snow-slider
-              value={snowIntensity}
-              onChange={(e) => setSnowIntensity(Number(e.target.value))}
-              className="slim flex-1"
-            />
-            <span className="w-10 shrink-0 text-right font-mono text-xs tabular-nums text-fg-muted">{snowIntensity}%</span>
-          </div>
-          <div className="grid grid-cols-5 gap-1.5" role="group" aria-label={t('工作区下雪强度')}>
-            {SNOW_PRESETS.map((preset) => {
-              const active = snowIntensity === preset.value;
-              return (
-                <button
-                  key={preset.value}
-                  type="button"
-                  data-snow-preset={preset.value}
-                  aria-pressed={active}
-                  onClick={() => setSnowIntensity(preset.value)}
-                  className={`py-1.5 text-center ${optionClass(active)}`}
-                >
-                  {t(preset.label)}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      </Section>
+      <WorkspaceAtmosphereSettings
+        settings={settings}
+        update={update}
+      />
 
       <Section title={t('窗口行为')}>
         <div className={row}>
