@@ -56,7 +56,7 @@
       "docsUrl": "https://docs.x.ai/overview",
       "probeUrl": "https://x.ai/cli/unified/install.ps1"
     },
-    "update": { "versionUrl": "https://x.ai/cli/stable", "command": "irm https://x.ai/cli/install.ps1 | iex" }
+    "update": { "versionUrl": "https://x.ai/cli/stable", "command": "irm https://x.ai/cli/unified/install.ps1 | iex" }
   },
   {
     "id": "agy",

@@ -2063,7 +2063,7 @@ app.whenReady().then(async () => {
       dialog().querySelector('[aria-label="复制 Qoder 安装命令"]').click(); await tick();
       check('long install commands wrap without overflow and copy as one complete line',
         commandRange.getClientRects().length > 1 && commandBlock.scrollWidth <= commandBlock.clientWidth
-        && window.events.includes('copy:irm https://download.qoder.com/qodercli/install.ps1 | iex'));
+        && window.events.includes('copy:irm https://qoder.com/install.ps1 | iex'));
       commandBlock.style.removeProperty('width');
 
       let resolveInstall;
