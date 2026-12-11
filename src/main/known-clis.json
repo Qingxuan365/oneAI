@@ -52,9 +52,9 @@
     "command": "grok",
     "installer": {
       "featuredOrder": 7,
-      "powershellCommand": "irm https://x.ai/cli/install.ps1 | iex",
+      "powershellCommand": "irm https://x.ai/cli/unified/install.ps1 | iex",
       "docsUrl": "https://docs.x.ai/overview",
-      "probeUrl": "https://x.ai/cli/install.ps1"
+      "probeUrl": "https://x.ai/cli/unified/install.ps1"
     },
     "update": { "versionUrl": "https://x.ai/cli/stable", "command": "irm https://x.ai/cli/install.ps1 | iex" }
   },
@@ -84,9 +84,9 @@
     "aliases": ["qodercli", "qodercn", "qoderclicn"],
     "installer": {
       "featuredOrder": 8,
-      "powershellCommand": "irm https://download.qoder.com/qodercli/install.ps1 | iex",
+      "powershellCommand": "irm https://qoder.com/install.ps1 | iex",
       "docsUrl": "https://docs.qoder.com/cli/installation",
-      "probeUrl": "https://download.qoder.com/qodercli/install.ps1"
+      "probeUrl": "https://qoder.com/install.ps1"
     }
   },
   {
