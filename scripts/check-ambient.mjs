@@ -39,7 +39,7 @@ function fixture({ hidden = false, focused = true, reduced = false } = {}) {
     onDraw: (_ctx, _w, _h, _sx, _sy, dt) => draws.push({ id, dt }),
   });
   return {
-    register, draws, frames,
+    register, draws, frames, gust: context.exports.ambientGust,
     emitWindow: (name) => windowEvents.get(name)?.(),
     visibility(value) { document.hidden = value; documentEvents.get('visibilitychange')?.(); },
     step(now) { const pending = [...frames.values()]; frames.clear(); pending.forEach((fn) => fn(now)); },
@@ -49,6 +49,13 @@ function fixture({ hidden = false, focused = true, reduced = false } = {}) {
 }
 
 const active = fixture();
+const winds = Array.from({ length: 1801 }, (_, frame) => active.gust(frame / 30));
+assert.equal(winds[0], 0);
+assert.ok(winds.every(value => Math.abs(value) <= 1), 'wind stays bounded');
+assert.ok(winds.filter(value => Math.abs(value) < 0.1).length > winds.length / 3, 'calm spells between gusts');
+assert.ok(winds.every((value, i) => !i || Math.abs(value - winds[i - 1]) < 0.05), 'no sharp direction changes');
+assert.ok(Math.max(...winds.slice(0, 120)) > 0.7 && Math.min(...winds.slice(120, 300)) < -0.7,
+  'wind picks up and reverses within ten seconds');
 const stopRain = active.register('rain');
 const stopSnow = active.register('snow');
 active.step(40);

@@ -23,6 +23,7 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
     title: T('快速上手'),
     icon: Rocket,
     items: [
+      { title: T('学习统计'), desc: T('在数据面板的学习统计页手动记录日期、内容和时长，设置每日分钟目标，查看近 7 天或 30 天趋势，并编辑已有记录。数据仅保存在本机。') },
       { title: T('一个窗口管多个 AI CLI'), desc: T('OneAI 把 Claude Code、Codex、Kimi Code、Antigravity 等命令行工具放进同一个侧栏，每个任务是一个真实终端，切换任务时其他终端继续在后台运行。') },
       { title: T('首次引导'), desc: T('第一次启动时选择界面语言，查看本机检测到的 CLI 与默认文件夹；缺少常用 CLI 时可以一键安装（缺 Git 或 Node.js 会先装好）。') },
       { title: T('开始第一个任务'), desc: T('在侧栏「新建项目」打开或创建一个文件夹，再点文件夹右侧的「+」选择 CLI，即可在该目录启动任务；主页也列出各 CLI 的新建按钮与最近会话。'), where: T('侧栏 → 新建项目 / 主页') },

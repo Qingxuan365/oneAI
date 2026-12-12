@@ -491,7 +491,7 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(({
           </div>
         )}
 
-        {!projectsCollapsed && <div className="space-y-2">
+        {!projectsCollapsed && <div className="space-y-2.5">
           {folders.map((folder) => (
             <FolderSection
               key={folderKey(folder.path)}

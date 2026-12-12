@@ -134,6 +134,7 @@ d:/GitHub/OneAI/
 │           ├── terminalThemes.ts         # 各界面主题对应的 xterm 配色
 │           ├── projectTreeModel.ts       # 目录树纯逻辑：缓存结构、扁平行计算（buildFlatRows）、文件类型集合与 Git 变更标记
 │           ├── treeCliPane.ts            # 目录树三栏视图纯逻辑：目录树项目与 CLI 任务归属（工作树归到原仓库）、进入时自动选用的任务、插入路径相对 / 绝对判定、进入时折叠状态取值
+│           ├── learningStats.ts          # 学习统计纯逻辑：记录校验、本机存储解析与按本地日期补零的趋势；持久化在 hooks/useLearningStats.ts，界面在 components/LearningStats.tsx，由数据面板页签接入
 │           ├── dashboardMetrics.ts       # Dashboard 纯计算与格式化模块：按时间范围与 Agent / 项目 / 账号过滤会话记录、计算 KPI / 热力图 / 月度与日趋势 / Top 5 / 构成 / 模型明细
 │           ├── musicStreams.ts           # 在线音乐：id 生成、读取过滤与添加前校验
 │           ├── workspaceState.ts         # 文件夹树的状态：folderKey、排序、旧数据迁移、状态校验与读写

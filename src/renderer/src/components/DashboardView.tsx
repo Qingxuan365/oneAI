@@ -14,6 +14,7 @@ import { DashboardQuotas } from './dashboard/DashboardQuotas';
 import { DashboardModels } from './dashboard/DashboardModels';
 import { DashboardTasks } from './dashboard/DashboardTasks';
 import { t } from '../i18n';
+import { LearningStats } from './LearningStats';
 
 interface DashboardViewProps {
   isActive: boolean;
@@ -42,6 +43,7 @@ export const DashboardView: React.FC<DashboardViewProps> = React.memo(({
 }) => {
   const { stats, loading, error, reload } = useDashboardStats(isActive, accounts, language);
   const [quotaRefreshing, setQuotaRefreshing] = useState(false);
+  const [tab, setTab] = useState<'usage' | 'learning'>('usage');
 
   const [filter, setRawFilter] = useState<DashboardFilter>({
     range: 'overview',
@@ -141,10 +143,16 @@ export const DashboardView: React.FC<DashboardViewProps> = React.memo(({
           </div>
         </header>
 
-        <DashboardFilterBar stats={stats} view={view} filter={filter} setFilter={setFilter} accountOptions={accountOptions} projectOptions={projectOptions} />
+        <div className="flex gap-2" role="group" aria-label={t('数据面板')}>
+          <button type="button" className={tab === 'usage' ? 'btn-primary' : 'btn-secondary'} aria-pressed={tab === 'usage'} onClick={() => setTab('usage')}>{t('使用足迹')}</button>
+          <button type="button" className={tab === 'learning' ? 'btn-primary' : 'btn-secondary'} aria-pressed={tab === 'learning'} onClick={() => setTab('learning')}>{t('学习统计')}</button>
+        </div>
+        {tab === 'usage' && <DashboardFilterBar stats={stats} view={view} filter={filter} setFilter={setFilter} accountOptions={accountOptions} projectOptions={projectOptions} />}
       </div>
 
       <div className="dashboard-section min-h-0 flex-1 space-y-5 overflow-x-hidden overflow-y-auto pb-6 pt-5" data-dashboard-scroll>
+        <div hidden={tab !== 'learning'}><LearningStats /></div>
+        <div hidden={tab !== 'usage'} className="space-y-5">
         {loading && !stats && (
           <div className="rounded-xl border border-line bg-surface/60 p-12 text-center text-sm text-fg-subtle">
             {t('正在整理本机各 CLI 会话与用量记录…')}
@@ -185,6 +193,7 @@ export const DashboardView: React.FC<DashboardViewProps> = React.memo(({
             </div>
           </>
         )}
+        </div>
       </div>
     </div>
   );

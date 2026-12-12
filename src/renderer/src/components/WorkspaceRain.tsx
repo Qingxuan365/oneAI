@@ -448,7 +448,7 @@ function makeDrop(width: number, height: number, factor: number, randomY: boolea
   const baseLen = (9 + factor * 19) * depth;
   const baseSpeed = (440 + factor * 820) * depth;
   return {
-    x: Math.random() * (width + 240) - 120,
+    x: Math.random() * (width + 64) - 32,
     y: randomY ? Math.random() * height : -baseLen - Math.random() * 140,
     layer,
     length: baseLen * (0.8 + Math.random() * 0.45),
@@ -476,6 +476,7 @@ export const WorkspaceRain: React.FC<WorkspaceRainProps> = React.memo(({ intensi
     const dropletAtlas = buildGlassDropletAtlas(isLight);
 
     let width = Math.max(1, window.innerWidth);
+    let elapsed = 0;
     let height = Math.max(1, window.innerHeight);
     let drops: RainDrop[] = [];
     const splashes: RainSplash[] = [];
@@ -690,7 +691,8 @@ export const WorkspaceRain: React.FC<WorkspaceRainProps> = React.memo(({ intensi
         const surfaces = dt > 0 ? readStatusTextSurfaces(now) : [];
         const firstTextY = surfaces[0]?.y ?? height;
         const lastTextY = surfaces[surfaces.length - 1]?.y ?? 0;
-        const windRatio = 0.08 + factor * 0.14 + ambientGust(now) * (0.04 + factor * 0.06);
+        elapsed += dt;
+        const windRatio = 0.06 + factor * 0.06 + ambientGust(elapsed) * (0.35 + factor * 0.24);
         const widths: [number, number, number] = [
           0.65 + factor * 0.35,
           0.85 + factor * 0.55,
@@ -713,6 +715,9 @@ export const WorkspaceRain: React.FC<WorkspaceRainProps> = React.memo(({ intensi
               const dy = drop.speed * dt;
               drop.y += dy;
               drop.x += dy * slant;
+              // 强风时从迎风侧补入同一高度的雨滴，避免边缘出现大片空白。
+              if (drop.x > width + 32) drop.x -= width + 64;
+              else if (drop.x < -32) drop.x += width + 64;
               const tip = drop.y + drop.length;
               if (drop.impactY === undefined && tip >= firstTextY) {
                 let hitTextY = -1;
@@ -737,7 +742,7 @@ export const WorkspaceRain: React.FC<WorkspaceRainProps> = React.memo(({ intensi
                   splashes.push(makeRainSplash(impactX, impactY - 1, factor, hitTextY < 0, windRatio));
                 }
               }
-              if (drop.y >= (drop.impactY ?? height) || drop.x > width + 140) {
+              if (drop.y >= (drop.impactY ?? height)) {
                 const next = makeDrop(width, height, factor, false);
                 next.layer = layer;
                 drops[i] = next;

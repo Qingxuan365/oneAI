@@ -1,5 +1,12 @@
 # OneAI Features
 
+### Learning statistics
+
+Open **Dashboard → Learning statistics** to record a learning date, content (up to 500 characters), and duration (1–1440 whole minutes). Dates cannot be in the future. Edit existing entries; records are shown newest first with 20 entries per page and a limit of 10000 records. Set a daily goal of 1–1440 minutes (default 60); the page shows today’s minutes, the selected period’s total and days meeting the current goal, plus a zero-filled daily chart for the last 7 or 30 calendar days including today. Changing the goal recalculates historical goal counts using the new target. Expand daily details for exact values.
+
+Records and the goal are stored in localStorage on this device and are independent of AI CLI usage. Switching pages or restarting retains saved entries; there is no cloud sync. Saving errors keep the draft visible. Unreadable or invalid saved data disables writing to protect the original data.
+
+
 ### Project scripts and revision notes
 
 Choose **Remotion animation** or **OpenChatCut editing** under **New project → Video**. Start an animation with `script.md` or run the Remotion scaffold. For footage edits, record the sources, delivery specs, and cut requirements in `edit-brief.md`. **Project scripts → OpenChatCut** launches the editor from its default Windows installation. Connect the task's Agent using **Settings → MCP** in OpenChatCut, then submit a timeline draft. After approval, export the MP4 to the OneAI project's `out/` folder for playback and time-coded review.

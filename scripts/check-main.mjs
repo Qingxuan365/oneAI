@@ -77,6 +77,24 @@ try {
       loader: 'ts',
       contents: `
         import test from 'node:test';
+        import { learningDate, learningTrend, parseLearningData, validLearningRecord } from './src/renderer/src/learningStats';
+        test('learning statistics validate records, preserve dates and aggregate zero-filled trends', () => {
+          const record = { id: 'one', date: '2026-03-01', content: 'TypeScript', minutes: 30 };
+          assert.equal(validLearningRecord(record, '2026-03-01'), true);
+          for (const patch of [{ minutes: 0 }, { minutes: 1441 }, { minutes: 1.5 }, { content: ' ' }, { date: '2026-02-30' }, { date: '2026-03-02' }]) assert.equal(validLearningRecord({ ...record, ...patch }, '2026-03-01'), false);
+          assert.deepEqual(parseLearningData(null), { goal: 60, records: [] });
+          assert.throws(() => parseLearningData('{'));
+          assert.throws(() => parseLearningData(JSON.stringify({ goal: 0, records: [] })));
+          assert.throws(() => parseLearningData(JSON.stringify({ goal: 60, records: [record, record] })));
+          const raw = JSON.stringify({ goal: 45, records: [record] });
+          assert.deepEqual(parseLearningData(raw), { goal: 45, records: [record] });
+          const trend = learningTrend([record, { ...record, id: 'two', minutes: 20 }], 7, new Date(2026, 2, 1, 12));
+          assert.equal(trend.length, 7);
+          assert.equal(trend[0].date, '2026-02-23');
+          assert.equal(trend[6].minutes, 50);
+          assert.equal(trend[5].minutes, 0);
+          assert.equal(learningDate(new Date(2026, 0, 1)), '2026-01-01');
+        });
         import assert from 'node:assert/strict';
         import fs from 'node:fs';
         import fsp from 'node:fs/promises';

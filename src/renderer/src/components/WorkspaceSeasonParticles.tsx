@@ -116,26 +116,30 @@ export function WorkspaceSeasonParticles({ effect, intensity, theme }: {
         particles.length = 0;
         fillPool(width, height);
       },
-      onDraw(ctx, width, height, _sx, _sy, dt, now) {
+      onDraw(ctx, width, height, _sx, _sy, dt) {
         elapsed += dt;
         fillPool(width, height);
-        const gust = ambientGust(now);
+        const gust = leaves ? ambientGust(elapsed) : 0;
         for (let index = 0; index < particles.length; index++) {
           const p = particles[index];
           const swing = elapsed * p.pace + p.phase;
           if (leaves) {
-            p.x += (19 + 18 * gust + 27 * Math.sin(swing) * p.depth) * dt;
-            p.y += (22 + 39 * p.depth) * (0.8 + 0.2 * Math.abs(Math.cos(swing))) * dt;
-            if (p.y > height + 24 || p.x > width + 55 || p.x < -55) {
+            const wind = gust * (0.45 + 0.55 * p.depth);
+            p.x += (13 + 158 * wind + 27 * Math.sin(swing) * p.depth) * dt;
+            p.y += ((22 + 39 * p.depth) * (0.8 + 0.2 * Math.abs(Math.cos(swing)))
+              - Math.abs(wind) * (72 + 24 * Math.sin(swing))) * dt;
+            if (p.x > width + 24) p.x -= width + 48;
+            else if (p.x < -24) p.x += width + 48;
+            if (p.y > height + 24) {
               particles[index] = spawn(width, height, true);
               continue;
             }
 
             const size = 8 + 17 * p.depth;
-            const flip = Math.cos(swing * 1.4 + p.phase);
+            const flip = Math.cos(swing * 1.4 + p.phase + wind * 3);
             ctx.save();
             ctx.translate(p.x, p.y);
-            ctx.rotate(p.phase + swing * 0.38 + 0.46 * Math.sin(swing));
+            ctx.rotate(p.phase + swing * 0.38 + 0.46 * Math.sin(swing) + wind * 2.4);
             ctx.scale(flip, 1);
             ctx.globalAlpha = (0.22 + 0.36 * p.depth) * (0.6 + 0.4 * Math.abs(flip));
             ctx.drawImage(atlas, CELL * p.sprite, 0, CELL, CELL, -size / 2, -size / 2, size, size);

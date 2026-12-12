@@ -48,7 +48,7 @@ export function FolderSection({ folder, folderTasks, ctx }: FolderSectionProps) 
   const hasTasks = folderTasks.length > 0;
   return (
     <div key={key} data-folder-row data-folder-key={key} data-current={hasActiveChild ? 'true' : undefined} data-running={runningCount > 0 ? 'true' : undefined} data-empty={hasTasks ? undefined : 'true'}
-      className={`folder-card relative rounded-popover transition-opacity ${hasTasks ? 'p-1' : 'px-1 py-0.5'} ${draggedFolder === key ? 'opacity-50' : ''} ${draggedTask && draggedTask.folder !== key ? 'opacity-55' : ''}`}
+      className={`folder-card relative rounded-popover px-1 transition-opacity ${folder.isExpanded ? 'py-3' : 'py-2'} ${draggedFolder === key ? 'opacity-50' : ''} ${draggedTask && draggedTask.folder !== key ? 'opacity-55' : ''}`}
       onDragOver={(e) => {
         if (draggedTask && draggedTask.folder !== key) {
           e.preventDefault();
@@ -234,7 +234,7 @@ ${folder.isExpanded ? t('折叠 {name}', { name }) : t('展开 {name}', { name }
 
       {/* 二级：该文件夹里的任务 */}
       {folder.isExpanded && (
-        <div className="folder-card-tasks relative mb-0.5 mt-1 space-y-1.5 pl-1.5">
+        <div className="folder-card-tasks relative mt-2.5 space-y-2 pl-1.5">
           {gitBranches[key] != null && gitChanges[key] !== undefined && (() => {
             const change = gitChanges[key];
             const showLineStats = change.insertions !== undefined && change.deletions !== undefined

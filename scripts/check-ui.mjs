@@ -34,6 +34,7 @@ await build({
     import { GitConflictDiffModal } from './src/renderer/src/components/GitConflictDiffModal';
     import { UsageModal } from './src/renderer/src/components/UsageModal';
     import { DashboardView } from './src/renderer/src/components/DashboardView';
+    import { LearningStats } from './src/renderer/src/components/LearningStats';
     import { RunningOverview } from './src/renderer/src/components/RunningOverview';
     import { SettingsModal } from './src/renderer/src/components/SettingsModal';
     import { OnboardingModal } from './src/renderer/src/components/OnboardingModal';
@@ -164,6 +165,10 @@ await build({
     // 状态栏系统资源的宽值：CPU 100%、内存 31.9 GiB、上行 999 KiB/s、下行 99.9 MiB/s
     window.fakeStats = { cpuPercent: 100, gpuPercent: 100, memUsedBytes: 31.9 * 1024 ** 3, memTotalBytes: 32 * 1024 ** 3, netUpBytesPerSec: 999 * 1024, netDownBytesPerSec: 99.9 * 1024 ** 2 };
     const root = createRoot(document.getElementById('root'));
+    window.drawLearning = () => {
+      flushSync(() => root.render(<div />));
+      flushSync(() => root.render(<main className="workbench-ui h-screen overflow-auto bg-canvas p-6 text-fg"><LearningStats /></main>));
+    };
     window.events = [];
     const CLIS = [
       { id: 'codex', name: 'Codex', icon: 'codex', defaultCommand: 'codex' },
@@ -569,6 +574,59 @@ app.whenReady().then(async () => {
   };
   try {
     await win.loadFile(require('node:path').join(__dirname, 'fixture.html'));
+    if (process.env.ONEAI_CHECK_LEARNING) {
+      const results = await win.webContents.executeJavaScript(\`(async () => {
+        const results = [];
+        const check = (name, ok) => { results.push({ name, ok }); if (!ok) throw new Error(name); };
+        const wait = () => new Promise(r => setTimeout(r, 40));
+        const fill = (selector, value) => { const el = document.querySelector(selector); Object.getOwnPropertyDescriptor(el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype, 'value').set.call(el, value); el.dispatchEvent(new Event('input', { bubbles: true })); };
+        const submit = (index) => document.querySelectorAll('form')[index].dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+        localStorage.removeItem('oneai-learning-v1'); window.drawLearning(); await wait();
+        check('learning empty state', document.body.textContent.includes('还没有学习记录'));
+        fill('textarea', 'TypeScript 学习与练习'); await wait(); submit(1); await wait();
+        check('learning record persisted', JSON.parse(localStorage.getItem('oneai-learning-v1')).records[0].minutes === 30);
+        fill('form input[type=number]', '25'); await wait(); submit(0); await wait();
+        check('learning goal saved', JSON.parse(localStorage.getItem('oneai-learning-v1')).goal === 25);
+        check('learning summary reflects goal', document.body.textContent.includes('1 / 7'));
+        window.drawLearning(); await wait();
+        check('learning survives remount', document.body.textContent.includes('TypeScript 学习与练习'));
+        [...document.querySelectorAll('article button')][0].click(); await wait();
+        fill('textarea', '更新后的学习内容'); await wait(); submit(1); await wait();
+        check('learning edit updates original', JSON.parse(localStorage.getItem('oneai-learning-v1')).records.length === 1 && document.body.textContent.includes('更新后的学习内容'));
+        const select = document.querySelector('select'); select.value = '30'; select.dispatchEvent(new Event('change', { bubbles: true })); await wait();
+        check('learning thirty day chart', document.querySelector('[role=img]').children.length === 31);
+        const original = Storage.prototype.setItem; Storage.prototype.setItem = () => { throw new Error('quota'); };
+        fill('textarea', '不能保存'); await wait(); submit(1); await wait(); Storage.prototype.setItem = original;
+        check('learning storage failure is visible', document.querySelector('[role=alert]').textContent.includes('保存失败'));
+        check('learning failed save retains draft', document.querySelector('textarea').value === '不能保存');
+        fill('textarea', '   '); await wait(); submit(1); await wait();
+        check('learning whitespace rejected', document.querySelector('[role=alert]').textContent.includes('记录无效') && JSON.parse(localStorage.getItem('oneai-learning-v1')).records.length === 1);
+        window.drawLearning(); await wait();
+        check('learning no horizontal overflow', document.documentElement.scrollWidth <= innerWidth);
+        window.drawDashboard(); await wait();
+        [...document.querySelectorAll('button')].find(b => b.textContent === '学习统计').click(); await wait();
+        check('learning dashboard navigation', !document.querySelector('section[aria-label="学习统计"]').parentElement.hidden);
+        return results;
+      })()\`);
+      await new Promise(r => setTimeout(r, 250));
+      require('node:fs').writeFileSync(require('node:path').join(__dirname, 'learning.png'), (await win.webContents.capturePage()).toPNG());
+      await win.webContents.executeJavaScript("document.querySelector('[data-dashboard-scroll]').scrollTop = 600");
+      await new Promise(r => setTimeout(r, 150));
+      await win.webContents.capturePage();
+      await new Promise(r => setTimeout(r, 100));
+      require('node:fs').writeFileSync(require('node:path').join(__dirname, 'learning-trend.png'), (await win.webContents.capturePage()).toPNG());
+      await win.setSize(760, 900);
+      const narrow = await win.webContents.executeJavaScript('document.documentElement.scrollWidth <= innerWidth');
+      results.push({ name: 'learning narrow layout', ok: narrow });
+      await win.reload();
+      await new Promise(resolve => win.webContents.once('did-finish-load', resolve));
+      const restored = await win.webContents.executeJavaScript(\`(async () => { window.drawLearning(); await new Promise(r => setTimeout(r, 40)); return document.body.textContent.includes('更新后的学习内容') && document.querySelector('form input[type=number]').value === '25'; })()\`);
+      results.push({ name: 'learning survives page reload', ok: restored });
+      const corrupt = await win.webContents.executeJavaScript(\`(async () => { localStorage.setItem('oneai-learning-v1', '{'); window.drawLearning(); await new Promise(r => setTimeout(r, 40)); return document.querySelector('[role=alert]').textContent.includes('读取失败') && document.querySelector('button[type=submit]').disabled && localStorage.getItem('oneai-learning-v1') === '{'; })()\`);
+      results.push({ name: 'learning corrupt storage protected', ok: corrupt });
+      console.log(JSON.stringify(results, null, 2));
+      app.exit(results.every(r => r.ok) ? 0 : 1); return;
+    }
     if (process.env.ONEAI_P1_VIDEO) {
       const video = require('node:fs').readFileSync(process.env.ONEAI_P1_VIDEO).toString('base64');
       await win.webContents.executeJavaScript('window.p1Video = ' + JSON.stringify('data:video/mp4;base64,' + video));

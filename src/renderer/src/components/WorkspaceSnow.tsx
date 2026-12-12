@@ -345,7 +345,7 @@ function makeFlake(width: number, height: number, factor: number, randomY: boole
   const spinRoll = Math.random();
   const spin = (Math.random() < 0.5 ? -1 : 1) * (0.12 + spinRoll * spinRoll * 1.3);
   return {
-    x: Math.random() * (width + 160) - 80,
+    x: Math.random() * (width + 48) - 24,
     y: randomY ? Math.random() * height : -radius * 4 - Math.random() * 120,
     cell,
     size,
@@ -600,17 +600,18 @@ export const WorkspaceSnow: React.FC<WorkspaceSnowProps> = React.memo(({ intensi
         const hitThresholdY = firstTextY - (surfaces.length ? MAX_TEXT_BANK_DEPTH : 18);
 
         if (dt > 0) {
-          // 阵风与雨共用同一条曲线；雪花横摆叠加两个频率，摆到两侧时下落稍慢，像真实雪片的飘荡
-          const gust = ambientGust(now) * (10 + factor * 30);
+          const wind = ambientGust(elapsed);
+          const gust = wind * (62 + factor * 72);
           for (let i = 0; i < flakes.length; i++) {
             const f = flakes[i];
             const swing = elapsed * f.swayFreq + f.phase;
-            const dy = f.speed * (0.82 + 0.18 * Math.abs(Math.cos(swing))) * dt;
+            const dy = f.speed * (0.82 + 0.18 * Math.abs(Math.cos(swing)) - 0.36 * Math.abs(wind)) * dt;
             f.y += dy;
             f.x += (f.drift + gust * f.gustScale
               + (Math.sin(swing) + 0.35 * Math.sin(swing * 2.3 + f.phase2)) * f.swayAmp) * dt;
-            if (f.spins) f.rotation += f.spin * dt;
-            const margin = f.radius * 4 + 40;
+            if (f.spins) f.rotation += (f.spin + wind * 1.8) * dt;
+            if (f.x > width + 24) f.x -= width + 48;
+            else if (f.x < -24) f.x += width + 48;
             const tip = f.y + f.radius;
             let landed = tip >= height;
             if (tip >= hitThresholdY && f.x >= 0 && f.x <= width) {
@@ -635,7 +636,7 @@ export const WorkspaceSnow: React.FC<WorkspaceSnowProps> = React.memo(({ intensi
                 }
               }
             }
-            if (landed || f.x > width + margin || f.x < -margin) {
+            if (landed) {
               flakes[i] = makeFlake(width, height, factor, false);
             }
           }

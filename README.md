@@ -16,6 +16,7 @@ Working with several AI coding CLIs usually means a pile of terminal windows. It
 
 ## Highlights
 
+- **Learning statistics**: manually log learning dates, content and minutes in Dashboard, set a daily goal, and view 7-day or 30-day trends. Records stay on this device.
 - **Three project workflows.** Run development and QA scripts, start a Remotion animation or an OpenChatCut footage edit, and mark up Markdown drafts. Review video frames or text, then send approved notes to a running AI task in the same project.
 - **Artifact and draft comparison.** Preview earlier versions of the same artifact, compare stills side by side, or inspect detailed Markdown changes against a snapshot or Git.
 - **Editing and export.** Edit subtitles and fix Chinese typography, browse and insert image assets in batches, and edit Markdown beside its preview or export it as rich text or HTML.
