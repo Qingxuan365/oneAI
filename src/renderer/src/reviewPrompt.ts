@@ -1,9 +1,12 @@
 import { t } from './i18n';
+import type { ProjectWorkflow } from '../../shared/workflows';
 import type { GitStatusResult, TaskPromptsResult, TaskStatus } from './types';
 import { isCliApprovalPrompt } from './taskStatus';
 
 export interface ReviewPromptInput {
   taskTitle: string;
+  /** 任务所在项目的工作流类型；缺省或 code 时按编程项目生成代码审核与功能交接提示词 */
+  workflow?: ProjectWorkflow;
   sourceCliName?: string;
   /** 原会话最近一条用户指令 */
   summary?: string | null;
@@ -145,8 +148,58 @@ export function buildReviewPrompt(input: ReviewPromptInput): string {
   return focus ? singleLine(`${base} ${t('本次审核请额外重点关注：{focus}', { focus })}`) : base;
 }
 
+function buildWorkflowReviewPrompt(workflow: 'video' | 'writing', input: ReviewPromptInput, context: string): string {
+  const isVideo = workflow === 'video';
+  if (input.scope === 'session' && input.sessionSince) {
+    const since = formatReviewSince(input.sessionSince);
+    const hasPrompts = Boolean(formatSessionPrompts(input.sessionPrompts ?? []));
+    if (isVideo) {
+      if (!hasPrompts) {
+        if (input.isGitRepo === false) {
+          return singleLine(t('请对当前视频创作项目中该会话期间完成的全部改动（{context}）进行全面审片与脚本审核：该目录不是 Git 仓库，请查看 {since} 之后修改过的文件（分镜脚本、剪辑简报、合成代码、字幕与素材配置等），重点检查分镜与时长节奏、字幕与旁白时间轴对齐、画幅与安全区、素材引用完整性及渲染风险；按严重程度列出发现的问题、时间点或文件位置与修改建议。本次只做审核，不要直接修改文件。', { context, since }));
+        }
+        return singleLine(t('请对当前视频创作项目中该会话期间完成的全部改动（{context}）进行全面审片与脚本审核：先运行 git status 和 git diff 查看未提交改动，再运行 git log --since="{since}" --stat 找出会话期间的提交并用 git show 逐个检查，重点检查分镜与时长节奏、字幕与旁白时间轴对齐、画幅与安全区、素材引用完整性及渲染风险；按严重程度列出发现的问题、时间点或文件位置与修改建议。本次只做审核，不要直接修改文件。', { context, since }));
+      }
+      if (input.isGitRepo === false) {
+        return singleLine(t('请对当前视频创作项目中该任务整个会话期间完成的全部改动（{context}）进行全面审片与脚本审核：该目录不是 Git 仓库，请查看 {since} 之后修改过的文件了解实际改动，重点检查分镜与时长节奏、字幕与旁白时间轴对齐、画幅与安全区、素材引用完整性及渲染风险，并逐条核对是否满足会话中的全部用户指令；按严重程度列出发现的问题、时间点或文件位置与修改建议。本次只做审核，不要直接修改文件。', { context, since }));
+      }
+      return singleLine(t('请对当前视频创作项目中该任务整个会话期间完成的全部改动（{context}）进行全面审片与脚本审核：先运行 git status 和 git diff 查看未提交改动，再运行 git log --since="{since}" --stat 找出会话期间的提交并用 git show 逐个检查，重点检查分镜与时长节奏、字幕与旁白时间轴对齐、画幅与安全区、素材引用完整性及渲染风险，并逐条核对是否满足会话中的全部用户指令；按严重程度列出发现的问题、时间点或文件位置与修改建议。本次只做审核，不要直接修改文件。', { context, since }));
+    }
+    if (!hasPrompts) {
+      if (input.isGitRepo === false) {
+        return singleLine(t('请对当前写作项目中该会话期间完成的全部稿件改动（{context}）进行全面审稿与校对：该目录不是 Git 仓库，请查看 {since} 之后修改过的稿件与大纲文件，重点检查事实与信源准确性（排查未核实的 [source?] 或无依据论断）、结构推进与叙事逻辑、作者语气与立场一致性以及中英文排版标点；按严重程度列出发现的问题、段落或文件位置与改稿建议。本次只做审稿校对，不要直接修改稿件。', { context, since }));
+      }
+      return singleLine(t('请对当前写作项目中该会话期间完成的全部稿件改动（{context}）进行全面审稿与校对：先运行 git status 和 git diff 查看未提交改动，再运行 git log --since="{since}" --stat 找出会话期间的提交并用 git show 逐个检查，重点检查事实与信源准确性（排查未核实的 [source?] 或无依据论断）、结构推进与叙事逻辑、作者语气与立场一致性以及中英文排版标点；按严重程度列出发现的问题、段落或文件位置与改稿建议。本次只做审稿校对，不要直接修改稿件。', { context, since }));
+    }
+    if (input.isGitRepo === false) {
+      return singleLine(t('请对当前写作项目中该任务整个会话期间完成的全部稿件改动（{context}）进行全面审稿与校对：该目录不是 Git 仓库，请查看 {since} 之后修改过的稿件了解实际改动，重点检查事实与信源准确性（排查未核实的 [source?] 或无依据论断）、结构推进与叙事逻辑、作者语气与立场一致性以及中英文排版标点，并逐条核对是否满足会话中的全部用户指令；按严重程度列出发现的问题、段落或文件位置与改稿建议。本次只做审稿校对，不要直接修改稿件。', { context, since }));
+    }
+    return singleLine(t('请对当前写作项目中该任务整个会话期间完成的全部稿件改动（{context}）进行全面审稿与校对：先运行 git status 和 git diff 查看未提交改动，再运行 git log --since="{since}" --stat 找出会话期间的提交并用 git show 逐个检查，重点检查事实与信源准确性（排查未核实的 [source?] 或无依据论断）、结构推进与叙事逻辑、作者语气与立场一致性以及中英文排版标点，并逐条核对是否满足会话中的全部用户指令；按严重程度列出发现的问题、段落或文件位置与改稿建议。本次只做审稿校对，不要直接修改稿件。', { context, since }));
+  }
+  const base = input.worktreeBase ? singleLine(input.worktreeBase) : '';
+  if (isVideo) {
+    if (input.isGitRepo === false) {
+      return singleLine(t('请对当前视频创作项目中刚完成的改动（{context}）进行全面审片与脚本审核：该目录不是 Git 仓库，请根据任务摘要定位分镜脚本、剪辑简报、合成代码或字幕等最近修改的文件，重点检查分镜与时长节奏、字幕与旁白时间轴对齐、画幅与安全区、素材引用完整性及渲染风险；按严重程度列出发现的问题、时间点或文件位置与修改建议。本次只做审核，不要直接修改文件。', { context }));
+    }
+    if (base) {
+      return singleLine(t('请对当前视频创作项目中该任务在独立工作树分支上完成的全部改动（{context}）进行全面审片与脚本审核：先运行 git status 和 git diff 查看未提交改动，再运行 git log {base}..HEAD --stat 和 git diff {base}...HEAD 查看该分支相对 {base} 的全部提交改动，重点检查分镜与时长节奏、字幕与旁白时间轴对齐、画幅与安全区、素材引用完整性及渲染风险；按严重程度列出发现的问题、时间点或文件位置与修改建议。本次只做审核，不要直接修改文件。', { context, base }));
+    }
+    return singleLine(t('请对当前视频创作项目中刚完成的改动（{context}）进行全面审片与脚本审核：先运行 git status 和 git diff（若改动已提交则查看 git show HEAD，并结合 AGENTS.md 与分镜脚本）了解实际改动，重点检查分镜与时长节奏、字幕与旁白时间轴对齐、画幅与安全区、素材引用完整性及渲染风险；按严重程度列出发现的问题、时间点或文件位置与修改建议。本次只做审核，不要直接修改文件。', { context }));
+  }
+  if (input.isGitRepo === false) {
+    return singleLine(t('请对当前写作项目中刚完成的稿件改动（{context}）进行全面审稿与校对：该目录不是 Git 仓库，请根据任务摘要定位最近修改的稿件与大纲文件（并参考 AGENTS.md 中的写作规则），重点检查事实与信源准确性（排查未核实的 [source?] 或无依据论断）、结构推进与叙事逻辑、作者语气与立场一致性以及中英文排版标点；按严重程度列出发现的问题、段落或文件位置与改稿建议。本次只做审稿校对，不要直接修改稿件。', { context }));
+  }
+  if (base) {
+    return singleLine(t('请对当前写作项目中该任务在独立工作树分支上完成的全部稿件改动（{context}）进行全面审稿与校对：先运行 git status 和 git diff 查看未提交改动，再运行 git log {base}..HEAD --stat 和 git diff {base}...HEAD 查看该分支相对 {base} 的全部提交改动，重点检查事实与信源准确性（排查未核实的 [source?] 或无依据论断）、结构推进与叙事逻辑、作者语气与立场一致性以及中英文排版标点；按严重程度列出发现的问题、段落或文件位置与改稿建议。本次只做审稿校对，不要直接修改稿件。', { context, base }));
+  }
+  return singleLine(t('请对当前写作项目中刚完成的稿件改动（{context}）进行全面审稿与校对：先运行 git status 和 git diff（若改动已提交则查看 git show HEAD，并参考 AGENTS.md 中的写作规则）了解实际改动，重点检查事实与信源准确性（排查未核实的 [source?] 或无依据论断）、结构推进与叙事逻辑、作者语气与立场一致性以及中英文排版标点；按严重程度列出发现的问题、段落或文件位置与改稿建议。本次只做审稿校对，不要直接修改稿件。', { context }));
+}
+
 function buildBaseReviewPrompt(input: ReviewPromptInput): string {
   const context = buildTaskContext(input);
+  if (input.workflow === 'video' || input.workflow === 'writing') {
+    return buildWorkflowReviewPrompt(input.workflow, input, context);
+  }
   if (input.scope === 'session' && input.sessionSince) {
     const since = formatReviewSince(input.sessionSince);
     // 读不到会话里的用户指令时，不再要求逐条核对指令
@@ -173,7 +226,7 @@ function buildBaseReviewPrompt(input: ReviewPromptInput): string {
   return singleLine(t('请对当前项目中刚完成的功能改动（{context}）进行全面代码审核：先运行 git status 和 git diff（若改动已提交则查看 git show HEAD）了解实际改动，重点检查正确性、边界条件、安全隐患、性能与回归风险；按严重程度列出发现的问题、文件位置与修改建议。本次只做代码审核，不要直接修改代码。', { context }));
 }
 
-/** 构造单行交接提示词，供新任务窗口在干净上下文中接手未完成的功能开发 */
+/** 构造单行交接提示词，供新任务窗口在干净上下文中接手未完成的任务 */
 export function buildHandoffPrompt(input: ReviewPromptInput): string {
   const context = buildTaskContext(input);
   const file = input.handoffFile ? singleLine(input.handoffFile) : '';
@@ -181,6 +234,30 @@ export function buildHandoffPrompt(input: ReviewPromptInput): string {
   const reason = input.handoffReason === 'quota'
     ? t('原会话所用账号额度已用完，已换另一个账号继续')
     : t('原会话因上下文较长已切换新窗口');
+  if (input.workflow === 'video') {
+    if (file && isGitRepo) {
+      return singleLine(t('请接手当前视频创作项目上一个会话（{context}）尚未完成的创作任务（{reason}）：先阅读原会话写好的交接文件 {file}（若文件不存在则跳过），再运行 git status、git diff 和 git log -n 5 --oneline（并阅读 AGENTS.md 与 script.md 或 edit-brief.md）了解已完成的分镜、动画／剪辑与渲染进度，梳理清楚已完成镜头与剩余待办，简要说明你的交接理解和下一步计划后，直接继续推进并验证渲染结果。', { context, file, reason }));
+    }
+    if (file) {
+      return singleLine(t('请接手当前视频创作项目上一个会话（{context}）尚未完成的创作任务（{reason}）：先阅读原会话写好的交接文件 {file}（若文件不存在则跳过）；该目录不是 Git 仓库，请查看最近修改的文件（并阅读 AGENTS.md 与 script.md 或 edit-brief.md）了解已完成的分镜、动画／剪辑与渲染进度，梳理清楚已完成镜头与剩余待办，简要说明你的交接理解和下一步计划后，直接继续推进并验证渲染结果。', { context, file, reason }));
+    }
+    if (!isGitRepo) {
+      return singleLine(t('请接手当前视频创作项目上一个会话（{context}）尚未完成的创作任务（{reason}）：该目录不是 Git 仓库，请先查看最近修改的文件（并阅读 AGENTS.md 与 script.md 或 edit-brief.md）了解已完成的分镜、动画／剪辑与渲染进度，梳理清楚已完成镜头与剩余待办，简要说明你的交接理解和下一步计划后，直接继续推进并验证渲染结果。', { context, reason }));
+    }
+    return singleLine(t('请接手当前视频创作项目上一个会话（{context}）尚未完成的创作任务（{reason}）：先运行 git status、git diff 和 git log -n 5 --oneline（并阅读 AGENTS.md 与 script.md 或 edit-brief.md）了解已完成的分镜、动画／剪辑与渲染进度，梳理清楚已完成镜头与剩余待办，简要说明你的交接理解和下一步计划后，直接继续推进并验证渲染结果。', { context, reason }));
+  }
+  if (input.workflow === 'writing') {
+    if (file && isGitRepo) {
+      return singleLine(t('请接手当前写作项目上一个会话（{context}）尚未完成的写作与改稿任务（{reason}）：先阅读原会话写好的交接文件 {file}（若文件不存在则跳过），再运行 git status、git diff 和 git log -n 5 --oneline（并阅读 AGENTS.md 与 ideas.md 及相关草稿）了解选题大纲、已完稿部分与写作风格要求，梳理清楚已完成段落与剩余未完成项，简要说明你的交接理解和下一步计划后，延续作者原有文风直接继续写作并自查信源与排版。', { context, file, reason }));
+    }
+    if (file) {
+      return singleLine(t('请接手当前写作项目上一个会话（{context}）尚未完成的写作与改稿任务（{reason}）：先阅读原会话写好的交接文件 {file}（若文件不存在则跳过）；该目录不是 Git 仓库，请查看最近修改的稿件（并阅读 AGENTS.md 与 ideas.md）了解选题大纲、已完稿部分与写作风格要求，梳理清楚已完成段落与剩余未完成项，简要说明你的交接理解和下一步计划后，延续作者原有文风直接继续写作并自查信源与排版。', { context, file, reason }));
+    }
+    if (!isGitRepo) {
+      return singleLine(t('请接手当前写作项目上一个会话（{context}）尚未完成的写作与改稿任务（{reason}）：该目录不是 Git 仓库，请先查看最近修改的稿件（并阅读 AGENTS.md 与 ideas.md）了解选题大纲、已完稿部分与写作风格要求，梳理清楚已完成段落与剩余未完成项，简要说明你的交接理解和下一步计划后，延续作者原有文风直接继续写作并自查信源与排版。', { context, reason }));
+    }
+    return singleLine(t('请接手当前写作项目上一个会话（{context}）尚未完成的写作与改稿任务（{reason}）：先运行 git status、git diff 和 git log -n 5 --oneline（并阅读 AGENTS.md 与 ideas.md 及相关草稿）了解选题大纲、已完稿部分与写作风格要求，梳理清楚已完成段落与剩余未完成项，简要说明你的交接理解和下一步计划后，延续作者原有文风直接继续写作并自查信源与排版。', { context, reason }));
+  }
   if (file && isGitRepo) {
     return singleLine(t('请接手当前项目上一个会话（{context}）尚未完成的功能开发（{reason}）：先阅读原会话写好的交接文件 {file}（若文件不存在则跳过），再运行 git status、git diff 和 git log -n 5 --oneline（若存在 ROADMAP.md 也一并阅读）了解已完成改动与当前进度，梳理清楚已完成部分与剩余未完成项，简要说明你的交接理解和下一步计划后，直接继续完成剩余功能并验证。', { context, file, reason }));
   }
@@ -194,8 +271,14 @@ export function buildHandoffPrompt(input: ReviewPromptInput): string {
 }
 
 /** 交接第一步：让原会话把进度写进交接文件，新会话再读取，避免原会话里的计划与结论随上下文丢失 */
-export function buildHandoffNotePrompt(file: string): string {
-  return singleLine(t('当前上下文较长，即将切换到新窗口继续开发。请把本任务的交接摘要写入 {file}（目录不存在时先创建）：目标、已完成的改动与已验证结论、剩余未完成项、下一步计划、需要注意的坑与关键文件路径。只写这一个文件，不要修改其他文件，写完后简短回复即可。', { file: singleLine(file) })) + ' ' + t('全部内容写完后，必须在文件末尾单独追加完成标记：<!-- ONEAI_HANDOFF_COMPLETE -->');
+export function buildHandoffNotePrompt(file: string, workflow?: ProjectWorkflow): string {
+  const cleanFile = singleLine(file);
+  const body = workflow === 'video'
+    ? t('当前上下文较长，即将切换到新窗口继续视频创作。请把本任务的交接摘要写入 {file}（目录不存在时先创建）：目标画幅与时长规格、已完成的分镜与渲染验证结论、剩余未完成的镜头或字幕改动、下一步计划、素材与时间轴注意事项及关键文件路径。只写这一个文件，不要修改其他文件，写完后简短回复即可。', { file: cleanFile })
+    : workflow === 'writing'
+      ? t('当前上下文较长，即将切换到新窗口继续写作。请把本任务的交接摘要写入 {file}（目录不存在时先创建）：选题立意与目标读者、已完成的段落与已核实信源、尚未完成或待核实的 [source?] 要点、作者语气与结构约定及关键稿件路径。只写这一个文件，不要修改其他文件，写完后简短回复即可。', { file: cleanFile })
+      : t('当前上下文较长，即将切换到新窗口继续开发。请把本任务的交接摘要写入 {file}（目录不存在时先创建）：目标、已完成的改动与已验证结论、剩余未完成项、下一步计划、需要注意的坑与关键文件路径。只写这一个文件，不要修改其他文件，写完后简短回复即可。', { file: cleanFile });
+  return singleLine(body) + ' ' + t('全部内容写完后，必须在文件末尾单独追加完成标记：<!-- ONEAI_HANDOFF_COMPLETE -->');
 }
 
 /** 交接文件路径（相对工作目录）：.tmp/handoffs/YYYYMMDD-HHMM-<标题>.md，标题保留各语言的字母与数字（中文标题不再一律变成 task） */

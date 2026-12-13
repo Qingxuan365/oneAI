@@ -6,6 +6,11 @@ export type ReviewDeliveryResult = 'submitted' | 'interrupted' | 'retry';
 
 const markers: Record<string, string> = { codex: '›', claude: '❯' };
 
+/** 该 CLI 是否支持按终端输入框提示符核对空草稿与回显后自动回车提交批注 */
+export function supportsReviewAutoSubmit(cli: string): boolean {
+  return Object.prototype.hasOwnProperty.call(markers, cli);
+}
+
 export function reviewComposerText(cli: string, line: string): string | null {
   const marker = markers[cli];
   const text = line.trimStart();

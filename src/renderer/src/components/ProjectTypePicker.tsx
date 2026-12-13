@@ -1,5 +1,14 @@
 import { Check, Clapperboard, Scissors } from 'lucide-react';
-import { PROJECT_WORKFLOWS, REMOTION_SCAFFOLD_COMMAND, type ProjectWorkflow, type VideoWorkflow } from '../../../shared/workflows';
+import {
+  PROJECT_WORKFLOWS,
+  REMOTION_SCAFFOLD_COMMAND,
+  VIDEO_ASPECT_RATIOS,
+  VIDEO_FPS_OPTIONS,
+  type ProjectWorkflow,
+  type VideoAspectRatio,
+  type VideoFps,
+  type VideoWorkflow,
+} from '../../../shared/workflows';
 import { WORKFLOW_META } from './WorkflowBadge';
 import { t, T } from '../i18n';
 
@@ -51,6 +60,64 @@ export function VideoWorkflowPicker({ value, disabled, onChange }: { value: Vide
           <span className="project-option-check" aria-hidden="true"><Check size={11} /></span>
         </button>
       ))}
+    </div>
+  );
+}
+
+const VIDEO_ASPECT_LABELS: Record<VideoAspectRatio, string> = {
+  '16:9': T('16:9 横屏'),
+  '9:16': T('9:16 竖屏'),
+  '3:4': T('3:4 封面'),
+};
+
+export function VideoFormatPicker({
+  aspectRatio,
+  fps,
+  disabled,
+  onAspectChange,
+  onFpsChange,
+}: {
+  aspectRatio: VideoAspectRatio;
+  fps: VideoFps;
+  disabled?: boolean;
+  onAspectChange: (value: VideoAspectRatio) => void;
+  onFpsChange: (value: VideoFps) => void;
+}) {
+  return (
+    <div className="flex flex-wrap items-center gap-1.5" data-video-format-picker>
+      <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label={t('画幅比例')}>
+        {VIDEO_ASPECT_RATIOS.map((ratio) => (
+          <button
+            key={ratio}
+            type="button"
+            role="radio"
+            aria-checked={aspectRatio === ratio}
+            disabled={disabled}
+            onClick={() => onAspectChange(ratio)}
+            className={`project-cli ${aspectRatio === ratio ? 'project-cli-on' : ''}`}
+            data-video-aspect={ratio}
+          >
+            <span>{t(VIDEO_ASPECT_LABELS[ratio])}</span>
+          </button>
+        ))}
+      </div>
+      <span className="mx-0.5 h-3.5 w-px bg-line/80" aria-hidden="true" />
+      <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label={t('帧率')}>
+        {VIDEO_FPS_OPTIONS.map((rate) => (
+          <button
+            key={rate}
+            type="button"
+            role="radio"
+            aria-checked={fps === rate}
+            disabled={disabled}
+            onClick={() => onFpsChange(rate)}
+            className={`project-cli ${fps === rate ? 'project-cli-on' : ''}`}
+            data-video-fps={rate}
+          >
+            <span>{rate} fps</span>
+          </button>
+        ))}
+      </div>
     </div>
   );
 }

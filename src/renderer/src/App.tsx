@@ -7,6 +7,7 @@ import { useProjectArtifacts } from './hooks/useProjectArtifacts';
 import type { ReviewTargets } from './components/AnnotationPanel';
 import { ReviewDeliveryQueue } from './components/ReviewDeliveryQueue';
 import { useReviewDelivery } from './hooks/useReviewDelivery';
+import { supportsReviewAutoSubmit } from './reviewDelivery';
 import { StatusBar } from './components/StatusBar';
 import { QueuedPromptBlockReason, TerminalViewport, TerminalViewportRef } from './components/TerminalViewport';
 import { WorkspaceCliPane } from './components/WorkspaceCliPane';
@@ -123,8 +124,10 @@ export const App: React.FC = () => {
     activeTaskId, setActiveTaskId, activeTaskIdRef,
     reorderFolder, reorderTask, toggleFolderPin, changeFolderWorkflow,
   } = useWorkspace();
-  // 项目类型：手动设置优先，其余自动识别（Remotion 依赖 → 视频创作）
+  // 项目类型：手动设置优先，其余自动识别（视频创作 / 写作）
   const { workflowOf } = useProjectWorkflows(folders);
+  const workflowOfRef = useRef(workflowOf);
+  workflowOfRef.current = workflowOf;
   const [scriptProject, setScriptProject] = useState<string | null>(null);
   // 待查看：后台任务输出停下或进程退出后，在侧栏标记，切换过去查看或重新开始运行后清除（不持久化）
   const [unreadTaskIds, setUnreadTaskIds] = useState<ReadonlySet<string>>(() => new Set());
@@ -827,8 +830,10 @@ export const App: React.FC = () => {
         })) return;
         sessionPrompts = prompts.map((item) => item.text);
       }
+      const taskWorkflow = workflowOfRef.current(taskFolder(sourceTask));
       const prompt = buildReviewPrompt({
         taskTitle: sourceTask.title,
+        workflow: taskWorkflow,
         sourceCliName,
         summary,
         firstPrompt: firstSessionPrompt(history),
@@ -890,7 +895,7 @@ export const App: React.FC = () => {
           if (!await askConfirm({ title: t('暂不让原会话写交接文件'), message, confirmLabel: t('跳过交接文件并交接') })) return;
         } else {
           const prepared = await window.electronAPI?.prepareHandoffFile?.(sourceTask.cwd, buildHandoffFilePath(sourceTask.title)).catch(() => null);
-          if (prepared?.ok && await view.sendPromptToTask(sourceTask.id, buildHandoffNotePrompt(prepared.path))) {
+          if (prepared?.ok && await view.sendPromptToTask(sourceTask.id, buildHandoffNotePrompt(prepared.path, workflowOfRef.current(taskFolder(sourceTask))))) {
             handoffFile = prepared.path;
           }
         }
@@ -901,6 +906,7 @@ export const App: React.FC = () => {
       ]);
       const prompt = buildHandoffPrompt({
         taskTitle: sourceTask.title,
+        workflow: workflowOfRef.current(taskFolder(sourceTask)),
         sourceCliName,
         summary,
         firstPrompt: firstSessionPrompt(history),
@@ -1401,7 +1407,12 @@ export const App: React.FC = () => {
     const key = folderKey(cwd);
     const matches = (task: TaskSession) => folderKey(task.cwd) === key && isTaskAlive(task.status) && task.groupId !== 'terminal';
     return {
-      tasks: visibleTasks.filter(matches).map(({ id, title }) => ({ id, title, generation: reviewGeneration(id) ?? undefined })),
+      tasks: visibleTasks.filter(matches).map(({ id, title, groupId }) => ({
+        id,
+        title,
+        generation: reviewGeneration(id) ?? undefined,
+        autoSubmit: supportsReviewAutoSubmit(groupId),
+      })),
       activeId: activeTaskId,
       defaultId: reviewDelivery.defaults[key],
       enqueue: reviewDelivery.enqueue,
@@ -1530,11 +1541,16 @@ export const App: React.FC = () => {
       .filter((entry) => entry.updatedAt > homeRecentClearedAt && entry.cwd && !entry.cwdMissing && visibleClis.some((cli) => cli.id === entry.cliId))
       .sort((a, b) => b.updatedAt - a.updatedAt)
       .slice(0, 3);
+    const currentWorkflow = workflowOf(workspacePath);
     return (
       <HomeStart
         paused={isHomePaused}
         folderName={folderName(workspacePath)}
         branch={workspaceBranch}
+        workflow={currentWorkflow}
+        onOpenWorkspace={currentWorkflow !== 'code' ? () => handleOpenFolderTree(workspacePath) : undefined}
+        onOpenArtifacts={currentWorkflow === 'video' && artifactCwd ? artifacts.show : undefined}
+        newArtifactCount={artifacts.count}
         onClearRecent={clearHomeRecent}
         recent={recentForEmpty.map((entry) => ({
           key: `${entry.cliId}:${entry.accountId ?? 'default'}:${entry.id}`,
@@ -1559,7 +1575,7 @@ ${entry.cwd}`,
         onInstallCli={hasMissingRecommendedCli ? handleOpenCliInstaller : undefined}
       />
     );
-  }, [hasActiveTask, isHomePaused, history, homeRecentClearedAt, clearHomeRecent, visibleClis, workspacePath, workspaceBranch, hasMissingRecommendedCli, settings.language, handleOpenNewProject, handleOpenCliInstaller, handleResumeHistory, handleQuickNewTask, handleOpenNewTask, workflowOf]);
+  }, [hasActiveTask, isHomePaused, history, homeRecentClearedAt, clearHomeRecent, visibleClis, workspacePath, workspaceBranch, artifactCwd, artifacts.show, artifacts.count, handleOpenFolderTree, hasMissingRecommendedCli, settings.language, handleOpenNewProject, handleOpenCliInstaller, handleResumeHistory, handleQuickNewTask, handleOpenNewTask, workflowOf]);
 
   // 低频弹窗与 Dashboard 首次打开前不加载分包、不挂载；首次打开后保持挂载交由显隐控制，保留内部状态
   const everOpenedModalsRef = useRef({ newTask: false, newProject: false, history: false, usage: false, settings: false, fileTree: false, dashboard: false, update: false });
@@ -1737,6 +1753,7 @@ ${entry.cwd}`,
         {scriptProject && <ScriptActions key={scriptProject} cwd={scriptProject} onClose={() => setScriptProject(null)} onRun={handleRunProjectAction} />}
         {artifacts.open && artifactCwd && <Suspense fallback={null}>
           <ArtifactShelf key={artifactCwd} cwd={artifactCwd} output={artifacts.output} scan={artifacts.scan}
+            reviewTargets={reviewTargetsFor(artifactCwd)} onSendPrompt={handleSendPreviewPrompt}
             onChangeOutput={artifacts.changeOutput} onClose={artifacts.close}
             onOpenFile={(file) => { artifacts.close(); handlePreviewFile(artifactCwd, file); }} />
         </Suspense>}
@@ -1909,8 +1926,12 @@ ${entry.cwd}`,
               handleProjectAdded(folder, options);
               // Remotion 脚手架：在新项目的系统终端里运行 create-video，命令可见、由用户在终端里选择模板
               if (options?.scaffold) void handleRunScaffold(folder);
-              // 选择了「完成后启动」：在新项目里直接用默认命令启动该 CLI
-              else if (options?.startCliId) void handleQuickNewTask(folder, options.startCliId);
+              else {
+                // 选择了「完成后启动」：在新项目里直接用默认命令启动该 CLI
+                if (options?.startCliId) void handleQuickNewTask(folder, options.startCliId);
+                // 视频与写作项目直接打开第一现场入口文件（script.md / edit-brief.md / ideas.md），左终端右大纲开箱即用
+                if (options?.entryFile) handlePreviewFile(folder, options.entryFile);
+              }
             }}
           />
         </Suspense>

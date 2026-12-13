@@ -803,7 +803,7 @@ export const FilePreviewPanel: React.FC<FilePreviewPanelProps> = React.memo(({ c
             if (splitEditing) setSplitKey(null);
             else { setComparedKey(null); setSplitKey(draftKey); startDraft(); }
           }}><Columns2 size={14} aria-hidden="true" />{t('并排编辑')}</button>}
-        <WritingExportActions key={draftKey} content={typographyContent} name={name} />
+        <WritingExportActions key={draftKey} content={typographyContent} name={name} cwd={cwd} filePath={result?.path || filePath} />
       </div>}
       {searchOpen && result?.kind === 'text' && !showRendered && (
         <div role="search" data-preview-search-bar className="flex shrink-0 items-center gap-1 border-b border-line/70 bg-panel/70 px-2.5 py-1.5 text-xs text-fg">

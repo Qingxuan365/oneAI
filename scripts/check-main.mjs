@@ -168,13 +168,14 @@ try {
         import { readWritingBaseline, saveWritingSnapshot } from './src/main/writing-compare';
         import { saveSubtitleEdits } from './src/main/subtitle-edit';
         import { applySubtitleTextEdits, extractEditableSubtitles, mapSubtitleText } from './src/shared/subtitleEdits';
-        import { renderRichMarkdown } from './src/shared/richCopy';
+        import { countUnverifiedSources, renderRichMarkdown } from './src/shared/richCopy';
+        import { renderRichExport } from './src/main/writing-export';
         import { diffWriting } from './src/renderer/src/textDiff';
         import { loadAnnotations, readReviewSourceStamp, saveAnnotations } from './src/main/annotation-files';
-        import { canSubmitReviewPrompt, reviewWaitReason } from './src/renderer/src/reviewDelivery';
+        import { canSubmitReviewPrompt, reviewWaitReason, supportsReviewAutoSubmit } from './src/renderer/src/reviewDelivery';
         import { remotionCommand } from './src/shared/projectActions';
         import { buildReviewPrompt as buildAnnotationPrompt, videoFrameAt } from './src/renderer/src/annotations';
-        import { effectiveWorkflow, hasRemotionDependency, isProjectWorkflow, isRemotionProjectName, workflowTemplate } from './src/shared/workflows';
+        import { effectiveWorkflow, formatVideoSpec, hasOpenChatCutAction, hasRemotionDependency, isProjectWorkflow, isRemotionProjectName, workflowEntryFile, workflowTemplate } from './src/shared/workflows';
         import { MOTION_IDLE_MS, msUntilIdle, shouldPauseMotion } from './src/renderer/src/motionPause';
         import { ensureFolder, normalizeState as normalizeFolderState, reorderFolders, setFolderWorkflow, suggestProjectParentDir, togglePinFolder } from './src/renderer/src/workspaceState';
         import { hasGitMarker, listLocalGitBranches, readGitBranch, switchLocalGitBranch } from './src/main/git-branch';
@@ -3003,6 +3004,42 @@ try {
           assert.equal(enHandoff.includes('unfinished development'), true);
           assert.equal(enHandoff.includes('{'), false);
 
+          // 视频与写作专属一键审核与交接提示词（三语 + Git / 非 Git / worktree / session）
+          setRendererLanguage('zh-CN');
+          const videoReview = buildReviewPrompt({ taskTitle: 'Intro Animation', workflow: 'video', changedFiles: ['script.md', 'src/Intro.tsx'], focus: '检查开头 3 秒黄金钩子' });
+          assert.match(videoReview, /审片与脚本审核/);
+          assert.match(videoReview, /字幕与旁白时间轴对齐/);
+          assert.match(videoReview, /检查开头 3 秒黄金钩子/);
+          assert.equal(videoReview.includes('\\n'), false);
+          assert.equal(videoReview.includes('{'), false);
+
+          const writingReview = buildReviewPrompt({ taskTitle: 'AI Weekly', workflow: 'writing', isGitRepo: false, changedFiles: ['drafts/issue-12.md'] });
+          assert.match(writingReview, /审稿与校对/);
+          assert.equal(writingReview.includes('[source?]'), true);
+          assert.equal(writingReview.includes('git '), false);
+          assert.equal(writingReview.includes('{'), false);
+
+          const videoHandoff = buildHandoffPrompt({ taskTitle: 'Intro Animation', workflow: 'video', handoffFile: '.tmp/handoffs/intro.md' });
+          assert.match(videoHandoff, /视频创作项目/);
+          assert.equal(videoHandoff.includes('script.md 或 edit-brief.md'), true);
+          assert.equal(videoHandoff.includes('{'), false);
+
+          const writingHandoff = buildHandoffPrompt({ taskTitle: 'AI Weekly', workflow: 'writing', isGitRepo: false });
+          assert.match(writingHandoff, /写作与改稿任务/);
+          assert.match(writingHandoff, /延续作者原有文风/);
+          assert.equal(writingHandoff.includes('git '), false);
+
+          const noteVideo = buildHandoffNotePrompt('.tmp/handoffs/v.md', 'video');
+          assert.equal(noteVideo.includes('目标画幅与时长规格') && noteVideo.includes('ONEAI_HANDOFF_COMPLETE'), true);
+          const noteWriting = buildHandoffNotePrompt('.tmp/handoffs/w.md', 'writing');
+          assert.equal(noteWriting.includes('[source?]') && noteWriting.includes('ONEAI_HANDOFF_COMPLETE'), true);
+
+          setRendererLanguage('en');
+          const enVideoWorktree = buildReviewPrompt({ taskTitle: 'Clip', workflow: 'video', worktreeBase: 'main' });
+          assert.equal(enVideoWorktree.includes('video and storyboard review') && enVideoWorktree.includes('main...HEAD'), true);
+          assert.match(buildReviewPrompt({ taskTitle: 'Essay', workflow: 'writing' }), /editorial review and proofread/);
+          assert.match(buildHandoffPrompt({ taskTitle: 'Essay', workflow: 'writing' }), /writing and revision work/);
+
           setRendererLanguage('zh-CN');
         });
 
@@ -3606,6 +3643,42 @@ try {
           assert.ok(!/<script|href="javascript:|<img[^>]+onerror/.test(result.html));
           assert.match(result.document, /<!doctype html>/);
           assert.ok(result.document.includes('<meta charset="utf-8">'));
+
+          // 排版主题、未核实 [source?] 统计（跳过代码块）与项目内本地安全图片内联
+          const nl = String.fromCharCode(10);
+          const bt = String.fromCharCode(96);
+          const sampleWithSources = [
+            '已核实事实，待查数据 [source?]，以及另一处 [SOURCE?]',
+            '~~~',
+            '[source?]',
+            '~~~',
+            bt + '[source?]' + bt + ' <!-- [source?] -->',
+          ].join(nl);
+          assert.equal(countUnverifiedSources(sampleWithSources), 2);
+          const columnHtml = renderRichMarkdown(['## Section', '', 'Body'].join(nl), { theme: 'column' }).html;
+          const serifHtml = renderRichMarkdown(['## Section', '', 'Body'].join(nl), { theme: 'serif' }).html;
+          assert.match(columnHtml, /border-left:4px solid #2563eb/);
+          assert.match(serifHtml, /Georgia/);
+          assert.ok(
+            renderRichMarkdown('![Bad](./a.png)', { resolveImage: () => 'javascript:alert(1)' }).html.includes('[Bad]'),
+            'unsafe resolver output is rejected',
+          );
+
+          const exportRoot = fs.mkdtempSync(path.join(fixtureRoot, 'rich-export-'));
+          const outsideRoot = fs.mkdtempSync(path.join(fixtureRoot, 'rich-outside-'));
+          fs.mkdirSync(path.join(exportRoot, 'assets'), { recursive: true });
+          fs.mkdirSync(path.join(exportRoot, 'drafts'), { recursive: true });
+          const onePxPng = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+          fs.writeFileSync(path.join(exportRoot, 'assets', 'chart.png'), onePxPng);
+          fs.writeFileSync(path.join(exportRoot, 'assets', 'evil.svg'), '<svg onload="alert(1)"/>');
+          fs.writeFileSync(path.join(outsideRoot, 'secret.png'), onePxPng);
+          const exportedRich = renderRichExport(
+            ['![图一](../assets/chart.png)', '![矢量](../assets/evil.svg)', '![越界](../../' + path.basename(outsideRoot) + '/secret.png)'].join(nl),
+            { theme: 'column', cwd: exportRoot, filePath: 'drafts/post.md' },
+          );
+          assert.equal(exportedRich.html.includes('<img src="data:image/png;base64,'), true);
+          assert.ok(exportedRich.html.includes('[矢量]') && !exportedRich.html.includes('image/svg'), 'SVG is never inlined');
+          assert.ok(exportedRich.html.includes('[越界]'), 'files outside project root are blocked');
         });
 
         test('artifact monitor preserves stable same-name versions and keeps source files unchanged', async () => {
@@ -3751,6 +3824,10 @@ try {
           assert.equal(canSubmitReviewPrompt('Revise the opening.'), true);
           assert.equal(canSubmitReviewPrompt('Revise' + String.fromCharCode(13)), false);
           assert.equal(canSubmitReviewPrompt('x'.repeat(60_001)), false);
+          assert.equal(supportsReviewAutoSubmit('codex'), true);
+          assert.equal(supportsReviewAutoSubmit('claude'), true);
+          assert.equal(supportsReviewAutoSubmit('agy'), false);
+          assert.equal(supportsReviewAutoSubmit('kimi'), false);
         });
 
         test('MP4 frame-rate lookup reads constant video timing and skips variable timing and invalid media', async () => {
@@ -3805,28 +3882,54 @@ try {
 
           const parentRoot = path.join(fixtureRoot, 'project-workflow-parent');
           fs.mkdirSync(parentRoot, { recursive: true });
-          // 视频项目：专属 AGENTS.md 替代通用的，script.md、assets/、out/；README 等通用起始文件照常写入
-          const video = await createProjectDirectory({ parentDir: parentRoot, name: 'clip-one', initGit: false, starterFiles: ['agents', 'readme'], workflow: 'video' });
+          assert.equal(workflowEntryFile('video', 'remotion'), 'script.md');
+          assert.equal(workflowEntryFile('video', 'openchatcut'), 'edit-brief.md');
+          assert.equal(workflowEntryFile('writing'), 'ideas.md');
+          assert.equal(workflowEntryFile('code'), null);
+          assert.equal(formatVideoSpec('9:16', 60), '9:16 (1080x1920) · 60 fps');
+          assert.equal(hasOpenChatCutAction(JSON.stringify({ actions: [{ label: 'OpenChatCut', command: 'Start-Process app' }] })), true);
+          assert.equal(hasOpenChatCutAction(JSON.stringify({ actions: [{ label: 'Test', command: 'npm test' }] })), false);
+
+          // 英文界面：写入英文模板与规格预设
+          setLanguage('en');
+          const video = await createProjectDirectory({
+            parentDir: parentRoot,
+            name: 'clip-one',
+            initGit: false,
+            starterFiles: ['agents', 'readme'],
+            workflow: 'video',
+            aspectRatio: '16:9',
+            fps: 30,
+          });
           assert.equal(video.ok, true);
           assert.deepEqual(video.createdFiles, ['assets/', 'out/', 'AGENTS.md', 'script.md', 'README.md']);
-          assert.match(fs.readFileSync(path.join(video.path!, 'AGENTS.md'), 'utf8'), /video project/, 'the video AGENTS.md replaces the generic one');
-          assert.match(fs.readFileSync(path.join(video.path!, 'script.md'), 'utf8'), /^# clip-one: script/);
+          const videoAgents = fs.readFileSync(path.join(video.path!, 'AGENTS.md'), 'utf8');
+          const videoScript = fs.readFileSync(path.join(video.path!, 'script.md'), 'utf8');
+          assert.equal(videoAgents.includes('video project') && videoAgents.includes('16:9 (1920x1080) · 30 fps'), true, 'the video AGENTS.md replaces the generic one and embeds format preset');
+          assert.equal(videoScript.startsWith('# clip-one: script') && videoScript.includes('16:9 (1920x1080) · 30 fps'), true);
           assert.equal(fs.statSync(path.join(video.path!, 'out')).isDirectory(), true);
-          const editOptions = { parentDir: parentRoot, name: '素材剪辑', workflow: 'video', videoWorkflow: 'openchatcut', scaffold: true };
+
+          // 中文界面：写入中文起始模板（视频剪辑与写作）
+          setLanguage('zh-CN');
+          const editOptions = { parentDir: parentRoot, name: '素材剪辑', workflow: 'video', videoWorkflow: 'openchatcut', aspectRatio: '9:16', fps: 60, scaffold: true };
           const edit = await createProjectDirectory(editOptions);
           assert.equal(edit.ok, true);
           assert.equal(edit.scaffold, undefined, 'OpenChatCut does not run the Remotion scaffold even if requested');
           assert.deepEqual(edit.createdFiles, ['assets/', 'out/', 'AGENTS.md', 'edit-brief.md', 'oneai.json']);
-          assert.match(fs.readFileSync(path.join(edit.path!, 'edit-brief.md'), 'utf8'), /^# 素材剪辑/);
+          const editBrief = fs.readFileSync(path.join(edit.path!, 'edit-brief.md'), 'utf8');
+          assert.equal(editBrief.startsWith('# 素材剪辑：剪辑简报') && editBrief.includes('9:16 (1080x1920) · 60 fps'), true);
           const editActions = await listProjectActions(edit.path!);
           assert.equal(editActions?.invalidManifest, false);
           assert.equal(editActions?.remotion, false);
           assert.equal(editActions?.actions[0]?.label, 'OpenChatCut');
           assert.equal((await createProjectDirectory(editOptions)).ok, false, 'an existing edit project is preserved');
-          // 写作项目
+          // 写作项目（中文模板）
           const writing = await createProjectDirectory({ parentDir: parentRoot, name: 'essay-one', initGit: false, workflow: 'writing' });
           assert.deepEqual(writing.createdFiles, ['drafts/', 'final/', 'assets/', 'AGENTS.md', 'ideas.md']);
-          assert.match(fs.readFileSync(path.join(writing.path!, 'AGENTS.md'), 'utf8'), /Do not invent facts/);
+          const writingAgents = fs.readFileSync(path.join(writing.path!, 'AGENTS.md'), 'utf8');
+          assert.equal(writingAgents.includes('严禁编造事实') && writingAgents.includes('[source?]'), true);
+          // 英文写作模板校验
+          assert.match(workflowTemplate('writing', undefined, { language: 'en' })!.files[0].content('en-essay'), /Do not invent facts/);
           // 未知类型当作编程项目，不写专属文件
           const bogus = await createProjectDirectory({ parentDir: parentRoot, name: 'plain-one', initGit: false, workflow: 'podcast' });
           assert.equal(bogus.ok, true);
@@ -3851,12 +3954,19 @@ try {
           assert.equal(writingScaffold.scaffold, undefined);
           assert.ok(fs.readdirSync(writingScaffold.path!).includes('ideas.md'));
 
-          // 自动识别：只认项目根目录 package.json 里的 Remotion 依赖；读不到、太大或坏 JSON 时为 null
+          // 自动识别：Remotion 依赖、OpenChatCut / 分镜视频项目、写作项目；普通代码仓库（含 package.json）不误判为写作项目
           fs.writeFileSync(path.join(scaffold.path!, 'package.json'), JSON.stringify({ dependencies: { remotion: '4' } }));
           assert.equal(await detectProjectWorkflow(scaffold.path), 'video');
+          assert.equal(await detectProjectWorkflow(video.path), 'video', 'script.md + out/ detected as video project');
+          assert.equal(await detectProjectWorkflow(edit.path), 'video', 'OpenChatCut edit-brief.md detected as video project');
+          assert.equal(await detectProjectWorkflow(writing.path), 'writing', 'drafts/ + final/ + ideas.md detected as writing project');
+          const codeWithDrafts = path.join(parentRoot, 'node-app-with-drafts');
+          fs.mkdirSync(path.join(codeWithDrafts, 'drafts'), { recursive: true });
+          fs.mkdirSync(path.join(codeWithDrafts, 'final'), { recursive: true });
+          fs.writeFileSync(path.join(codeWithDrafts, 'package.json'), JSON.stringify({ name: 'web-app', dependencies: { react: '18' } }));
+          assert.equal(await detectProjectWorkflow(codeWithDrafts), null, 'a Node repository with package.json is not misdetected as writing');
           fs.writeFileSync(path.join(bogus.path!, 'package.json'), '{ broken');
           assert.equal(await detectProjectWorkflow(bogus.path), null);
-          assert.equal(await detectProjectWorkflow(video.path), null, 'no package.json');
           assert.equal(await detectProjectWorkflow(path.join(parentRoot, 'missing')), null);
           assert.equal(await detectProjectWorkflow(''), null);
           assert.equal(await detectProjectWorkflow(42), null);

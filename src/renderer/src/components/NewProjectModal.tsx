@@ -4,9 +4,9 @@ import type { ProjectStarterFile } from '../../../shared/types';
 import { Modal } from './Modal';
 import { BrandIcon } from './BrandIcon';
 import { t, T } from '../i18n';
-import { isRemotionProjectName, workflowTemplate, type ProjectWorkflow, type VideoWorkflow } from '../../../shared/workflows';
+import { isRemotionProjectName, workflowEntryFile, workflowTemplate, type ProjectWorkflow, type VideoAspectRatio, type VideoFps, type VideoWorkflow } from '../../../shared/workflows';
 import { WORKFLOW_META } from './WorkflowBadge';
-import { ProjectTypePicker, RemotionScaffoldOption, VIDEO_WORKFLOW_LABELS, VideoWorkflowPicker } from './ProjectTypePicker';
+import { ProjectTypePicker, RemotionScaffoldOption, VIDEO_WORKFLOW_LABELS, VideoFormatPicker, VideoWorkflowPicker } from './ProjectTypePicker';
 
 export type NewProjectMode = 'create' | 'existing';
 
@@ -23,6 +23,8 @@ export interface NewProjectAddedOptions {
   startCliId?: string;
   /** 视频与写作项目的类型；编程项目不记录，保留自动识别 */
   workflow?: ProjectWorkflow;
+  /** 新建视频与写作项目完成后的第一现场入口文件（如 script.md / edit-brief.md / ideas.md） */
+  entryFile?: string;
   /** 只建了空目录，需要在终端里运行 Remotion 脚手架 */
   scaffold?: boolean;
 }
@@ -125,6 +127,8 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({
 }) => {
   const [workflow, setWorkflow] = useState<ProjectWorkflow>(initialWorkflow ?? 'code');
   const [videoWorkflow, setVideoWorkflow] = useState<VideoWorkflow>('remotion');
+  const [aspectRatio, setAspectRatio] = useState<VideoAspectRatio>('16:9');
+  const [fps, setFps] = useState<VideoFps>(30);
   const [scaffold, setScaffold] = useState(false);
   const [mode, setMode] = useState<NewProjectMode>('create');
   const [projectName, setProjectName] = useState('');
@@ -150,6 +154,8 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({
     setMode('create');
     setWorkflow(initialWorkflowRef.current ?? 'code');
     setVideoWorkflow('remotion');
+    setAspectRatio('16:9');
+    setFps(30);
     setScaffold(false);
     setProjectName('');
     setParentDir(defaultParentRef.current);
@@ -268,6 +274,7 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({
       if (mode === 'create') {
         const trimmedParent = parentDir.trim();
         const trimmedName = projectName.trim();
+        const entryCandidate = !useScaffold ? workflowEntryFile(workflow, showVideoWorkflow ? videoWorkflow : undefined) : null;
         if (window.electronAPI?.createProject) {
           const result = await window.electronAPI.createProject({
             parentDir: trimmedParent,
@@ -276,13 +283,15 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({
             starterFiles: useScaffold ? [] : effectiveStarters,
             workflow,
             ...(showVideoWorkflow ? { videoWorkflow } : {}),
+            ...(showVideoWorkflow && !useScaffold ? { aspectRatio, fps } : {}),
             ...(useScaffold ? { scaffold: true } : {}),
           });
           if (!result.ok || !result.path) {
             setError(result.error || t('创建项目文件夹失败，请检查项目名称和存放位置。'));
             return;
           }
-          onProjectAdded(result.path, { gitWarning: result.gitWarning, rememberParentDir: trimmedParent, ...startOption, ...workflowOption, ...(result.scaffold ? { scaffold: true } : {}) });
+          const entryFile = entryCandidate && (!result.createdFiles || result.createdFiles.includes(entryCandidate)) ? { entryFile: entryCandidate } : {};
+          onProjectAdded(result.path, { gitWarning: result.gitWarning, rememberParentDir: trimmedParent, ...startOption, ...workflowOption, ...entryFile, ...(result.scaffold ? { scaffold: true } : {}) });
           onClose();
         } else {
           const fallbackPath = joinPreviewPath(trimmedParent, trimmedName);
@@ -290,7 +299,8 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({
             setError(t('请输入项目名称和存放位置。'));
             return;
           }
-          onProjectAdded(fallbackPath, { rememberParentDir: trimmedParent, ...startOption, ...workflowOption });
+          const entryFile = entryCandidate ? { entryFile: entryCandidate } : {};
+          onProjectAdded(fallbackPath, { rememberParentDir: trimmedParent, ...startOption, ...workflowOption, ...entryFile });
           onClose();
         }
       } else {
@@ -398,6 +408,18 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({
                 <SectionHead label={t('视频制作方式')} />
                 <VideoWorkflowPicker value={videoWorkflow} disabled={isSubmitting}
                   onChange={(value) => { setVideoWorkflow(value); setScaffold(false); setError(''); }} />
+                {!useScaffold && (
+                  <div className="pt-1">
+                    <label className={fieldLabel}>{t('目标画幅与帧率')}</label>
+                    <VideoFormatPicker
+                      aspectRatio={aspectRatio}
+                      fps={fps}
+                      disabled={isSubmitting}
+                      onAspectChange={setAspectRatio}
+                      onFpsChange={setFps}
+                    />
+                  </div>
+                )}
               </div>
             )}
             <div>

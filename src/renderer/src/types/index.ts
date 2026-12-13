@@ -258,7 +258,7 @@ export interface ElectronTerminalAPI {
   selectWorkspaceDirectory?: (currentPath?: string, title?: string) => Promise<string | null>;
   createProject?: (options: CreateProjectOptions) => Promise<CreateProjectResult>;
   validateWorkspaceDirectory?: (dir: string) => Promise<ValidateWorkspaceDirectoryResult>;
-  /** 自动识别项目类型（目前只识别 Remotion 视频项目），识别不出时为 null */
+  /** 自动识别项目类型（视频创作或写作项目），识别不出时为 null */
   detectProjectWorkflow?: (dir: string) => Promise<import('../../../shared/workflows').ProjectWorkflow | null>;
   listProjectActions?: (cwd: string) => Promise<import('../../../shared/projectActions').ProjectActions | null>;
   listRemotionCompositions?: (cwd: string) => Promise<import('../../../shared/projectActions').RemotionComposition[] | null>;
@@ -271,8 +271,8 @@ export interface ElectronTerminalAPI {
   saveWritingSnapshot?: (cwd: string, file: string, text: string) => Promise<boolean>;
   readWritingBaseline?: (cwd: string, file: string, gitOnly?: boolean) => Promise<import('../../../shared/writingCompare').WritingBaseline | null>;
   saveSubtitleEdits?: (cwd: string, file: string, original: string, edits: import('../../../shared/subtitleEdits').SubtitleTextEdit[]) => Promise<{ ok: boolean; message?: string }>;
-  copyRichMarkdown?: (source: string) => Promise<boolean>;
-  exportMarkdownHtml?: (source: string, name: string) => Promise<{ ok: boolean; canceled?: boolean }>;
+  copyRichMarkdown?: (source: string, options?: import('../../../shared/richCopy').RichExportOptions) => Promise<boolean>;
+  exportMarkdownHtml?: (source: string, name: string, options?: import('../../../shared/richCopy').RichExportOptions) => Promise<{ ok: boolean; canceled?: boolean }>;
   readProjectThumbnail?: (cwd: string, file: string) => Promise<string | null>;
   selectWorkspaceBackgroundImage?: (currentPath?: string) => Promise<WorkspaceBackgroundImageResult>;
   readWorkspaceBackgroundImage?: (filePath: string) => Promise<WorkspaceBackgroundImageResult>;

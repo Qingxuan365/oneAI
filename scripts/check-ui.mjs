@@ -507,9 +507,9 @@ await build({
           onRun={async (label, command) => { window.events.push('action:' + label + ':' + command); return true; }} />
       </div>
     ));
-    window.drawArtifactShelf = (scan) => flushSync(() => root.render(
+    window.drawArtifactShelf = (scan, reviewTargets) => flushSync(() => root.render(
       <div className="workbench-ui flex h-screen">
-        <ArtifactShelf cwd="D:/review" output="out" scan={scan}
+        <ArtifactShelf cwd="D:/review" output="out" scan={scan} reviewTargets={reviewTargets}
           onChangeOutput={(folder) => { window.events.push('artifact-dir:' + folder); return folder === 'exports'; }}
           onClose={() => window.events.push('artifact-close')} onOpenFile={(file) => window.events.push('artifact-open:' + file)} />
       </div>
@@ -4879,7 +4879,13 @@ app.whenReady().then(async () => {
           document.querySelector('[data-sidebar-new-project]').click(); await wait();
           check('the sidebar New project dialog defaults to the Coding type', projectDialog()?.querySelector('[data-project-workflow="code"]')?.getAttribute('aria-checked') === 'true');
           projectDialog().querySelector('[data-project-workflow="video"]').click(); await wait();
+          projectDialog().querySelector('[data-video-aspect="9:16"]')?.click();
+          projectDialog().querySelector('[data-video-fps="60"]')?.click(); await wait();
+          check('video project dialog offers aspect ratio and frame rate presets before enabling scaffold',
+            projectDialog()?.querySelector('[data-video-aspect="9:16"]')?.getAttribute('aria-checked') === 'true'
+            && projectDialog()?.querySelector('[data-video-fps="60"]')?.getAttribute('aria-checked') === 'true');
           projectDialog().querySelector('[data-project-option="remotion-scaffold"]').click(); await wait();
+          check('turning on Remotion scaffold hides manual video format presets', !projectDialog()?.querySelector('[data-video-format-picker]'));
           const gitCard = projectDialog().querySelector('[data-project-option="git"]');
           check('turning on the Remotion scaffold disables Git and starter files, hides start-CLI and explains why',
             gitCard.disabled && gitCard.getAttribute('aria-checked') === 'false'
@@ -5353,6 +5359,18 @@ app.whenReady().then(async () => {
       check('confirmed review queues only the selected session, file stamp and approved text',
         confirmed?.targetId === 'reviewer' && confirmed?.generation === 'r1' && confirmed?.sourceStamp === 'fixture-stamp'
         && confirmed?.prompt === confirmedPrompt);
+      window.reviewInsert = null;
+      let queuedNonAuto = false;
+      window.drawReviewPreview('story.md', 'writing', 6, {
+        defaultId: 'agy-task',
+        tasks: [{ id: 'agy-task', title: 'Antigravity', generation: 'a1', autoSubmit: false }],
+        enqueue: () => { queuedNonAuto = true; return true; },
+      });
+      await wait(250);
+      $('[data-annotation-panel] button').click(); await wait();
+      $('[data-annotation-send]').click(); await wait();
+      check('non-auto-submit CLIs insert review annotations directly into the task composer instead of stalling in queue',
+        !queuedNonAuto && !$('[data-review-approval]') && window.reviewInsert?.id === 'agy-task');
       window.drawReviewPreview('story.md', 'code', 3); await wait();
       check('coding Markdown preview has no writing annotation panel', !$('[data-annotation-panel]'));
 
@@ -5422,6 +5440,25 @@ app.whenReady().then(async () => {
       folder.dispatchEvent(new Event('input', { bubbles: true })); await wait();
       $('[data-artifact-shelf] button[type=submit]').click(); await wait();
       check('artifact shelf shows an invalid directory explanation', $('[data-artifact-shelf] [role=alert]')?.textContent.includes('相对目录'));
+
+      window.electronAPI.readPreviewFile = async (cwd, path) => {
+        read.push(path);
+        return { kind: 'video', path, size: 6077, url: window.p1Video || window.p1FallbackVideo };
+      };
+      window.electronAPI.loadAnnotations = async () => [];
+      window.drawArtifactShelf({ state: 'ready', limited: false, items: [
+        { path: 'out/intro.mp4', kind: 'video', versions: [
+          { id: 'v2', previewPath: 'out/intro.mp4', size: 20480, modifiedAt: 1700000000050, observedAt: 1700000000050 },
+          { id: 'v1', previewPath: '.tmp/oneai-artifacts/intro-v1.mp4', size: 18432, modifiedAt: 1700000000010, observedAt: 1700000000010 },
+        ] },
+      ] }, { activeId: 'main', tasks: [{ id: 'main', title: 'Main' }], insert: () => true });
+      await wait();
+      check('artifact shelf mounts in-place video annotations on the current cut', Boolean($('[data-artifact-shelf] [data-annotation-panel="video"]')));
+      $('[data-artifact-compare]').click(); await wait();
+      check('artifact shelf compares two video versions side by side with sync playback controls',
+        document.querySelectorAll('[data-artifact-versions] video').length === 2
+        && Boolean($('[data-artifact-sync]')?.checked)
+        && Boolean($('[data-artifact-align-time]')));
       return results;
     })()\`));
     // Settings → CLI updates: one detected list, version checks and the update action.
@@ -5505,9 +5542,9 @@ app.whenReady().then(async () => {
       const api = window.electronAPI;
       const nl = String.fromCharCode(10);
       const draft = '# Draft' + (nl + nl + 'Paragraph to scroll.').repeat(80);
-      let copied, exported, saved;
+      let copied, copiedOpts, exported, saved;
       api.readPreviewFile = async (cwd, file) => ({ kind: 'text', path: file, content: draft, size: draft.length });
-      api.copyRichMarkdown = async (content) => { copied = content; return true; };
+      api.copyRichMarkdown = async (content, opts) => { copied = content; copiedOpts = opts; return true; };
       api.exportMarkdownHtml = async (content, name) => { exported = { content, name }; return { ok: true }; };
       api.savePreviewFile = async (cwd, file, next, previous) => { saved = { next, previous }; return { ok: true }; };
       window.drawReviewPreview('draft.md', 'writing', 3); await wait(230);
@@ -5515,8 +5552,10 @@ app.whenReady().then(async () => {
       const input = $('[data-markdown-split-source]');
       const frame = () => $('iframe[data-markdown-preview]');
       check('Markdown split mode uses the existing draft with a live preview', input?.value === draft && Boolean(frame()));
-      type(input, draft + nl + nl + 'Live editing'); await wait(280);
-      check('editing updates the rendered pane before any save', frame().contentDocument.body.textContent.includes('Live editing') && !saved);
+      type(input, draft + nl + nl + 'Claim needing check [source?] — Live editing'); await wait(280);
+      check('editing updates the rendered pane before any save and surfaces unverified [source?] badge',
+        frame().contentDocument.body.textContent.includes('Live editing') && !saved
+        && $('[data-writing-unverified-sources]')?.getAttribute('data-writing-unverified-sources') === '1');
       input.scrollTop = 320;
       input.dispatchEvent(new Event('scroll')); await wait();
       check('the Markdown preview scrolls when the source scrolls', frame().contentDocument.scrollingElement.scrollTop > 0);
@@ -5524,9 +5563,14 @@ app.whenReady().then(async () => {
       frame().contentDocument.scrollingElement.scrollTop = 80;
       frame().contentWindow.dispatchEvent(new Event('scroll')); await wait();
       check('the Markdown source also follows preview scrolling', input.scrollTop !== before);
+      const richThemeSelect = $('[data-writing-rich-theme]');
+      richThemeSelect.value = 'column';
+      richThemeSelect.dispatchEvent(new Event('change', { bubbles: true })); await wait();
       $('[data-writing-rich-copy]').click(); await wait();
       $('[data-writing-export-html]').click(); await wait();
-      check('copy and export use the current unsaved Markdown draft', copied?.endsWith('Live editing')
+      check('copy and export use the current unsaved Markdown draft and pass typography theme and project context',
+        copied?.endsWith('Live editing')
+        && copiedOpts?.theme === 'column' && copiedOpts?.cwd === 'D:/review' && copiedOpts?.filePath === 'draft.md'
         && exported?.name === 'draft.md' && exported.content === copied);
       $('button[aria-label="保存文件"]').click(); await wait();
       check('saving a split draft sends its original for conflict protection', saved?.previous === draft && saved?.next === copied);

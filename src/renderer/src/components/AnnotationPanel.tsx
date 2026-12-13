@@ -9,7 +9,7 @@ import type { ReviewRequest } from '../hooks/useReviewDelivery';
 import { ReviewApprovalDialog } from './ReviewApprovalDialog';
 
 export interface ReviewTargets {
-  tasks: { id: string; title: string; generation?: string | null }[];
+  tasks: { id: string; title: string; generation?: string | null; autoSubmit?: boolean }[];
   activeId: string | null;
   defaultId?: string;
   insert: (id: string, prompt: TerminalPrompt) => boolean | Promise<boolean>;
@@ -53,7 +53,7 @@ export function AnnotationPanel({ cwd, filePath, kind, targets, createAnchor, on
   const report = (message: string, failed = false) => { setNotice(message); setError(failed); };
   const send = async () => {
     if (!selectedTask || !sendPrompt || busy) return;
-    if (targets?.enqueue) {
+    if (targets?.enqueue && selectedTask.autoSubmit !== false) {
       setSavingBaseline(true);
       try {
         const sourceStamp = await window.electronAPI?.readReviewSourceStamp?.(cwd, filePath);

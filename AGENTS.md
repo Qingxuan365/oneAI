@@ -82,7 +82,8 @@ d:/GitHub/OneAI/
 │   │   ├── ooxml.ts           # Office XML 共用：文本解码、属性读取与轻量 XML 树解析
 │   │   ├── pptx-layout.ts     # PPT 页面排版：读取幻灯片 / 版式 / 母版的形状、图片、表格与背景，换算成按页宽比例的坐标；主题色与渐变在 pptx-theme.ts，文字段落在 pptx-text.ts，自定义形状路径（a:custGeom → SVG）在 pptx-geometry.ts
 │   │   ├── docx-preview.ts    # Word（.docx）结构化解析：按样式名识别标题、编号与项目符号列表、表格、图片引用，有段落数与大小上限
-│   │   ├── project-create.ts  # 新建项目目录、路径校验、视频 / 写作起始模板写入、可选 git init 初始化，以及只读 package.json 自动识别 Remotion 视频项目
+│   │   ├── project-create.ts  # 新建项目目录、路径校验、按界面语言写入视频 / 写作起始模板（含画幅／帧率预设）、可选 git init 初始化，以及按 package.json / 目录特征自动识别视频与写作项目
+│   │   ├── writing-export.ts  # 写作导出 IPC：按主题渲染富文本与 HTML，并把项目内的本地图片安全内联为 Data URL（限尺寸／总量／格式）
 │   │   ├── music-library.ts   # 音乐：扫描本地音乐目录、经 oneai-music:// 流式协议（及兼容读取）提供本地音频，并把在线音乐的 .m3u / .pls 歌单展开成曲目（只接受 http(s)）
 │   │   ├── workspace-store.ts # 工作区状态落盘：启动同步读取，运行期异步串行原子写入，退出前兜底刷盘
 │   │   ├── workspace-background.ts # 工作区背景图片：通过原生文件对话框选择并校验本地图片（最大 15 MB），经 oneai-bg:// 只读流式协议（或单测回退 data URL）提供给渲染进程
@@ -97,7 +98,8 @@ d:/GitHub/OneAI/
 │   │   ├── definition.ts      # 文件预览跳转定义：在单个文件内按规则查找函数、类、变量、参数与 import（按缩进估算作用域），以及目标文件里的导出定义
 │   │   ├── definitionRequest.ts # 跨文件跳转：根据点击处的 import / 包限定名生成交给主进程的查找请求
 │   │   ├── cjkTypography.ts   # 中文排版检查与修复：中英文间距、全角标点、破折号、全角标点旁空格；跳过代码、网址、链接地址、HTML 与 frontmatter，查找与修复共用同一组编辑
-│   │   ├── workflows.ts       # 项目类型（code / video / writing）清单、校验、视频与写作起始模板，以及 Remotion 依赖 / 项目名校验（主进程与渲染进程共用）
+│   │   ├── richCopy.ts        # 富文本与 HTML 渲染：三套排版主题、安全链接／图片白名单、可选项目内图片内联与 [source?] 未核实标记统计
+│   │   ├── workflows.ts       # 项目类型（code / video / writing）清单、校验、画幅／帧率预设、按界面语言生成视频与写作起始模板与第一现场入口文件，以及 Remotion 依赖 / 项目名 / OpenChatCut 动作校验（主进程与渲染进程共用）
 │   │   ├── types.ts           # 跨进程共享数据结构与内置主题 ID 清单（THEME_IDS）单一事实源
 │   │   ├── paths.ts           # folderKey、终端路径安全加引号与终端输出路径候选提取
 │   │   ├── i18n.ts            # 语言类型、系统语言判断与 translate()
@@ -139,7 +141,8 @@ d:/GitHub/OneAI/
 │           ├── musicStreams.ts           # 在线音乐：id 生成、读取过滤与添加前校验
 │           ├── workspaceState.ts         # 文件夹树的状态：folderKey、排序、旧数据迁移、状态校验与读写
 │           ├── accounts.ts               # 多账号：支持的 CLI 与登录命令、环境变量文本解析、账号校验
-│           ├── reviewPrompt.ts           # 任务右键「一键审核」与「一键交接」：生成审核/交接任务标题与单行提示词
+│           ├── reviewPrompt.ts           # 任务右键「一键审核」与「一键交接」：按项目类型（编程／视频／写作）生成审核／交接标题与单行提示词，并标注是否支持自动提交
+│           ├── reviewDelivery.ts          # 批注确认投递纯逻辑：提示词长度校验、等待原因判断与按 CLI 区分的自动提交能力
 │           ├── quotaRelay.ts             # 额度用尽一键接力：判断账号额度是否用尽、按剩余额度挑选同一 CLI 的接力账号
 │           ├── restReminderVoice.ts      # 工作时长休息提醒离线温柔女声播放、路径解析（1--12 小时与长时兜底）与试听控制
 │           ├── workGreeting.ts           # 工作时间段与四时段问候语计算、格式校验与时间区间预览
@@ -174,7 +177,9 @@ d:/GitHub/OneAI/
 │           │   ├── NewProjectModal.tsx   # 新建项目 / 打开已有文件夹弹窗：项目类型三选一（ProjectTypePicker.tsx）、视频 / 写作起始模板与可选 Remotion 脚手架、实时校验名称与目标路径、最近上级目录、可选 Git 仓库与起始文件、创建后直接启动 CLI
 │           │   ├── CliRadialPalette.tsx  # 文件夹「+」按钮的 CLI 径向轮盘选单（无缝分瓣圆环、CLI 品牌色外缘弧、中心能量槽与激光束连接、支持置顶、多账号与自定义新建；几何计算在 radialPalette.ts）
 │           │   ├── PreviewMinimap.tsx    # 文件预览右侧的代码缩略图（canvas 绘制，滑块可点击 / 拖动；由设置 previewMinimap 控制）
-│           │   ├── MediaPreview.tsx      # 文件预览里的视频 / 音频播放与时长、分辨率信息，同名字幕叠加（useSubtitleTrack）与「发送时间点」
+│           │   ├── MediaPreview.tsx      # 文件预览里的视频 / 音频播放与时长、分辨率信息，同名字幕叠加（useSubtitleTrack）与「发送时间点」；向容器暴露媒体元素以支持成片版本同步对照
+│           │   ├── ArtifactShelf.tsx     # 成片库：同名版本切换、静帧／视频左右对照（同步播放与按帧对齐）、当前成片就地批注与产物目录切换
+│           │   ├── WritingExportActions.tsx # 写作 Markdown 的富文本复制与 HTML 导出：三套排版主题、主题记忆与 [source?] 统计
 │           │   ├── SubtitleCueList.tsx   # 媒体预览下方的字幕列表：当前句高亮、点击跳转
 │           │   ├── TypographyPanel.tsx   # 文件预览的中文排版检查面板：问题列表（原文 → 修改后片段）、定位与全部修复
 │           │   ├── MarkdownPreview.tsx   # Markdown 渲染（marked + highlight.js），放在不允许脚本的沙箱 iframe 里（同源仅供外层读取滚动位置、高亮大纲当前章节）

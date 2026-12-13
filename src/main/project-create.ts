@@ -4,9 +4,9 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { ipcMain } from 'electron';
 import type { CreateProjectOptions, CreateProjectResult, ProjectStarterFile, ValidateWorkspaceDirectoryResult } from '../shared/types';
-import { hasRemotionDependency, isProjectWorkflow, isRemotionProjectName, workflowTemplate, type ProjectWorkflow, type WorkflowTemplate, type WorkflowTemplateFile } from '../shared/workflows';
+import { hasOpenChatCutAction, hasRemotionDependency, isProjectWorkflow, isRemotionProjectName, isVideoAspectRatio, isVideoFps, workflowTemplate, type ProjectWorkflow, type WorkflowTemplate, type WorkflowTemplateFile } from '../shared/workflows';
 import { resolveConfigDir } from './account-env';
-import { t } from './i18n';
+import { getLanguage, t } from './i18n';
 
 const runGit = promisify(execFile);
 
@@ -30,13 +30,34 @@ const STARTER_FILES: Record<ProjectStarterFile, { file: string; content: (name: 
   },
   agents: {
     file: 'AGENTS.md',
-    content: (name) => [
-      `# ${name}`, '',
-      'Instructions for AI coding agents (Codex, Claude Code, Kimi Code, OpenCode, ...) working in this repository.', '',
-      '## Overview', '', '<!-- What this project is and who it is for. -->', '',
-      '## Commands', '', '<!-- How to install dependencies, run, test and build. -->', '',
-      '## Conventions', '', '<!-- Code style, directory layout and rules agents must follow. -->', '',
-    ].join('\n'),
+    content: (name) => {
+      const lang = getLanguage();
+      if (lang === 'zh-CN') {
+        return [
+          `# ${name}`, '',
+          '写给在本仓库工作的 AI 编程 CLI（Codex、Claude Code、Kimi Code、OpenCode 等）的协作规范。', '',
+          '## 项目概览', '', '<!-- 项目的定位、核心功能与目标用户。 -->', '',
+          '## 常用命令', '', '<!-- 依赖安装、本地运行、测试与构建命令。 -->', '',
+          '## 开发约定', '', '<!-- 代码风格、目录结构与 Agent 必须遵守的边界规则。 -->', '',
+        ].join('\n');
+      }
+      if (lang === 'zh-TW') {
+        return [
+          `# ${name}`, '',
+          '寫給在本儲存庫工作的 AI 程式開發 CLI（Codex、Claude Code、Kimi Code、OpenCode 等）的協作規範。', '',
+          '## 專案概覽', '', '<!-- 專案的定位、核心功能與目標使用者。 -->', '',
+          '## 常用命令', '', '<!-- 相依套件安裝、本機執行、測試與建置命令。 -->', '',
+          '## 開發約定', '', '<!-- 程式碼風格、目錄結構與 Agent 必須遵守的邊界規則。 -->', '',
+        ].join('\n');
+      }
+      return [
+        `# ${name}`, '',
+        'Instructions for AI coding agents (Codex, Claude Code, Kimi Code, OpenCode, ...) working in this repository.', '',
+        '## Overview', '', '<!-- What this project is and who it is for. -->', '',
+        '## Commands', '', '<!-- How to install dependencies, run, test and build. -->', '',
+        '## Conventions', '', '<!-- Code style, directory layout and rules agents must follow. -->', '',
+      ].join('\n');
+    },
   },
 };
 
@@ -141,8 +162,10 @@ export async function createProjectDirectory(
   if (!options || typeof options !== 'object') {
     return { ok: false, error: t('创建项目参数无效。') };
   }
-  const { parentDir, name: rawName, initGit, starterFiles, workflow: rawWorkflow, videoWorkflow, scaffold: rawScaffold } = options as Partial<CreateProjectOptions>;
+  const { parentDir, name: rawName, initGit, starterFiles, workflow: rawWorkflow, videoWorkflow, aspectRatio: rawAspect, fps: rawFps, scaffold: rawScaffold } = options as Partial<CreateProjectOptions>;
   const workflow = isProjectWorkflow(rawWorkflow) ? rawWorkflow : undefined;
+  const aspectRatio = workflow === 'video' && isVideoAspectRatio(rawAspect) ? rawAspect : undefined;
+  const fps = workflow === 'video' && isVideoFps(rawFps) ? rawFps : undefined;
   // 脚手架只用于视频项目，且 create-video 会把文件夹名当作项目名，提前拦下它不接受的名称
   const scaffold = rawScaffold === true && workflow === 'video' && videoWorkflow !== 'openchatcut';
   if (scaffold && typeof rawName === 'string' && rawName.trim() && !isRemotionProjectName(rawName)) {
@@ -184,7 +207,12 @@ export async function createProjectDirectory(
   // create-video 要求目标目录为空，并自己负责模板文件与 Git 初始化
   if (scaffold) return { ok: true, path: targetDir, gitInitialized: false, scaffold: true };
 
-  const starter = await writeStarterFiles(targetDir, nameCheck.name, normalizeStarterFiles(starterFiles), workflowTemplate(workflow, videoWorkflow));
+  const starter = await writeStarterFiles(
+    targetDir,
+    nameCheck.name,
+    normalizeStarterFiles(starterFiles),
+    workflowTemplate(workflow, videoWorkflow, { language: getLanguage(), aspectRatio, fps }),
+  );
   const createdFiles = starter.created.length ? { createdFiles: starter.created } : {};
   const fileWarning = starter.failed.length
     ? t('以下起始文件未能写入：{files}', { files: starter.failed.join(', ') })
@@ -212,17 +240,68 @@ export async function createProjectDirectory(
 }
 
 const PACKAGE_JSON_LIMIT = 512 * 1024;
+const MANIFEST_JSON_LIMIT = 64 * 1024;
 
-/** 自动识别项目类型：只读项目根目录的 package.json（有大小上限），依赖里有 Remotion 时为视频项目，其余返回 null */
+async function isRegularFile(filePath: string): Promise<boolean> {
+  try {
+    return (await fs.promises.stat(filePath)).isFile();
+  } catch {
+    return false;
+  }
+}
+
+async function isDirectoryPath(dirPath: string): Promise<boolean> {
+  try {
+    return (await fs.promises.stat(dirPath)).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * 自动识别项目类型：
+ * 1) 根目录存在 package.json 时：依赖含 Remotion 为视频项目；其余代码仓库（除非明确有 edit-brief.md）返回 null，避免误判。
+ * 2) 无 package.json 时：含 edit-brief.md、OpenChatCut 清单或 script.md + out/ 识别为视频项目；含 drafts/ + (final/ 或 ideas.md) 识别为写作项目。
+ */
 export async function detectProjectWorkflow(dir: unknown): Promise<ProjectWorkflow | null> {
   if (typeof dir !== 'string' || !dir.trim()) return null;
   const root = resolveConfigDir(stripWrappingQuotes(dir));
   if (!root) return null;
   try {
-    const file = path.join(root, 'package.json');
-    const stat = await fs.promises.stat(file);
-    if (!stat.isFile() || stat.size > PACKAGE_JSON_LIMIT) return null;
-    return hasRemotionDependency(await fs.promises.readFile(file, 'utf8')) ? 'video' : null;
+    const pkgFile = path.join(root, 'package.json');
+    try {
+      const stat = await fs.promises.stat(pkgFile);
+      if (stat.isFile()) {
+        if (stat.size <= PACKAGE_JSON_LIMIT && hasRemotionDependency(await fs.promises.readFile(pkgFile, 'utf8'))) {
+          return 'video';
+        }
+        return (await isRegularFile(path.join(root, 'edit-brief.md'))) ? 'video' : null;
+      }
+    } catch {
+      // 没有 package.json：继续检查视频剪辑与写作目录特征
+    }
+
+    if (await isRegularFile(path.join(root, 'edit-brief.md'))) return 'video';
+    try {
+      const manifestFile = path.join(root, 'oneai.json');
+      const mStat = await fs.promises.stat(manifestFile);
+      if (mStat.isFile() && mStat.size <= MANIFEST_JSON_LIMIT && hasOpenChatCutAction(await fs.promises.readFile(manifestFile, 'utf8'))) {
+        return 'video';
+      }
+    } catch {
+      // 无 oneai.json
+    }
+
+    const [hasScript, hasOut, hasDrafts, hasFinal, hasIdeas] = await Promise.all([
+      isRegularFile(path.join(root, 'script.md')),
+      isDirectoryPath(path.join(root, 'out')),
+      isDirectoryPath(path.join(root, 'drafts')),
+      isDirectoryPath(path.join(root, 'final')),
+      isRegularFile(path.join(root, 'ideas.md')),
+    ]);
+    if (hasScript && hasOut) return 'video';
+    if (hasDrafts && (hasFinal || hasIdeas)) return 'writing';
+    return null;
   } catch {
     return null;
   }

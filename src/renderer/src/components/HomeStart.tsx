@@ -1,5 +1,5 @@
 import React, { useRef } from 'react';
-import { ArrowRight, FolderOpen, GitBranch } from 'lucide-react';
+import { ArrowRight, Film, FolderOpen, FolderTree, GitBranch } from 'lucide-react';
 import { AppLogo } from './AppLogo';
 import { BrandIcon } from './BrandIcon';
 import { HomeHeroBackdrop } from './HomeHeroBackdrop';
@@ -34,6 +34,10 @@ export interface HomeCliItem {
 interface HomeStartProps {
   folderName: string;
   branch?: string | null;
+  workflow?: ProjectWorkflow;
+  onOpenWorkspace?: () => void;
+  onOpenArtifacts?: () => void;
+  newArtifactCount?: number;
   recent: HomeRecentItem[];
   onClearRecent?: () => void;
   clis: HomeCliItem[];
@@ -65,7 +69,20 @@ const SectionHead: React.FC<{ label: string; children?: React.ReactNode }> = ({ 
  * 没有活动任务时的启动页：头部全宽 AI 神经空间光场与徽标轨道环，卡片只用浅底色悬停，
  * 只用语义色变量，随 25 套主题自动适配；动效只改 opacity / transform，并尊重「减少动态效果」。
  */
-export const HomeStart: React.FC<HomeStartProps> = ({ folderName, branch, recent, onClearRecent, clis, paused = false, onNewProject, onInstallCli }) => {
+export const HomeStart: React.FC<HomeStartProps> = ({
+  folderName,
+  branch,
+  workflow,
+  onOpenWorkspace,
+  onOpenArtifacts,
+  newArtifactCount = 0,
+  recent,
+  onClearRecent,
+  clis,
+  paused = false,
+  onNewProject,
+  onInstallCli,
+}) => {
   const emblemRef = useRef<HTMLDivElement>(null);
   return (
     <div className="home-start text-center">
@@ -89,6 +106,33 @@ export const HomeStart: React.FC<HomeStartProps> = ({ folderName, branch, recent
               <GitBranch size={12} aria-hidden="true" />
               <span className="max-w-[10rem] truncate">{branch}</span>
             </span>
+          )}
+          {workflow && workflow !== 'code' && (
+            <span className="home-chip" data-home-current-workflow={workflow}>
+              <WorkflowBadge workflow={workflow} withLabel />
+            </span>
+          )}
+          {workflow && workflow !== 'code' && onOpenWorkspace && (
+            <button
+              type="button"
+              onClick={onOpenWorkspace}
+              className="home-chip home-chip-action"
+              data-home-open-workspace={workflow}
+            >
+              <FolderTree size={12} aria-hidden="true" />
+              <span>{workflow === 'video' ? t('打开创作台') : t('打开写作台')}</span>
+            </button>
+          )}
+          {workflow === 'video' && onOpenArtifacts && (
+            <button
+              type="button"
+              onClick={onOpenArtifacts}
+              className="home-chip home-chip-action"
+              data-home-open-artifacts
+            >
+              <Film size={12} aria-hidden="true" />
+              <span>{newArtifactCount > 0 ? t('成片库 ({n})', { n: newArtifactCount }) : t('成片库')}</span>
+            </button>
           )}
         </div>
       </header>

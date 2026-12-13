@@ -1,4 +1,4 @@
-import type { ProjectWorkflow, VideoWorkflow } from './workflows';
+import type { ProjectWorkflow, VideoAspectRatio, VideoFps, VideoWorkflow } from './workflows';
 export type AccountCliId = 'codex' | 'claude' | 'kimi' | 'grok';
 
 export interface SessionAccount {
@@ -450,6 +450,9 @@ export interface CreateProjectOptions {
   /** 项目类型：视频与写作项目额外写入专属的起始文件与目录 */
   workflow?: ProjectWorkflow;
   videoWorkflow?: VideoWorkflow;
+  /** 视频项目的画幅与帧率预设（写入 AGENTS.md 与分镜／剪辑简报头部） */
+  aspectRatio?: VideoAspectRatio;
+  fps?: VideoFps;
   /** 只建空目录，留给终端里的 Remotion 脚手架（create-video 要求空目录），不写起始文件也不初始化 Git */
   scaffold?: boolean;
 }

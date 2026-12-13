@@ -25,6 +25,8 @@ interface MediaPreviewProps {
   failedNotice?: (message: string) => React.ReactNode;
   reviewEnabled?: boolean;
   reviewTargets?: ReviewTargets;
+  /** 外部容器（如成片库双视频同步对照）获取底层媒体元素的钩子 */
+  onMediaMount?: (element: (HTMLVideoElement & HTMLAudioElement) | null) => void;
 }
 
 interface MediaMeta {
@@ -46,7 +48,7 @@ function formatDuration(seconds?: number): string {
  * 文件预览里的视频与音频：原生播放控件（可拖动、调速、全屏），下方显示时长、分辨率与大小。
  * 同目录有同名字幕时，视频上叠加当前字幕，下方列出全部字幕，点击跳转。
  */
-export const MediaPreview: React.FC<MediaPreviewProps> = ({ kind, url, name, size, cwd, filePath, onSendPrompt, failedNotice, reviewEnabled, reviewTargets }) => {
+export const MediaPreview: React.FC<MediaPreviewProps> = ({ kind, url, name, size, cwd, filePath, onSendPrompt, failedNotice, reviewEnabled, reviewTargets, onMediaMount }) => {
   const [meta, setMeta] = useState<MediaMeta>({});
   const [failed, setFailed] = useState(false);
   const [activeCue, setActiveCue] = useState(-1);
@@ -54,6 +56,12 @@ export const MediaPreview: React.FC<MediaPreviewProps> = ({ kind, url, name, siz
   const [detectedFps, setDetectedFps] = useState<number | null>(null);
   const [manualFps, setManualFps] = useState('');
   const mediaRef = useRef<HTMLVideoElement & HTMLAudioElement>(null);
+  const onMediaMountRef = useRef(onMediaMount);
+  onMediaMountRef.current = onMediaMount;
+  const bindMediaRef = (el: (HTMLVideoElement & HTMLAudioElement) | null) => {
+    (mediaRef as React.MutableRefObject<(HTMLVideoElement & HTMLAudioElement) | null>).current = el;
+    onMediaMountRef.current?.(el);
+  };
   const [subtitleRevision, setSubtitleRevision] = useState(0);
   const [subtitleOpen, setSubtitleOpen] = useState(false);
   const track = useSubtitleTrack(cwd, filePath, subtitleRevision);
@@ -172,7 +180,7 @@ export const MediaPreview: React.FC<MediaPreviewProps> = ({ kind, url, name, siz
         <div className="media-preview-stage">
           <video
             key={url}
-            ref={mediaRef}
+            ref={bindMediaRef}
             // 媒体片段 #t 让播放器预先解码首帧，未播放时不再是黑屏
             src={`${url}#t=0.001`}
             controls
@@ -190,7 +198,7 @@ export const MediaPreview: React.FC<MediaPreviewProps> = ({ kind, url, name, siz
           <div className="min-w-0 truncate text-sm text-fg" title={name}>{name}</div>
           <audio
             key={url}
-            ref={mediaRef}
+            ref={bindMediaRef}
             src={url}
             controls
             preload="metadata"
