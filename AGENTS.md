@@ -133,6 +133,7 @@ d:/GitHub/OneAI/
 │           ├── screenshotTargets.ts      # 截图可发送到的其他任务：存活状态、排除当前任务、按侧栏文件夹分组
 │           ├── terminalScrollTop.ts      # 终端「回到顶部」的缓出滚动与回弹动画（减少动态效果时直接跳转）
 │           ├── terminalImeAnchor.ts      # 隐藏真实光标的 CLI（Kimi 等）的输入法候选框定位
+│           ├── terminalImagePreview.ts   # 终端图片悬浮缩略图、已粘贴图片预览条与大图灯箱的纯逻辑
 │           ├── terminalThemes.ts         # 各界面主题对应的 xterm 配色
 │           ├── projectTreeModel.ts       # 目录树纯逻辑：缓存结构、扁平行计算（buildFlatRows）、文件类型集合与 Git 变更标记
 │           ├── treeCliPane.ts            # 目录树三栏视图纯逻辑：目录树项目与 CLI 任务归属（工作树归到原仓库）、进入时自动选用的任务、插入路径相对 / 绝对判定、进入时折叠状态取值
@@ -170,7 +171,8 @@ d:/GitHub/OneAI/
 │           │   ├── HomeStart.tsx         # 没有活动任务时的启动页：头部全宽神经光场（HomeHeroBackdrop.tsx）与徽标轨道环、项目与分支、三张工作流新建卡片（HomeWorkflowCards.tsx）、带类型标记的继续上次、按 CLI 新建任务与快捷键
 │           │   ├── HomeHeroBackdrop.tsx  # 启动页头部全宽 Canvas 神经光场（单张离屏精灵图集、物理像素预算限制，随主题变色并在遮挡或无人观看时停帧）
 │           │   ├── WorkflowBadge.tsx     # 项目类型徽标（视频创作 / 写作；编程默认不显示）与工作流元信息，侧栏、主页与新建弹窗共用
-│           │   ├── TerminalViewport.tsx  # xterm.js 多实例保活容器；任务第一次被选中时才创建实例，只为最近显示的终端保留 WebGL；搜索与排队提示词在 useTerminalSearch / useQueuedPrompts，配色、缓冲区与输入法定位在 terminal*.ts
+│           │   ├── TerminalViewport.tsx  # xterm.js 多实例保活容器；任务第一次被选中时才创建实例，只为最近显示的终端保留 WebGL；搜索与排队提示词在 useTerminalSearch / useQueuedPrompts，配色、缓冲区、图片预览与输入法定位在 terminal*.ts
+│           │   ├── TerminalImagePreview.tsx # 终端图片悬浮缩略图、已粘贴图片预览条与可缩放的大图灯箱
 │           │   ├── TerminalSearchBar.tsx # 终端关键字搜索栏
 │           │   ├── QueuedPromptGateBar.tsx # 一键交接：新任务等原会话写交接文件时，终端左上角的等待提示与「立即发送」
 │           │   ├── NewTaskModal.tsx      # 新建 Task 弹窗（该 CLI 配置了账号时可选账号）

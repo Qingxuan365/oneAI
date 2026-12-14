@@ -209,6 +209,15 @@ export async function openPreviewExternally(cwd: string, candidate: string): Pro
   return (await shell.openPath(file.target)) === '';
 }
 
+/** 为终端悬浮缩略图与灯箱授权只读流式图片地址，避免把整张大图编码成 base64 传过 IPC */
+export async function grantImagePreview(cwd: string, candidate: string): Promise<{ path: string; url: string } | null> {
+  const file = await statInside(cwd, candidate);
+  if (!file || file.size > MAX_IMAGE_BYTES) return null;
+  const mime = IMAGE_MIME[path.extname(file.target).toLowerCase()];
+  if (!mime) return null;
+  return { path: file.target, url: grantMediaPreview(file.target, mime) };
+}
+
 /** gitChanges 为 false 时不计算 Git 修改标记（如视频旁的字幕只取内容，省掉一次 git 子进程） */
 export async function readPreview(cwd: string, candidate: string, gitChanges = true): Promise<FilePreviewResult> {
   const target = await resolveInside(cwd, candidate);
@@ -376,6 +385,7 @@ export function setupFilePreview() {
     return resolvePreviewCandidates(cwd, list);
   });
   ipcMain.handle('preview:allow-dropped', (_event, paths: unknown) => allowPreviewFilePaths(paths));
+  ipcMain.handle('preview:grant-image', (_event, cwd: string, filePath: string) => grantImagePreview(cwd, filePath));
   ipcMain.handle('preview:read', (_event, cwd: string, filePath: string, options?: { gitChanges?: boolean }) =>
     readPreview(cwd, filePath, options?.gitChanges !== false));
   ipcMain.handle('preview:sheet', async (_event, cwd: string, filePath: string, index: number) => {

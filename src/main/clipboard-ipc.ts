@@ -26,10 +26,11 @@ export function setupClipboard(): void {
         if (filePath) {
           try {
             await fs.promises.access(filePath);
-            if (isImageExtension(filePath)) {
+            const isImage = isImageExtension(filePath);
+            if (isImage) {
               await allowPreviewFilePaths([filePath]);
             }
-            return { type: 'file-path', content: quoteTerminalPath(filePath) };
+            return { type: 'file-path', content: quoteTerminalPath(filePath), filePath, isImage };
           } catch {}
         }
       }
@@ -46,7 +47,7 @@ export function setupClipboard(): void {
         const filename = pasteSeq === 1 ? `paste_${Date.now()}.png` : `paste_${Date.now()}_${pasteSeq}.png`;
         const fullPath = path.join(tempDir, filename);
         await fs.promises.writeFile(fullPath, pngBuffer);
-        return { type: 'image-path', content: quoteTerminalPath(fullPath) };
+        return { type: 'image-path', content: quoteTerminalPath(fullPath), filePath: fullPath, isImage: true };
       }
     } catch (e) {
       console.error('[OneAI] Error reading clipboard paste content:', e);

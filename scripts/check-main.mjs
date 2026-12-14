@@ -228,6 +228,9 @@ try {
         import { promisify } from 'node:util';
         import { deleteSessionHistory, listAgySessions, listOpencodeSessions } from './src/main/session-history';
         import { playRestReminderVoice, resolveRestReminderAudioPath, stopRestReminderVoice } from './src/renderer/src/restReminderVoice';
+        import { grantImagePreview } from './src/main/file-preview';
+        import { resolveMediaGrant } from './src/main/media-preview';
+        import { canRemoveImageFromDraft, clampLightboxZoom, computeHoverPopoverPos, extractSingleInsertedImagePath, imageFileName, isImagePath, planDraftImageRemoval, removePastedImage, upsertPastedImage } from './src/renderer/src/terminalImagePreview';
 
         test('Traditional Chinese is detected, translated, and accepted by main-process i18n', () => {
           for (const locale of ['zh-TW', 'zh-HK', 'zh_MO', 'zh-Hant', 'zh-Hant-CN']) assert.equal(detectLanguage(locale), 'zh-TW');
@@ -5535,6 +5538,96 @@ try {
           assert.equal(bwd.length, 1);
           assert.equal(bwd[0].file, 'WorkspaceCliPane.tsx');
           assert.equal(lineB.slice(bwd[0].start, bwd[0].start + bwd[0].length), 'tsx');
+        });
+
+        test('terminal image preview helpers handle image detection, tray limits, popover clamping and zoom', () => {
+          assert.equal(isImagePath('C:\\\\Users\\\\a\\\\AppData\\\\Local\\\\Temp\\\\OneAI_Images\\\\paste_1797230924886_3.png'), true);
+          assert.equal(isImagePath('"/tmp/photo.WEBP"'), true);
+          assert.equal(isImagePath('src/App.tsx'), false);
+          assert.equal(isImagePath('.png'), false);
+
+          assert.equal(imageFileName('C:\\\\Temp\\\\OneAI_Images\\\\paste_1_3.png'), 'paste_1_3.png');
+          assert.equal(imageFileName('/var/tmp/pic.jpg'), 'pic.jpg');
+
+          assert.equal(extractSingleInsertedImagePath('"C:\\\\Temp\\\\a b.png" '), 'C:\\\\Temp\\\\a b.png');
+          assert.equal(extractSingleInsertedImagePath('C:\\\\Temp\\\\a.png '), 'C:\\\\Temp\\\\a.png');
+          assert.equal(extractSingleInsertedImagePath('"a.png" "b.png"'), null);
+          assert.equal(extractSingleInsertedImagePath('hello world'), null);
+
+          let list = [];
+          for (let i = 1; i <= 8; i++) {
+            list = upsertPastedImage(list, { path: \`C:\\\\tmp\\\\p_\${i}.png\`, name: \`p_\${i}.png\`, url: \`oneai-media://file/\${i}\`, addedAt: i }, 6);
+          }
+          assert.equal(list.length, 6);
+          assert.equal(list[0].name, 'p_3.png');
+          assert.equal(list[5].name, 'p_8.png');
+          // 重复路径应去重并移到末尾
+          list = upsertPastedImage(list, { path: 'c:/tmp/P_4.png', name: 'P_4.png', url: 'oneai-media://file/4b', addedAt: 99 }, 6);
+          assert.equal(list.length, 6);
+          assert.equal(list[5].url, 'oneai-media://file/4b');
+          list = removePastedImage(list, 'C:\\\\tmp\\\\p_4.png');
+          assert.equal(list.length, 5);
+
+          // 悬停卡片优先在上方，上方不足时自动翻到下方，左右不越界
+          const above = computeHoverPopoverPos({ x: 300, y: 260 }, { width: 800, height: 500 }, { width: 248, height: 188 });
+          assert.equal(above.placement, 'above');
+          assert.ok(above.top >= 12 && above.top < 260);
+          const below = computeHoverPopoverPos({ x: 20, y: 40 }, { width: 800, height: 500 }, { width: 248, height: 188 });
+          assert.equal(below.placement, 'below');
+          assert.equal(below.left, 12);
+          assert.ok(below.top > 40);
+
+          assert.equal(clampLightboxZoom(0.05), 0.25);
+          assert.equal(clampLightboxZoom(9), 5);
+          assert.equal(clampLightboxZoom(Number.NaN), 1);
+
+          // 末尾图片路径删除：直接退格对应字符数（连带吸收前面一个分隔空格）
+          const imgA = 'C:\\\\Temp\\\\OneAI_Images\\\\paste_1.png';
+          const imgB = 'C:\\\\Temp\\\\OneAI_Images\\\\paste_2.png';
+          const endPlan = planDraftImageRemoval(\`看看这张 \${imgA}\`, [imgA]);
+          assert.ok(endPlan);
+          assert.equal(endPlan.nextDraft, '看看这张');
+          assert.equal(endPlan.sequence, '\x7f'.repeat(imgA.length + 1));
+
+          // 中间图片路径删除（带引号路径 + 后方有中文）：左移 -> 退格 -> 右移
+          const quotedImg = '"C:\\\\Temp\\\\a b.png"';
+          const midPlan = planDraftImageRemoval(\`前 \${quotedImg} 后文\`, ['C:\\\\Temp\\\\a b.png']);
+          assert.ok(midPlan);
+          assert.equal(midPlan.nextDraft, '前 后文');
+          assert.equal(midPlan.sequence, '\x1b[D'.repeat(2) + '\x7f'.repeat(quotedImg.length + 1) + '\x1b[C'.repeat(2));
+
+          // 连续删两张图
+          const twoDraft = \`\${imgA} \${imgB}\`;
+          const step1 = planDraftImageRemoval(twoDraft, [imgA]);
+          assert.ok(step1 && step1.nextDraft === imgB);
+          const step2 = planDraftImageRemoval(step1.nextDraft, [imgB]);
+          assert.ok(step2 && step2.nextDraft === '');
+
+          // 多行草稿：仅允许删除最后一行中的路径，避免跨行方向键错位
+          assert.equal(canRemoveImageFromDraft(\`\${imgA}\n第二行文字\`, [imgA]), false);
+          assert.equal(canRemoveImageFromDraft(\`第一行\n\${imgB}\`, [imgB]), true);
+          assert.equal(canRemoveImageFromDraft('普通文本', [imgA]), false);
+        });
+
+        test('grantImagePreview issues streaming media URLs for allowed images and rejects non-images or outside paths', async () => {
+          const workDir = path.join(fixtureRoot, 'img-grant-work');
+          const outsideDir = path.join(fixtureRoot, 'img-grant-outside');
+          await fs.promises.mkdir(workDir, { recursive: true });
+          await fs.promises.mkdir(outsideDir, { recursive: true });
+          const pngPath = path.join(workDir, 'shot.png');
+          const txtPath = path.join(workDir, 'note.txt');
+          const outsidePng = path.join(outsideDir, 'secret.png');
+          await fs.promises.writeFile(pngPath, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+          await fs.promises.writeFile(txtPath, 'hello');
+          await fs.promises.writeFile(outsidePng, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+
+          const granted = await grantImagePreview(workDir, pngPath);
+          assert.ok(granted && granted.url.startsWith('oneai-media://file/'));
+          const resolved = resolveMediaGrant(granted.url);
+          assert.ok(resolved && resolved.mime === 'image/png');
+
+          assert.equal(await grantImagePreview(workDir, txtPath), null);
+          assert.equal(await grantImagePreview(workDir, outsidePng), null);
         });
       `,
     },

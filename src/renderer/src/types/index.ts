@@ -282,7 +282,7 @@ export interface ElectronTerminalAPI {
   selectMusicDirectory?: (currentPath?: string) => Promise<string | null>;
   resolveMusicStream?: (url: string) => Promise<Array<{ name: string; url: string }>>;
   getPathForFile?: (file: File) => string;
-  readPasteContent?: () => Promise<{ type: 'text' | 'file-path' | 'image-path' | 'none'; content: string }>;
+  readPasteContent?: () => Promise<{ type: 'text' | 'file-path' | 'image-path' | 'none'; content: string; filePath?: string; isImage?: boolean }>;
   writeClipboardText?: (text: string) => Promise<boolean>;
   /** 区域截图：截取窗口内选区（CSS 像素）一次 */
   screenshotCapture?: (rect: ScreenshotRect) => Promise<{ ok: boolean; error?: string }>;
@@ -340,6 +340,7 @@ export interface ElectronTerminalAPI {
   setActiveOpenFile?: (file: ActiveOpenFilePayload | null) => void;
   resolvePreviewPaths?: (cwd: string, candidates: string[]) => Promise<Array<string | null>>;
   allowDroppedPreview?: (paths: string[]) => Promise<boolean>;
+  grantImagePreview?: (cwd: string, filePath: string) => Promise<{ path: string; url: string } | null>;
   savePreviewFile?: (cwd: string, filePath: string, content: string, original: string) => Promise<import('../../../shared/types').SavePreviewResult>;
   /** options.gitChanges 为 false 时不计算 Git 修改标记 */
   readPreviewFile?: (cwd: string, filePath: string, options?: { gitChanges?: boolean }) => Promise<FilePreviewResult>;

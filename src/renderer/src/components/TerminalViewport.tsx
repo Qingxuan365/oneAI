@@ -9,6 +9,24 @@ import { RestartSessionOptions, TaskSession, ThemeId, type ActiveOpenFilePayload
 import { buildAutoAttachPromptSuffix, type TerminalPrompt } from '../previewSelection';
 import { TerminalSearchBar } from './TerminalSearchBar';
 import { QueuedPromptGateBar } from './QueuedPromptGateBar';
+import {
+  TerminalImageHoverCard,
+  TerminalImageLightbox,
+  TerminalPastedImageTray,
+  type HoverImageState,
+  type LightboxImageItem,
+} from './TerminalImagePreview';
+import {
+  canRemoveImageFromDraft,
+  extractSingleInsertedImagePath,
+  imageFileName,
+  imagePathKey,
+  isImagePath,
+  planDraftImageRemoval,
+  removePastedImage,
+  upsertPastedImage,
+  type PastedImageItem,
+} from '../terminalImagePreview';
 import { t } from '../i18n';
 import { isTerminalProtocolReply, noteUserActivity } from '../taskStatus';
 import { extractPathMatches, extractWrappedPathMatches, parseTerminalFileUri, PathMatchItem, quoteTerminalPath } from '../../../shared/paths';
@@ -132,6 +150,7 @@ export const TerminalViewport = React.memo(forwardRef<TerminalViewportRef, Termi
   activeOpenFileRef.current = activeOpenFile;
   const autoAttachActiveFileRef = useRef(autoAttachActiveFile);
   autoAttachActiveFileRef.current = autoAttachActiveFile;
+  const viewportRef = useRef<HTMLElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const linkClickRef = useRef(linkClick);
   linkClickRef.current = linkClick;
@@ -163,6 +182,152 @@ export const TerminalViewport = React.memo(forwardRef<TerminalViewportRef, Termi
     if (noticeTimerRef.current) window.clearTimeout(noticeTimerRef.current);
     noticeTimerRef.current = window.setTimeout(() => setNotice(null), 1200);
   };
+
+  // 终端图片悬浮缩略图、刚粘贴图片底部预览条与居中放大灯箱
+  const imageUrlCacheRef = useRef<Map<string, string>>(new Map());
+  const [hoverImage, setHoverImage] = useState<HoverImageState | null>(null);
+  const hoverShowTimerRef = useRef<number | null>(null);
+  const hoverHideTimerRef = useRef<number | null>(null);
+  const hoverSeqRef = useRef(0);
+  const [pastedImagesByTask, setPastedImagesByTask] = useState<Record<string, PastedImageItem[]>>({});
+  const [lightboxState, setLightboxState] = useState<{ items: LightboxImageItem[]; index: number } | null>(null);
+
+  const resolveImageUrl = async (cwd: string, filePath: string): Promise<{ path: string; url: string } | null> => {
+    const key = imagePathKey(filePath);
+    const cached = imageUrlCacheRef.current.get(key);
+    if (cached) {
+      imageUrlCacheRef.current.delete(key);
+      imageUrlCacheRef.current.set(key, cached);
+      return { path: filePath, url: cached };
+    }
+    const granted = await window.electronAPI?.grantImagePreview?.(cwd, filePath);
+    if (!granted?.url) return null;
+    const finalKey = imagePathKey(granted.path);
+    imageUrlCacheRef.current.delete(key);
+    imageUrlCacheRef.current.delete(finalKey);
+    imageUrlCacheRef.current.set(key, granted.url);
+    imageUrlCacheRef.current.set(finalKey, granted.url);
+    while (imageUrlCacheRef.current.size > 60) {
+      const oldest = imageUrlCacheRef.current.keys().next().value;
+      if (oldest === undefined) break;
+      imageUrlCacheRef.current.delete(oldest);
+    }
+    return granted;
+  };
+
+  const clearHoverTimers = () => {
+    if (hoverShowTimerRef.current) { window.clearTimeout(hoverShowTimerRef.current); hoverShowTimerRef.current = null; }
+    if (hoverHideTimerRef.current) { window.clearTimeout(hoverHideTimerRef.current); hoverHideTimerRef.current = null; }
+  };
+
+  const dismissHoverImage = () => {
+    clearHoverTimers();
+    hoverSeqRef.current++;
+    setHoverImage(null);
+  };
+
+  const scheduleHoverImage = (taskId: string, cwd: string, filePath: string, rawText: string, event: MouseEvent) => {
+    const host = viewportRef.current;
+    if (!host) return;
+    if (hoverHideTimerRef.current) { window.clearTimeout(hoverHideTimerRef.current); hoverHideTimerRef.current = null; }
+    if (hoverShowTimerRef.current) { window.clearTimeout(hoverShowTimerRef.current); hoverShowTimerRef.current = null; }
+    const rect = host.getBoundingClientRect();
+    const anchor = { x: event.clientX - rect.left, y: event.clientY - rect.top };
+    const container = { width: rect.width, height: rect.height };
+    const seq = ++hoverSeqRef.current;
+    const cached = imageUrlCacheRef.current.get(imagePathKey(filePath)) ?? null;
+    const draft = instancesRef.current.get(taskId)?.draftText ?? '';
+    const canDelete = canRemoveImageFromDraft(draft, [rawText, filePath]);
+    hoverShowTimerRef.current = window.setTimeout(() => {
+      if (hoverSeqRef.current !== seq) return;
+      setHoverImage({ taskId, cwd, path: filePath, rawText, url: cached, canDelete, anchor, container });
+      if (!cached) {
+        void resolveImageUrl(cwd, filePath).then((granted) => {
+          if (hoverSeqRef.current !== seq) return;
+          if (!granted) { setHoverImage(null); return; }
+          setHoverImage((prev) => prev && imagePathKey(prev.path) === imagePathKey(filePath)
+            ? { ...prev, path: granted.path, url: granted.url }
+            : prev);
+        });
+      }
+    }, 100);
+  };
+
+  const scheduleHideHoverImage = (delayMs = 180) => {
+    if (hoverShowTimerRef.current) { window.clearTimeout(hoverShowTimerRef.current); hoverShowTimerRef.current = null; }
+    if (hoverHideTimerRef.current) window.clearTimeout(hoverHideTimerRef.current);
+    hoverHideTimerRef.current = window.setTimeout(() => {
+      hoverHideTimerRef.current = null;
+      hoverSeqRef.current++;
+      setHoverImage(null);
+    }, delayMs);
+  };
+
+  const openImageLightbox = async (cwd: string, filePath: string, url?: string | null) => {
+    dismissHoverImage();
+    const resolvedUrl = url || (await resolveImageUrl(cwd, filePath))?.url;
+    if (!resolvedUrl) {
+      onPreviewFileRef.current?.(cwd, filePath);
+      return;
+    }
+    setLightboxState({ items: [{ cwd, path: filePath, url: resolvedUrl }], index: 0 });
+  };
+
+  const rememberPastedImage = (taskId: string, cwd: string, filePath: string) => {
+    if (!taskId || !filePath || !isImagePath(filePath)) return;
+    void resolveImageUrl(cwd, filePath).then((granted) => {
+      if (!granted) return;
+      const item: PastedImageItem = {
+        path: granted.path,
+        name: imageFileName(granted.path),
+        url: granted.url,
+        addedAt: Date.now(),
+      };
+      setPastedImagesByTask((prev) => ({
+        ...prev,
+        [taskId]: upsertPastedImage(prev[taskId] ?? [], item),
+      }));
+    });
+  };
+
+  const clearPastedImages = (taskId: string) => {
+    setPastedImagesByTask((prev) => {
+      if (!prev[taskId] || prev[taskId].length === 0) return prev;
+      const next = { ...prev };
+      delete next[taskId];
+      return next;
+    });
+  };
+
+  const removeImageFromTerminalInput = (taskId: string, filePath: string, rawText?: string) => {
+    dismissHoverImage();
+    setPastedImagesByTask((prev) => {
+      const list = prev[taskId];
+      if (!list || list.length === 0) return prev;
+      return { ...prev, [taskId]: removePastedImage(list, filePath) };
+    });
+    const instance = instancesRef.current.get(taskId);
+    if (!instance) return;
+    const plan = planDraftImageRemoval(instance.draftText, [rawText ?? '', filePath]);
+    if (!plan) return;
+    instance.inputVersion++;
+    instance.draftText = plan.nextDraft;
+    instance.hasDraft = plan.nextDraft.trim().length > 0;
+    void writePty(taskId, plan.sequence);
+    if (activeTaskIdRef.current === taskId && !hiddenRef.current) instance.term.focus();
+    showNotice(t('已从输入框移除'));
+  };
+
+  const scheduleHoverImageRef = useRef(scheduleHoverImage);
+  scheduleHoverImageRef.current = scheduleHoverImage;
+  const scheduleHideHoverImageRef = useRef(scheduleHideHoverImage);
+  scheduleHideHoverImageRef.current = scheduleHideHoverImage;
+  const openImageLightboxRef = useRef(openImageLightbox);
+  openImageLightboxRef.current = openImageLightbox;
+  const rememberPastedImageRef = useRef(rememberPastedImage);
+  rememberPastedImageRef.current = rememberPastedImage;
+  const clearPastedImagesRef = useRef(clearPastedImages);
+  clearPastedImagesRef.current = clearPastedImages;
   const [scrollState, setScrollState] = useState<{ up: boolean; fresh: boolean; canTop: boolean; altTop: boolean; altBottom: boolean }>({ up: false, fresh: false, canTop: false, altTop: false, altBottom: false });
   // 只关心当前显示的终端；回到底部时重置新输出标记
   const syncScrollState = (id: string) => {
@@ -461,6 +626,11 @@ export const TerminalViewport = React.memo(forwardRef<TerminalViewportRef, Termi
       instance.pasteReceipt = receipt;
       try { instance.term.paste(text); } finally { instance.pasteReceipt = undefined; }
       const ok = await receipt.write === true;
+      if (ok) {
+        const insertedImg = extractSingleInsertedImagePath(text);
+        const targetTask = insertedImg ? tasksRef.current.find((item) => item.id === taskId) : null;
+        if (insertedImg && targetTask) rememberPastedImageRef.current(taskId, targetTask.cwd, insertedImg);
+      }
       if (ok && activeTaskIdRef.current === taskId && !hiddenRef.current && instancesRef.current.get(taskId) === instance) instance.term.focus();
       return ok;
     } catch {
@@ -847,6 +1017,24 @@ export const TerminalViewport = React.memo(forwardRef<TerminalViewportRef, Termi
             const buildLinks = () => found.flatMap((item) => {
               const target = resolvedPathCache.get(item.file)?.target;
               if (!target) return [];
+              if (isImagePath(target)) {
+                return [{
+                  text: item.raw,
+                  range: item.range,
+                  hover: (e: MouseEvent) => {
+                    termContainer.title = '';
+                    scheduleHoverImageRef.current(task.id, task.cwd, target, item.raw, e);
+                  },
+                  leave: () => {
+                    scheduleHideHoverImageRef.current();
+                  },
+                  activate: (e: MouseEvent) => {
+                    if (e.ctrlKey || linkClickRef.current || (e.button === 0 && !term.hasSelection())) {
+                      void openImageLightboxRef.current(task.cwd, target);
+                    }
+                  },
+                }];
+              }
               return [{
                 text: item.raw,
                 range: item.range,
@@ -926,6 +1114,7 @@ export const TerminalViewport = React.memo(forwardRef<TerminalViewportRef, Termi
             }
           }
           if (data === '\r' && !receipt) {
+            clearPastedImagesRef.current(task.id);
             const cursorHidden = isTerminalCursorHidden(term);
             const cursorLine = cursorHidden
               ? ''
@@ -1069,6 +1258,10 @@ export const TerminalViewport = React.memo(forwardRef<TerminalViewportRef, Termi
               if (res && res.content) {
                 // term.paste 会按 CLI 是否启用 bracketed paste 包裹，并把换行归一，避免多行内容被逐行提交
                 term.paste(res.content);
+                if (res.isImage && res.filePath) {
+                  resolvedPathCache.clear();
+                  rememberPastedImageRef.current(task.id, task.cwd, res.filePath);
+                }
                 showNotice(res.type === 'image-path' ? t('已粘贴图片路径') : t('已粘贴'));
                 return;
               }
@@ -1204,8 +1397,12 @@ export const TerminalViewport = React.memo(forwardRef<TerminalViewportRef, Termi
               const quoted = rawPaths.map((p) => quoteTerminalPath(p, true));
               // 拖入的图片允许在预览面板打开，即使不在工作目录内；异步登记前后均清掉路径解析缓存以便立即识别为可点击链接
               resolvedPathCache.clear();
+              const droppedImages = rawPaths.filter(isImagePath);
               void window.electronAPI?.allowDroppedPreview?.(rawPaths)
-                ?.finally(() => resolvedPathCache.clear());
+                ?.finally(() => {
+                  resolvedPathCache.clear();
+                  droppedImages.forEach((imgPath) => rememberPastedImageRef.current(task.id, task.cwd, imgPath));
+                });
               // 走 paste 以遵循 CLI 的 bracketed paste；末尾补空格，接着打字不会粘在路径上
               term.paste(quoted.join(' ') + ' ');
               term.focus();
@@ -1328,6 +1525,17 @@ export const TerminalViewport = React.memo(forwardRef<TerminalViewportRef, Termi
         }
       }
     }
+    // 清理已关闭任务的粘贴图片预览条，防止残留
+    setPastedImagesByTask((prev) => {
+      const alive = new Set(tasks.map((item) => item.id));
+      let changed = false;
+      const next: Record<string, PastedImageItem[]> = {};
+      for (const [id, list] of Object.entries(prev)) {
+        if (alive.has(id)) next[id] = list;
+        else changed = true;
+      }
+      return changed ? next : prev;
+    });
   }, [tasks, activeTaskId]);
 
   // 启动失败时把原因写进终端区，避免只剩空白；同一条错误只打印一次
@@ -1365,6 +1573,7 @@ export const TerminalViewport = React.memo(forwardRef<TerminalViewportRef, Termi
 
   // 当活动激活任务变化时，显示对应终端，隐藏其他终端，并自动 fit 和 focus
   useEffect(() => {
+    dismissHoverImage();
     if (activeTaskId && instancesRef.current.has(activeTaskId)) {
       recentShownRef.current = [activeTaskId, ...recentShownRef.current.filter((id) => id !== activeTaskId && instancesRef.current.has(id))];
       attachWebgl(instancesRef.current.get(activeTaskId)!);
@@ -1519,6 +1728,7 @@ export const TerminalViewport = React.memo(forwardRef<TerminalViewportRef, Termi
     });
 
     return () => {
+      clearHoverTimers();
       unsubData?.();
       unsubExit?.();
       for (const taskId of [...pendingPromptsRef.current.keys()]) cancelQueuedPrompt(taskId);
@@ -1581,8 +1791,11 @@ export const TerminalViewport = React.memo(forwardRef<TerminalViewportRef, Termi
     };
   }, [activeTaskId]);
 
+  const activeTask = activeTaskId ? tasks.find((task) => task.id === activeTaskId) : null;
+  const activePastedImages = activeTaskId && !hidden ? (pastedImagesByTask[activeTaskId] ?? []) : [];
+
   return (
-    <main className="flex-1 min-w-0 h-full w-full bg-canvas relative overflow-hidden">
+    <main ref={viewportRef} className="flex-1 min-w-0 h-full w-full bg-canvas relative overflow-hidden">
       {/* 终端内悬浮关键字搜索栏 */}
       <TerminalSearchBar
         isOpen={Boolean(activeTaskId) && isSearchOpen}
@@ -1632,8 +1845,42 @@ export const TerminalViewport = React.memo(forwardRef<TerminalViewportRef, Termi
           {scrollState.fresh && <span className="absolute -right-0.5 -top-0.5 h-1.5 w-1.5 rounded-full bg-accent" aria-hidden="true" />}
         </button>
       )}
+      {activeTaskId && !hidden && hoverImage && (
+        <TerminalImageHoverCard
+          hover={hoverImage}
+          onMouseEnter={() => {
+            if (hoverHideTimerRef.current) { window.clearTimeout(hoverHideTimerRef.current); hoverHideTimerRef.current = null; }
+          }}
+          onMouseLeave={() => scheduleHideHoverImage(120)}
+          onOpenLightbox={() => { void openImageLightbox(hoverImage.cwd, hoverImage.path, hoverImage.url); }}
+          onDelete={() => removeImageFromTerminalInput(hoverImage.taskId, hoverImage.path, hoverImage.rawText)}
+        />
+      )}
+      {activeTask && activePastedImages.length > 0 && (
+        <TerminalPastedImageTray
+          items={activePastedImages}
+          onPreview={(idx) => {
+            dismissHoverImage();
+            setLightboxState({
+              items: activePastedImages.map((item) => ({ cwd: activeTask.cwd, path: item.path, url: item.url })),
+              index: idx,
+            });
+          }}
+          onRemove={(targetPath) => removeImageFromTerminalInput(activeTask.id, targetPath)}
+          onDismiss={() => clearPastedImages(activeTask.id)}
+        />
+      )}
+      {lightboxState && (
+        <TerminalImageLightbox
+          items={lightboxState.items}
+          index={lightboxState.index}
+          onIndexChange={(nextIndex) => setLightboxState((prev) => prev ? { ...prev, index: nextIndex } : null)}
+          onClose={() => setLightboxState(null)}
+          onOpenInSidePanel={onPreviewFile}
+        />
+      )}
       {activeTaskId && notice && (
-        <div role="status" className="pointer-events-none absolute bottom-4 left-1/2 z-20 -translate-x-1/2 rounded-full border border-line-strong bg-elevated/95 px-3 py-1 text-xs text-fg shadow-lg backdrop-blur">
+        <div role="status" className={`pointer-events-none absolute left-1/2 z-20 -translate-x-1/2 rounded-full border border-line-strong bg-elevated/95 px-3 py-1 text-xs text-fg shadow-lg backdrop-blur ${activePastedImages.length > 0 ? 'bottom-16' : 'bottom-4'}`}>
           {notice}
         </div>
       )}

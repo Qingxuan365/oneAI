@@ -96,6 +96,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   setActiveOpenFile: (file) => ipcRenderer.send('workspace:set-active-file', file),
   resolvePreviewPaths: (cwd, candidates) => ipcRenderer.invoke('preview:resolve', cwd, candidates),
   allowDroppedPreview: (paths) => ipcRenderer.invoke('preview:allow-dropped', paths),
+  grantImagePreview: (cwd, filePath) => ipcRenderer.invoke('preview:grant-image', cwd, filePath),
   savePreviewFile: (cwd, filePath, content, original) => ipcRenderer.invoke('preview:save', cwd, filePath, content, original),
   readPreviewFile: (cwd, filePath, options) => ipcRenderer.invoke('preview:read', cwd, filePath, options),
   readPreviewSheet: (cwd, filePath, index) => ipcRenderer.invoke('preview:sheet', cwd, filePath, index),
