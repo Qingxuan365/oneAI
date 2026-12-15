@@ -1,6 +1,7 @@
 import React, { useEffect, useRef } from 'react';
 import { X } from 'lucide-react';
 import { t } from '../i18n';
+import { useTitleBarMask } from '../hooks/useTitleBarOverlay';
 
 /** 右侧抽屉（历史会话、目录树）共用宽度，保持两者打开时尺寸一致 */
 export const DRAWER_WIDTH_CLASS = 'max-w-lg';
@@ -43,6 +44,7 @@ export const Modal: React.FC<ModalProps> = ({
   const panelRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef({ onClose, closeDisabled });
   closeRef.current = { onClose, closeDisabled };
+  useTitleBarMask(isOpen && variant === 'center');
 
   useEffect(() => {
     if (!isOpen) return;
@@ -93,6 +95,7 @@ export const Modal: React.FC<ModalProps> = ({
 
   return (
     <div
+      data-title-bar-mask={drawer ? undefined : ''}
       className={`modal-overlay fixed z-50 flex bg-black/40 backdrop-blur-[6px] ${drawer ? 'inset-x-0 bottom-0 top-11 justify-end' : 'inset-0 items-center justify-center p-4'}`}
       onMouseDown={(e) => { if (e.target === e.currentTarget && !closeDisabled) onClose(); }}
     >

@@ -1,5 +1,16 @@
 import { useEffect } from 'react';
 
+const maskChange = 'oneai:caption-mask-change';
+
+export function useTitleBarMask(active: boolean) {
+  useEffect(() => {
+    if (!active) return;
+    const notify = () => { window.dispatchEvent(new Event(maskChange)); };
+    notify();
+    return notify;
+  }, [active]);
+}
+
 type Rgba = { r: number; g: number; b: number; a: number };
 
 function parseRgba(css: string): Rgba | null {
@@ -33,7 +44,19 @@ export function useTitleBarOverlay(deps: readonly unknown[]) {
     const symbolColor = symbol ? toHex(symbol.r, symbol.g, symbol.b) : null;
     const backgroundColor = bodyBg ? toHex(bodyBg.r, bodyBg.g, bodyBg.b) : undefined;
     if (color && symbolColor) {
-      window.electronAPI.setTitleBarOverlay({ color, symbolColor, height: Math.max(24, Math.floor(header.getBoundingClientRect().height) - 1), backgroundColor });
+      const setOverlay = window.electronAPI.setTitleBarOverlay;
+      const height = Math.max(24, Math.floor(header.getBoundingClientRect().height) - 1);
+      const sync = () => {
+        // 黑色遮罩逐层叠加，抽屉从顶栏下方开始，不参与计算。
+        let brightness = 1;
+        document.querySelectorAll('[data-title-bar-mask]').forEach((mask) => {
+          brightness *= 1 - (parseRgba(getComputedStyle(mask).backgroundColor)?.a ?? 0);
+        });
+        setOverlay({ color, symbolColor, height, backgroundColor, brightness });
+      };
+      sync();
+      window.addEventListener(maskChange, sync);
+      return () => window.removeEventListener(maskChange, sync);
     }
     // deps 由调用方给出
     // eslint-disable-next-line react-hooks/exhaustive-deps

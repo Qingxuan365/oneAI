@@ -368,7 +368,7 @@ export interface ElectronTerminalAPI {
   /** 同步账号列表给额度服务；账号的额度以账号 id 为键，与默认账号（键为 cliId）并列返回 */
   setQuotaAccounts?: (accounts: Array<{ key: string; cliId: string; configDir: string }>) => Promise<void>;
   /** 窗口控件覆盖层的颜色与高度，随主题与界面缩放同步 */
-  setTitleBarOverlay?: (opts: { color: string; symbolColor: string; height: number; backgroundColor?: string }) => void;
+  setTitleBarOverlay?: (opts: { color: string; symbolColor: string; height: number; backgroundColor?: string; brightness?: number }) => void;
   /** 读取任务对应会话里最近一条用户消息（仅 Claude / Codex / Kimi）；text 为 null 表示还没有消息 */
   getTaskSummaries?: (tasks: Array<{ id: string; cliId: string; cwd: string; createdAt: number; historyId?: string; configDir?: string; includeUsage?: boolean; finalCost?: boolean }>) => Promise<Record<string, TaskSummary>>;
   /** 读取任务会话里发过的全部提示词（Claude / Codex；Kimi 只有最后一条）；tasks 需包含同文件夹同 CLI 的其他任务以区分会话归属 */

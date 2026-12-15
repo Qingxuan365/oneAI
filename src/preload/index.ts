@@ -214,7 +214,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   checkAccountLogin: (account: SessionAccount) => ipcRenderer.invoke('account:login-status', account),
   suggestAccountDir: (cliId: 'codex' | 'claude' | 'kimi' | 'grok', usedDirs: string[]) => ipcRenderer.invoke('account:suggest-dir', cliId, usedDirs),
   inspectAccountDir: (dir: string) => ipcRenderer.invoke('account:inspect-dir', dir),
-  setTitleBarOverlay: (opts: { color: string; symbolColor: string; height: number; backgroundColor?: string }) => ipcRenderer.send('window:set-title-bar-overlay', opts),
+  setTitleBarOverlay: (opts: { color: string; symbolColor: string; height: number; backgroundColor?: string; brightness?: number }) => ipcRenderer.send('window:set-title-bar-overlay', opts),
   getGitBranches: (paths: string[]) => ipcRenderer.invoke('git:branches', paths),
   listLocalGitBranches: (dir: string) => ipcRenderer.invoke('git:list-local-branches', dir),
   switchLocalGitBranch: (dir: string, branch: string) => ipcRenderer.invoke('git:switch-local-branch', dir, branch),

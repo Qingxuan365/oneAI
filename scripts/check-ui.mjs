@@ -26,6 +26,7 @@ await build({
     import { ImageGrid } from './src/renderer/src/components/ImageGrid';
     import { NewTaskModal } from './src/renderer/src/components/NewTaskModal';
     import { Modal } from './src/renderer/src/components/Modal';
+    import { useTitleBarOverlay } from './src/renderer/src/hooks/useTitleBarOverlay';
     import { HistoryModal } from './src/renderer/src/components/HistoryModal';
     import { PromptHistoryModal } from './src/renderer/src/components/PromptHistoryModal';
     import { ProjectTreeDrawer } from './src/renderer/src/components/ProjectTreeDrawer';
@@ -165,6 +166,17 @@ await build({
     // 状态栏系统资源的宽值：CPU 100%、内存 31.9 GiB、上行 999 KiB/s、下行 99.9 MiB/s
     window.fakeStats = { cpuPercent: 100, gpuPercent: 100, memUsedBytes: 31.9 * 1024 ** 3, memTotalBytes: 32 * 1024 ** 3, netUpBytesPerSec: 999 * 1024, netDownBytesPerSec: 99.9 * 1024 ** 2 };
     const root = createRoot(document.getElementById('root'));
+    function CaptionProbe({ depth, color }) {
+      useTitleBarOverlay([color]);
+      return <>
+        <header className="h-11" style={{ backgroundColor: color }} />
+        <Modal isOpen variant="drawer" title="Drawer" titleId="drawer" onClose={() => {}}>Drawer</Modal>
+        {Array.from({ length: depth }, (_, i) => <Modal key={i} isOpen title="Dialog" titleId={'dialog-' + i} onClose={() => {}}>Dialog</Modal>)}
+      </>;
+    }
+    window.probeCaption = (depth, color = '#323232') => {
+      flushSync(() => root.render(<CaptionProbe depth={depth} color={color} />));
+    };
     window.drawLearning = () => {
       flushSync(() => root.render(<div />));
       flushSync(() => root.render(<main className="workbench-ui h-screen overflow-auto bg-canvas p-6 text-fg"><LearningStats /></main>));
@@ -847,6 +859,23 @@ app.whenReady().then(async () => {
       window.draw(); await wait(50);
       check('closing the screenshot shows the rain / snow layer again', !document.querySelector('[data-screenshot-overlay]') && !document.documentElement.hasAttribute('data-screenshot-long'));
       return out;
+    })()\`));
+    result.push(...await win.webContents.executeJavaScript(\`(() => {
+      const checks = [];
+      let last;
+      window.electronAPI.setTitleBarOverlay = opts => { last = opts; };
+      const probe = (name, depth, brightness, color = '#323232') => {
+        window.probeCaption(depth, color);
+        checks.push({ name, ok: last?.color === color && last.brightness === brightness });
+      };
+      probe('drawer leaves caption unchanged', 0, 1);
+      probe('modal dims caption', 1, 0.6);
+      probe('stacked masks compound', 2, 0.36);
+      probe('closing one modal keeps caption dimmed', 1, 0.6);
+      probe('theme changes preserve dimming', 1, 0.6, '#eeeeee');
+      probe('closing restores new theme', 0, 1, '#eeeeee');
+      delete window.electronAPI.setTitleBarOverlay;
+      return checks;
     })()\`));
     // 带账号徽标和近期用量标签时扫描各宽度，检查顶栏和状态栏的布局
     await win.webContents.executeJavaScript("window.draw('starting', '工作账号', { cliId: 'codex', sessionScope: 'latest' })");

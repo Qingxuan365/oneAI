@@ -53,13 +53,17 @@ export function setupAppIpc({ getWindow, getWindowStateTracker }: AppIpcContext)
 
   ipcMain.handle('window:is-maximized', () => getWindow()?.isMaximized() ?? false);
   // 窗口控件覆盖层与窗口底色随主题变色并持久化；只接受 #rrggbb 与合理的高度
-  ipcMain.on('window:set-title-bar-overlay', (_event, opts: { color?: unknown; symbolColor?: unknown; height?: unknown; backgroundColor?: unknown }) => {
+  ipcMain.on('window:set-title-bar-overlay', (_event, opts: { color?: unknown; symbolColor?: unknown; height?: unknown; backgroundColor?: unknown; brightness?: unknown }) => {
     const hex = /^#[0-9a-f]{6}$/i;
     if (typeof opts?.color !== 'string' || !hex.test(opts.color) || typeof opts.symbolColor !== 'string' || !hex.test(opts.symbolColor)) return;
     const height = typeof opts.height === 'number' && opts.height >= 24 && opts.height <= 80 ? Math.round(opts.height) : 44;
     const backgroundColor = typeof opts.backgroundColor === 'string' && hex.test(opts.backgroundColor) ? opts.backgroundColor : undefined;
     const win = getWindow();
-    try { win?.setTitleBarOverlay({ color: opts.color, symbolColor: opts.symbolColor, height }); } catch {}
+    // 只压暗当前窗口，持久化仍使用原始主题色。
+    const brightness = typeof opts.brightness === 'number' && opts.brightness >= 0 && opts.brightness <= 1 ? opts.brightness : 1;
+    const shade = (color: string) => brightness === 1 ? color : color.replace(/[0-9a-f]{2}/gi,
+      channel => Math.round(parseInt(channel, 16) * brightness).toString(16).padStart(2, '0'));
+    try { win?.setTitleBarOverlay({ color: shade(opts.color), symbolColor: shade(opts.symbolColor), height }); } catch {}
     if (backgroundColor) {
       try { win?.setBackgroundColor(backgroundColor); } catch {}
     }
