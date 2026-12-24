@@ -1,3 +1,4 @@
+import { SelectionRewrite } from './SelectionRewrite';
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Captions, CaseSensitive, ChevronDown, ChevronUp, Columns2, FolderTree, GitCompareArrows, Pencil, RefreshCw, Save, Search, SendHorizontal, SpellCheck, X } from 'lucide-react';
 import { FilePreviewChangeHunk, FilePreviewResult } from '../types';
@@ -197,6 +198,7 @@ function formatSize(size?: number): string {
 export const FilePreviewPanel: React.FC<FilePreviewPanelProps> = React.memo(({ cwd, filePath, line: requestedLine, onNavigate, openedAt, minimap = true, previewBackgroundColor = '', width, onResize, onResetWidth, onClose, embedded = false, onDirtyChange, onFileSaved, onSendPrompt, onRevealInTree, onActiveContentChange, workflow, reviewTargets }) => {
   const previewColors = useMemo(() => getPreviewColors(previewBackgroundColor), [previewBackgroundColor]);
   const [editing, setEditing] = useState(false);
+  const [focusWriting, setFocusWriting] = useState(false);
   const [drafts, setDrafts] = useState<Record<string, { content: string; original: string }>>({});
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState('');
@@ -436,7 +438,7 @@ export const FilePreviewPanel: React.FC<FilePreviewPanelProps> = React.memo(({ c
 
   // 换文件时先清空；同一文件再次点击或手动刷新时保留旧内容直到新内容到达，避免闪烁
   useEffect(() => {
-    setResult(null); setEditing(false); setSaveError(''); setSaveConflict(false); setConflictReview(null); setTypographyOpen(false);
+    setResult(null); setEditing(false); setFocusWriting(false); setSaveError(''); setSaveConflict(false); setConflictReview(null); setTypographyOpen(false);
     setActiveChangeIndex(0); setActiveMatchIndex(0);
     setDrafts((old) => Object.fromEntries(Object.entries(old).filter(([, item]) => item.content !== item.original)));
   }, [cwd, filePath]);
@@ -649,6 +651,18 @@ export const FilePreviewPanel: React.FC<FilePreviewPanelProps> = React.memo(({ c
     body = notice(result.message || t('读取失败'));
   }
 
+  const markdownHeader = renderKind === 'markdown' && !editing;
+  const modeToggle = renderKind && !editing && (
+    <span role="radiogroup" aria-label={t('显示方式')} className="tree-scope" data-view-mode-toggle={renderKind}>
+      {(['rendered', 'source'] as const).map((mode, index) => (
+        <button key={mode} type="button" role="radio" aria-checked={viewMode === mode} className="tree-scope-option" data-view-mode={mode}
+          onClick={() => { setComparedKey(null); setViewMode(mode); if (mode === 'rendered') setSearchOpen(false); }}>
+          {renderModeLabels(renderKind)[index]}
+        </button>
+      ))}
+    </span>
+  );
+
   return (
     <aside
       ref={asideRef}
@@ -689,7 +703,7 @@ export const FilePreviewPanel: React.FC<FilePreviewPanelProps> = React.memo(({ c
         onDoubleClick={() => onResetWidth?.()}
         className="absolute -left-1 top-0 z-10 h-full w-2 cursor-col-resize hover:bg-accent/30"
       />}
-      <header className={`${embedded ? 'bg-transparent' : 'glass-panel'} flex min-h-10 shrink-0 flex-wrap items-center gap-x-1.5 gap-y-1 border-b border-line/70 px-3 py-1`}>
+      <header className={`${embedded ? 'bg-transparent' : 'glass-panel'} ${markdownHeader ? 'md-preview-header' : 'flex'} min-h-10 shrink-0 flex-wrap items-center gap-x-1.5 gap-y-1 border-b border-line/70 px-3 py-1`}>
         {canRevealInTree ? (
           <button
             type="button"
@@ -704,98 +718,104 @@ export const FilePreviewPanel: React.FC<FilePreviewPanelProps> = React.memo(({ c
         ) : (
           <span className="min-w-[6rem] flex-1 truncate text-ui font-medium text-fg" title={filePath}>{name}</span>
         )}
-        {!editing && changes.length > 0 && (
-          <div data-preview-change-nav className="flex shrink-0 items-center gap-0.5 rounded-md border border-line/70 bg-muted/50 px-1 py-0.5 text-2xs tabular-nums text-fg-subtle">
+        {markdownHeader && modeToggle}
+        <div className="md-preview-actions">
+          {!editing && changes.length > 0 && (
+            <div data-preview-change-nav className="flex shrink-0 items-center gap-0.5 rounded-md border border-line/70 bg-muted/50 px-1 py-0.5 text-2xs tabular-nums text-fg-subtle">
+              <button
+                type="button"
+                onClick={() => stepChange(0)}
+                title={t('定位到当前修改位置')}
+                className="px-0.5 hover:text-fg"
+              >
+                {t('{current}/{total} 处修改', { current: clampedChangeIndex + 1, total: changes.length })}
+              </button>
+              <button type="button" onClick={() => stepChange(-1)} aria-label={t('上一处修改')} title={t('上一处修改')} className="icon-btn h-4 w-4">
+                <ChevronUp size={12} />
+              </button>
+              <button type="button" onClick={() => stepChange(1)} aria-label={t('下一处修改')} title={t('下一处修改')} className="icon-btn h-4 w-4">
+                <ChevronDown size={12} />
+              </button>
+            </div>
+          )}
+          {markdownStats && (
+            <span
+              data-preview-md-stats
+              className="shrink-0 text-xs tabular-nums text-fg-faint"
+              title={t('约按每分钟 400 字估算阅读时长')}
+            >
+              {t('{words} 字 · 约 {minutes} 分钟', { words: markdownStats.words.toLocaleString(), minutes: markdownStats.minutes })}
+            </span>
+          )}
+          {result && 'size' in result && <span className="preview-file-size shrink-0 text-xs text-fg-faint">{formatSize(result.size)}</span>}
+          {!markdownHeader && modeToggle}
+          {subtitleEditable && <button type="button" className="icon-btn" aria-label={t('编辑字幕')} title={t('编辑字幕')}
+            onClick={() => setSubtitleKey(draftKey)}><Captions size={14} aria-hidden="true" /></button>}
+          {canCompare && <button type="button" data-writing-compare-toggle className={`icon-btn ${comparing ? 'bg-selected text-fg' : ''}`}
+            aria-label={t('稿件改动对比')} title={t('稿件改动对比')} aria-pressed={comparing}
+            onClick={() => {
+              setComparedKey(comparing ? null : draftKey);
+              if (!comparing) { setSearchOpen(false); setTypographyOpen(false); setReloadCount((count) => count + 1); }
+            }}><GitCompareArrows size={14} aria-hidden="true" /></button>}
+          {onSendPrompt && !comparing && result?.kind === 'text' && (!showRendered || renderKind === 'markdown') && (
             <button
               type="button"
-              onClick={() => stepChange(0)}
-              title={t('定位到当前修改位置')}
-              className="px-0.5 hover:text-fg"
+              className="icon-btn"
+              data-preview-send-selection
+              aria-label={t('发送选中内容到任务')}
+              title={t('把选中的内容连同文件路径和行号发送到任务终端')}
+              // 不抢焦点，保留源码与编辑框里的选区
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={selectionSend.send}
             >
-              {t('{current}/{total} 处修改', { current: clampedChangeIndex + 1, total: changes.length })}
+              <SendHorizontal size={13} />
             </button>
-            <button type="button" onClick={() => stepChange(-1)} aria-label={t('上一处修改')} title={t('上一处修改')} className="icon-btn h-4 w-4">
-              <ChevronUp size={12} />
+          )}
+          {result?.kind === 'text' && !showRendered && !comparing && (
+            <button
+              type="button"
+              className={`icon-btn ${searchOpen ? 'bg-hover text-fg' : ''}`}
+              aria-label={t('在文件中搜索')}
+              aria-expanded={searchOpen}
+              title={t('在文件中搜索 (Ctrl+F)')}
+              onClick={() => (searchOpen ? closeSearch() : openSearch())}
+            >
+              <Search size={13} />
             </button>
-            <button type="button" onClick={() => stepChange(1)} aria-label={t('下一处修改')} title={t('下一处修改')} className="icon-btn h-4 w-4">
-              <ChevronDown size={12} />
+          )}
+          {typographyAvailable && (
+            <button type="button" className={`icon-btn ${typographyOpen ? 'bg-hover text-fg' : ''}`} aria-label={t('中文排版检查')} aria-expanded={typographyOpen}
+              title={t('检查中英文间距、全角标点与破折号')} data-typography-toggle onClick={() => setTypographyOpen((open) => !open)}>
+              <SpellCheck size={13} />
             </button>
-          </div>
-        )}
-        {markdownStats && (
-          <span
-            data-preview-md-stats
-            className="shrink-0 text-xs tabular-nums text-fg-faint"
-            title={t('约按每分钟 400 字估算阅读时长')}
-          >
-            {t('{words} 字 · 约 {minutes} 分钟', { words: markdownStats.words.toLocaleString(), minutes: markdownStats.minutes })}
-          </span>
-        )}
-        {result && 'size' in result && <span className="shrink-0 text-xs text-fg-faint">{formatSize(result.size)}</span>}
-        {renderKind && !editing && (
-          <span role="radiogroup" aria-label={t('显示方式')} className="tree-scope" data-view-mode-toggle={renderKind}>
-            {(['rendered', 'source'] as const).map((mode, index) => (
-              <button key={mode} type="button" role="radio" aria-checked={viewMode === mode} className="tree-scope-option" data-view-mode={mode}
-                onClick={() => { setComparedKey(null); setViewMode(mode); if (mode === 'rendered') setSearchOpen(false); }}>
-                {renderModeLabels(renderKind)[index]}
-              </button>
-            ))}
-          </span>
-        )}
-        {subtitleEditable && <button type="button" className="icon-btn" aria-label={t('编辑字幕')} title={t('编辑字幕')}
-          onClick={() => setSubtitleKey(draftKey)}><Captions size={14} aria-hidden="true" /></button>}
-        {canCompare && <button type="button" data-writing-compare-toggle className={`icon-btn ${comparing ? 'bg-selected text-fg' : ''}`}
-          aria-label={t('稿件改动对比')} title={t('稿件改动对比')} aria-pressed={comparing}
-          onClick={() => {
-            setComparedKey(comparing ? null : draftKey);
-            if (!comparing) { setSearchOpen(false); setTypographyOpen(false); setReloadCount((count) => count + 1); }
-          }}><GitCompareArrows size={14} aria-hidden="true" /></button>}
-        {onSendPrompt && !comparing && result?.kind === 'text' && (!showRendered || renderKind === 'markdown') && (
-          <button
-            type="button"
-            className="icon-btn"
-            data-preview-send-selection
-            aria-label={t('发送选中内容到任务')}
-            title={t('把选中的内容连同文件路径和行号发送到任务终端')}
-            // 不抢焦点，保留源码与编辑框里的选区
-            onMouseDown={(event) => event.preventDefault()}
-            onClick={selectionSend.send}
-          >
-            <SendHorizontal size={13} />
+          )}
+          {editable && <button type="button" className={`icon-btn ${editing ? 'bg-hover text-fg' : ''}`} aria-label={t('编辑文件')} title={t('编辑文件')}
+            aria-pressed={editing} disabled={saving} onClick={() => {
+            if (editing) setEditing(false);
+            else startDraft();
+          }}><Pencil size={13} /></button>}
+          {draft && <button type="button" className="icon-btn" disabled={saving || readingConflict || draft.content === draft.original} aria-label={t('保存文件')} title={t('保存文件')} onClick={() => void save()}><Save size={13} /></button>}
+          <button type="button" disabled={saving} onClick={() => guarded(() => { discard(); setReloadCount((count) => count + 1); })} className="icon-btn" aria-label={t('重新读取文件')} title={t('重新读取文件')}>
+            <RefreshCw size={13} />
           </button>
-        )}
-        {result?.kind === 'text' && !showRendered && !comparing && (
-          <button
-            type="button"
-            className={`icon-btn ${searchOpen ? 'bg-hover text-fg' : ''}`}
-            aria-label={t('在文件中搜索')}
-            aria-expanded={searchOpen}
-            title={t('在文件中搜索 (Ctrl+F)')}
-            onClick={() => (searchOpen ? closeSearch() : openSearch())}
-          >
-            <Search size={13} />
+          <button type="button" onClick={() => guarded(onClose)} disabled={saving} className="icon-btn" aria-label={t('关闭预览')} title={t('关闭预览')}>
+            <X size={14} />
           </button>
-        )}
-        {typographyAvailable && (
-          <button type="button" className={`icon-btn ${typographyOpen ? 'bg-hover text-fg' : ''}`} aria-label={t('中文排版检查')} aria-expanded={typographyOpen}
-            title={t('检查中英文间距、全角标点与破折号')} data-typography-toggle onClick={() => setTypographyOpen((open) => !open)}>
-            <SpellCheck size={13} />
-          </button>
-        )}
-        {editable && <button type="button" className={`icon-btn ${editing ? 'bg-hover text-fg' : ''}`} aria-label={t('编辑文件')} title={t('编辑文件')}
-          aria-pressed={editing} disabled={saving} onClick={() => {
-          if (editing) setEditing(false);
-          else startDraft();
-        }}><Pencil size={13} /></button>}
-        {draft && <button type="button" className="icon-btn" disabled={saving || readingConflict || draft.content === draft.original} aria-label={t('保存文件')} title={t('保存文件')} onClick={() => void save()}><Save size={13} /></button>}
-        <button type="button" disabled={saving} onClick={() => guarded(() => { discard(); setReloadCount((count) => count + 1); })} className="icon-btn" aria-label={t('重新读取文件')} title={t('重新读取文件')}>
-          <RefreshCw size={13} />
-        </button>
-        <button type="button" onClick={() => guarded(onClose)} disabled={saving} className="icon-btn" aria-label={t('关闭预览')} title={t('关闭预览')}>
-          <X size={14} />
-        </button>
+        </div>
       </header>
       {writingMarkdown && <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-line/70 px-2.5 py-1 text-2xs">
+        {canSplit && <button className="btn-ghost px-2 py-1" data-writing-focus disabled={saving || readingConflict}
+          onClick={() => { setComparedKey(null); startDraft(); setFocusWriting(true); }}>{t('专注写作')}</button>}
+        {focusWriting && draft && editing && <Modal isOpen title={name} titleId="focus-writing" widthClass="max-w-4xl"
+          onClose={() => setFocusWriting(false)} footer={<div className="flex flex-wrap items-center gap-3 text-xs">
+            {markdownStats && t('{words} 字 · 约 {minutes} 分钟', { words: markdownStats.words.toLocaleString(), minutes: markdownStats.minutes })}
+            <span role="status" className="text-warning">{saveError || (dirty ? t('有未保存的修改') : '')}</span>
+            <button className="btn-secondary ml-auto" onClick={() => setFocusWriting(false)}>{t('退出专注')}</button>
+            <button data-focus-save className="btn-primary" disabled={saving || !dirty || readingConflict} onClick={() => void save()}>{t('保存文件')}</button>
+          </div>}>
+          <textarea autoFocus data-focus-editor aria-label={t('专注写作')} className="block h-[60vh] w-full resize-none bg-transparent px-[6%] py-3 text-lg leading-loose outline-none"
+            disabled={saving || readingConflict} value={draft.content.replace(/\r\n?/g, '\n')} onChange={e => changeDraft(e.target.value)} />
+        </Modal>}
         {canSplit && <button type="button" data-writing-split-toggle
           className={`btn-ghost inline-flex items-center gap-1.5 px-2 py-1 ${splitEditing ? 'bg-selected text-fg' : ''}`}
           aria-pressed={splitEditing} disabled={saving}
@@ -859,6 +879,8 @@ export const FilePreviewPanel: React.FC<FilePreviewPanelProps> = React.memo(({ c
           </button>
         </div>
       )}
+      {writingMarkdown && editing && draft && <SelectionRewrite key={draftKey} editor={textareaRef}
+        content={draft.content.replace(/\r\n?/g, '\n')} disabled={saving || readingConflict} change={changeDraft} send={onSendPrompt} />}
       {typographyOpen && typographyAvailable && (
         <TypographyPanel content={typographyContent} disabled={saving} onFixAll={applyTypographyFix} onJump={jumpToIssue} onClose={() => setTypographyOpen(false)} />
       )}

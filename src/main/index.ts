@@ -1,3 +1,4 @@
+import { setupGitBrowse } from './git-browse';
 import { app, BrowserWindow, ipcMain, shell, Menu, screen, session, Tray, type IpcMainEvent } from 'electron';
 import path from 'node:path';
 import fs from 'node:fs';
@@ -24,6 +25,7 @@ import { setupProjectTree } from './project-tree';
 import { setupProjectEntryOps } from './project-entry-ops';
 import { setupProjectCreate } from './project-create';
 import { setupProjectScripts } from './project-scripts';
+import { setupRenderQueue } from './render-queue';
 import { setupAnnotationFiles } from './annotation-files';
 import { setupArtifactWatch } from './artifact-watch';
 import { setupWritingCompare } from './writing-compare';
@@ -287,6 +289,7 @@ function setupIPC() {
   setupProjectEntryOps();
   setupProjectCreate();
   setupProjectScripts();
+  setupRenderQueue();
   setupAnnotationFiles();
   setupArtifactWatch();
   setupWritingCompare();
@@ -296,6 +299,7 @@ function setupIPC() {
   setupGitBranch();
   setupGitWorktree();
   setupGitCommit();
+  setupGitBrowse();
   setupGitConflicts();
   setupTaskSummary();
   setupTaskPrompts();

@@ -4,7 +4,7 @@ export const MAX_ANNOTATION_QUOTE = 300;
 
 export type AnnotationAnchor =
   | { kind: 'text'; quote: string; startLine?: number; endLine?: number }
-  | { kind: 'video'; seconds: number; frame?: number; cue?: string; image?: string };
+  | { kind: 'video'; seconds: number; endSeconds?: number; frame?: number; cue?: string; image?: string };
 
 export interface ReviewAnnotation {
   id: string;
@@ -26,6 +26,7 @@ export function isReviewAnnotation(value: unknown): value is ReviewAnnotation {
       && (anchor.endLine === undefined || (anchor.startLine !== undefined && anchor.endLine >= anchor.startLine));
   }
   return anchor.kind === 'video' && Number.isFinite(anchor.seconds) && anchor.seconds >= 0
+    && (anchor.endSeconds === undefined || (Number.isFinite(anchor.endSeconds) && anchor.endSeconds > anchor.seconds))
     && (anchor.frame === undefined || (Number.isSafeInteger(anchor.frame) && anchor.frame >= 0))
     && (anchor.cue === undefined || (typeof anchor.cue === 'string' && anchor.cue.length <= MAX_ANNOTATION_QUOTE))
     && (anchor.image === undefined || (typeof anchor.image === 'string' && annotationImagePattern.test(anchor.image)));

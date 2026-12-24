@@ -2,7 +2,7 @@ import { clipboard, dialog, ipcMain, type BrowserWindow } from 'electron';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import { isRichMarkdownTheme, MAX_RICH_MARKDOWN_BYTES, renderRichMarkdown, type RichExportOptions, type RichMarkdownTheme } from '../shared/richCopy';
+import { isRichMarkdownTheme, MAX_RICH_MARKDOWN_BYTES, renderRichMarkdown, type RichExportOptions } from '../shared/richCopy';
 import { isPathInside } from './fs-utils';
 import { t } from './i18n';
 
@@ -19,10 +19,11 @@ const IMAGE_MIMES: Record<string, string> = {
 
 const valid = (input: unknown): input is string => typeof input === 'string' && !!input.trim() && Buffer.byteLength(input) <= MAX_RICH_MARKDOWN_BYTES;
 
-function parseExportOptions(raw: unknown): { theme?: RichMarkdownTheme; cwd?: string; filePath?: string } {
+function parseExportOptions(raw: unknown): RichExportOptions {
   if (!raw || typeof raw !== 'object') return {};
-  const { theme, cwd, filePath } = raw as RichExportOptions;
+  const { theme, cwd, filePath, style } = raw as RichExportOptions;
   return {
+    style,
     ...(isRichMarkdownTheme(theme) ? { theme } : {}),
     ...(typeof cwd === 'string' && path.isAbsolute(cwd) ? { cwd } : {}),
     ...(typeof filePath === 'string' && filePath.trim() ? { filePath: filePath.trim() } : {}),
@@ -101,11 +102,16 @@ export function renderRichExport(source: string, rawOptions?: unknown): { html: 
   const opts = parseExportOptions(rawOptions);
   return renderRichMarkdown(source, {
     theme: opts.theme,
+    style: opts.style,
     resolveImage: buildLocalImageResolver(opts.cwd, opts.filePath),
   });
 }
 
 export function setupWritingExport(getWindow: () => BrowserWindow | null): void {
+  ipcMain.handle('writing:phone', (_event, source: unknown, options?: unknown) => {
+    if (!valid(source)) return null;
+    try { return renderRichExport(source, options).document; } catch { return null; }
+  });
   ipcMain.handle('writing:copy-rich', (_event, source: unknown, options?: unknown) => {
     if (!valid(source)) return false;
     try {

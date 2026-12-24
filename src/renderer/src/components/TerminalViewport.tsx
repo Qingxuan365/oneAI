@@ -110,7 +110,7 @@ interface TerminalViewportProps {
  * 只给最近显示过的终端保留 WebGL，当前终端一定有；更早的隐藏终端释放后退回 DOM 渲染，切回来时再挂上。
  */
 // 终端字体；设置页的字号预览也用它，保证预览与终端一致
-export const TERMINAL_FONT_FAMILY = 'Consolas, "Cascadia Code", "Fira Code", monospace';
+export const TERMINAL_FONT_FAMILY = '"Cascadia Mono", Consolas, Menlo, "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", monospace';
 const MAX_WEBGL_TERMINALS = 4;
 // 开启平滑滚动时的缓动时长；再长会让翻页有拖尾感
 const SMOOTH_SCROLL_MS = 120;

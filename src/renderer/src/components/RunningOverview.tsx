@@ -144,7 +144,7 @@ export const RunningOverview: React.FC<RunningOverviewProps> = ({
           <p className="text-ui">{t('当前没有运行中的终端')}</p>
         </div>
       ) : (
-        <div data-running-grid className="grid min-h-0 flex-1 auto-rows-[17.5rem] grid-cols-2 content-start gap-4 overflow-y-auto px-6 pb-6 pt-1">
+        <div data-running-grid className="grid min-h-0 flex-1 auto-rows-[26rem] grid-cols-2 content-start gap-4 overflow-y-auto px-6 pb-6 pt-1">
           {tasks.map((task) => (
             <RunningCard
               key={task.id}

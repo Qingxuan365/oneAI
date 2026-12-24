@@ -32,6 +32,8 @@
  */
 :root {
   color-scheme: dark;
+  --font-ui: "Microsoft YaHei", "Microsoft YaHei UI", "PingFang SC", "Noto Sans CJK SC", system-ui, sans-serif;
+  --font-code: "Cascadia Mono", Consolas, Menlo, "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", monospace;
   --color-canvas: 22 22 24;
   --color-surface: 28 28 31;
   --color-panel: 34 34 38;
@@ -585,7 +587,7 @@ html, body, #root {
   background-color: rgb(var(--color-canvas));
   color: rgb(var(--color-fg));
   accent-color: rgb(var(--color-accent));
-  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Segoe UI", "Microsoft YaHei UI", sans-serif;
+  font-family: var(--font-ui);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   user-select: none;
@@ -2094,9 +2096,6 @@ input[type='range'].seek-input:disabled { cursor: not-allowed; }
 .home-header[data-home-paused='true'] .home-emblem-orbit,
 .home-header[data-home-paused='true'] .home-emblem-glow { animation-play-state: paused; }
 
-.home-title, .home-section-label, .sidebar-brand-name, .sidebar-section-head {
-  font-family: Georgia, "Noto Serif CJK SC", "Songti SC", SimSun, serif;
-}
 .home-title {
   font-size: 1.65rem;
   font-weight: 600;
@@ -2125,7 +2124,6 @@ input[type='range'].seek-input:disabled { cursor: not-allowed; }
   border-color: transparent;
   background: rgb(var(--color-violet) / 0.1);
   color: rgb(var(--color-violet));
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 .home-chip-branch svg { color: currentColor; opacity: 0.8; }
 .home-chip-action {
@@ -2243,7 +2241,6 @@ input[type='range'].seek-input:disabled { cursor: not-allowed; }
 }
 .home-command {
   margin-top: 0.1rem;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 0.6875rem;
   color: rgb(var(--color-fg-faint));
 }
@@ -2293,7 +2290,6 @@ input[type='range'].seek-input:disabled { cursor: not-allowed; }
   border-bottom-width: 2px;
   background: rgb(var(--color-muted) / 0.7);
   padding: 0.05rem 0.4rem;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 0.6875rem;
   color: rgb(var(--color-fg-subtle));
 }
@@ -2376,7 +2372,6 @@ input[type='range'].seek-input:disabled { cursor: not-allowed; }
   border: 1px solid rgb(var(--color-line) / 0.9);
   background: rgb(var(--color-canvas) / 0.5);
   padding: 0.4rem 0.6rem;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 0.6875rem;
   line-height: 1.5;
   color: rgb(var(--color-fg-subtle));
@@ -2698,7 +2693,6 @@ input[type='range'].seek-input:disabled { cursor: not-allowed; }
   box-shadow: 0 0 12px -6px rgb(var(--color-accent) / 0.8);
 }
 .history-pill-count {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 0.625rem;
   font-variant-numeric: tabular-nums;
   color: rgb(var(--color-fg-faint));
@@ -2759,7 +2753,6 @@ input[type='range'].seek-input:disabled { cursor: not-allowed; }
 .tree-git {
   flex-shrink: 0;
   min-width: 0.9rem;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 0.625rem;
   font-weight: 600;
   text-align: center;
@@ -2832,7 +2825,6 @@ input[type='range'].seek-input:disabled { cursor: not-allowed; }
   display: flex;
   flex-wrap: wrap;
   gap: 0.4rem;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 0.6875rem;
   font-variant-numeric: tabular-nums;
   color: rgb(var(--color-fg-muted));
@@ -2860,7 +2852,7 @@ input[type='range'].seek-input:disabled { cursor: not-allowed; }
   margin-left: auto;
   border-radius: 9999px;
   padding: 0.05rem 0.55rem;
-  font-family: system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+  font-family: var(--font-ui);
   color: rgb(var(--color-accent));
   background: rgb(var(--color-accent) / 0.1);
 }
@@ -2928,7 +2920,6 @@ input[type='range'].seek-input:disabled { cursor: not-allowed; }
 .subtitle-cue[aria-current='true'] { color: rgb(var(--color-fg)); background: rgb(var(--color-selected)); }
 .subtitle-cue-time {
   flex-shrink: 0;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 0.6875rem;
   font-variant-numeric: tabular-nums;
   color: rgb(var(--color-fg-faint));
@@ -3323,7 +3314,7 @@ input[type='range'].seek-input:disabled { cursor: not-allowed; }
 .typography-issue-line { flex-shrink: 0; width: 4.5rem; font-variant-numeric: tabular-nums; color: rgb(var(--color-fg-faint)); }
 .typography-issue-rule { flex-shrink: 0; width: 6rem; }
 .typography-issue-change { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.typography-issue-change code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: rgb(var(--color-fg)); }
+.typography-issue-change code { font-family: var(--font-code); color: rgb(var(--color-fg)); }
 
 /* ---------------------------------------------------------------
  * 侧栏迷你音乐播放器：HUD 面板（顶部能量线、角标、频谱核心、发光播放键）
@@ -3381,7 +3372,6 @@ input[type='range'].seek-input:disabled { cursor: not-allowed; }
   align-items: center;
   gap: 0.3rem;
   margin-top: 1px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 0.6rem;
   letter-spacing: 0.08em;
   font-variant-numeric: tabular-nums;
@@ -3451,7 +3441,6 @@ input[type='range'].seek-input:disabled { cursor: not-allowed; }
   flex-wrap: wrap;
   align-items: center;
   gap: 0.4rem;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 0.6875rem;
   font-variant-numeric: tabular-nums;
   color: rgb(var(--color-fg-muted));
@@ -3506,7 +3495,6 @@ input[type='range'].seek-input:disabled { cursor: not-allowed; }
 .archive-preview-row:focus-visible { outline: 2px solid rgb(var(--color-accent) / 0.6); outline-offset: -2px; }
 .archive-preview-size {
   flex-shrink: 0;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 0.66rem;
   font-variant-numeric: tabular-nums;
   color: rgb(var(--color-fg-faint));
@@ -3534,6 +3522,51 @@ input[type='range'].seek-input:disabled { cursor: not-allowed; }
 :root[data-screenshot-long] [data-ambient-layer] { visibility: hidden; }
 
 /* ---------- 文件预览：Markdown、PDF、表格、PPT ---------- */
+header:not(.md-preview-header) > .md-preview-actions {
+  margin-left: auto;
+  max-width: 100%;
+}
+.md-preview-header {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  container: md-header / inline-size;
+}
+.md-preview-header > :first-child { min-width: 0; }
+.md-preview-actions > .icon-btn { width: 2.125rem; height: 2.125rem; }
+.md-preview-actions > .icon-btn > svg { width: 1.125rem; height: 1.125rem; }
+.tree-scope[data-view-mode-toggle] { border-radius: 9px; }
+[data-view-mode-toggle] .tree-scope-option {
+  min-width: 4rem;
+  height: 2rem;
+  padding: 0 .875rem;
+  border-radius: 6px;
+  font-size: .8125rem;
+  font-weight: 500;
+}
+.md-preview-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: .25rem .375rem;
+}
+@container md-header (max-width: 620px) {
+  .md-preview-actions { grid-column: 1 / -1; }
+}
+@container md-header (max-width: 320px) {
+  .md-preview-header .md-preview-actions { column-gap: 3px; }
+  .md-preview-actions > span { font-size: .6875rem; }
+  .md-preview-actions .preview-file-size {
+    position: absolute;
+    top: .875rem;
+    right: .625rem;
+    max-width: calc(50% - 5.5rem);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
 .markdown-preview-frame,
 .pdf-preview-frame {
   display: block;
@@ -3837,7 +3870,7 @@ input[type='range'].seek-input:disabled { cursor: not-allowed; }
   container-type: inline-size;
   background: #fff;
   color: #000;
-  font-family: "Microsoft YaHei", "PingFang SC", sans-serif;
+  font-family: var(--font-ui);
   line-height: 1.2;
   user-select: text;
 }

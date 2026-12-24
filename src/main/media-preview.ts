@@ -1,4 +1,4 @@
-import { protocol } from 'electron';
+import { ipcMain, protocol } from 'electron';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -61,7 +61,22 @@ export function registerMediaPreviewScheme() {
   }]);
 }
 
+export async function readWaveformSource(url: string): Promise<Uint8Array | null> {
+  const grant = resolveMediaGrant(url);
+  if (!grant?.mime.startsWith('video/')) return null;
+  try {
+    const handle = await fs.promises.open(grant.path, 'r');
+    try {
+      const stat = await handle.stat();
+      if (!stat.isFile() || !stat.size || stat.size > 32 * 1024 * 1024) return null;
+      const bytes = Buffer.alloc(stat.size);
+      return (await handle.read(bytes, 0, bytes.length, 0)).bytesRead === bytes.length ? bytes : null;
+    } finally { await handle.close(); }
+  } catch { return null; }
+}
+
 export function setupMediaPreview() {
+  ipcMain.handle('media:waveform-source', (_event, url: string) => readWaveformSource(url));
   protocol.handle(MEDIA_PREVIEW_SCHEME, async (request) => {
     const grant = resolveMediaGrant(request.url);
     if (!grant) return new Response(null, { status: 403 });

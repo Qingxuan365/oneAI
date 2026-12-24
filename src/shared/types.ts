@@ -759,3 +759,18 @@ export const THEME_IDS = [
 ] as const;
 
 export type ThemeId = (typeof THEME_IDS)[number];
+export interface GitBrowseQuery {
+  kind: 'log' | 'files' | 'diff'
+  branch?: string
+  skip?: number
+  hash?: string
+  file?: string
+  full?: boolean
+}
+export interface GitBrowseResult {
+  root?: string
+  commits?: { hash: string; title: string; date: string; parents: string[]; refs: string }[]
+  files?: { path: string; code: string; plus?: string; minus?: string }[]
+  diff?: string
+  error?: string
+}

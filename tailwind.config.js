@@ -8,6 +8,10 @@ export default {
     "./src/renderer/**/*.{js,ts,jsx,tsx}",
   ],
   theme: {
+    fontFamily: {
+      sans: ['var(--font-ui)'],
+      mono: ['var(--font-code)'],
+    },
     extend: {
       colors: {
         canvas: token('canvas'),       // 终端区与输入框底色

@@ -1,8 +1,10 @@
+import { highlightPreview, type PreviewToken } from '../previewHighlight';
 import { t } from '../i18n';
 
 interface DiffCell {
   number: number;
   text: string;
+  tokens?: PreviewToken[];
   changed?: boolean;
 }
 
@@ -66,23 +68,32 @@ function SplitCell({ cell, before }: { cell?: DiffCell; before?: boolean }) {
   return (
     <div className={`flex min-w-0 items-start gap-2 px-2 ${color} ${before ? 'border-r border-line' : ''}`}>
       <span className="min-w-[4ch] shrink-0 select-none text-right tabular-nums text-fg-subtle">{cell?.number}</span>
-      <span className="min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere]">{cell?.text || ' '}</span>
+      <span className="min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere]">{cell?.tokens?.length ? cell.tokens.map((token,i) => <span key={i} className={token.className}>{token.text}</span>) : cell?.text || ' '}</span>
     </div>
   );
 }
 
-export function GitSplitDiff({ lines }: { lines: string[] }) {
+export function GitSplitDiff({ lines, file }: { lines: string[]; file?: string }) {
+  const rows = splitRows(lines);
+  if (file) {
+    for (const side of [0, 1]) {
+      const cells = rows.flatMap(row => typeof row === 'string' || !row[side] ? [] : [row[side]!]);
+      const tokens = highlightPreview(cells.map(cell => cell.text.replace(/\n/g, ' ')).join('\n'), file);
+      cells.forEach((cell,i) => { if (!cell.text.includes('\n')) cell.tokens = tokens?.[i]; });
+    }
+  }
   return (
     <div className="grid grid-cols-2 font-mono text-xs leading-5" data-git-change-diff>
       <div className="sticky top-0 border-b border-r border-line bg-surface px-3 py-1 font-sans text-fg">{t('修改前')}</div>
       <div className="sticky top-0 border-b border-line bg-surface px-3 py-1 font-sans text-fg">{t('修改后')}</div>
-      {splitRows(lines).map((row, index) => (
+      {rows.map((row, index) => (
         typeof row === 'string' ? (
           <div key={index} className={`col-span-2 whitespace-pre-wrap px-3 [overflow-wrap:anywhere] ${row.startsWith('@@') ? 'bg-accent/10 text-accent' : 'text-fg-subtle'}`}>
             {row || ' '}
           </div>
         ) : (
-          <div key={index} className="col-span-2 grid grid-cols-2">
+          <div key={index} className="col-span-2 grid grid-cols-2" data-quote={file ? row.map((cell,side) =>
+            cell ? (side ? '+' : '-') + cell.number + ' ' + cell.text : '').filter(Boolean).join('\n') : undefined}>
             <SplitCell cell={row[0]} before />
             <SplitCell cell={row[1]} />
           </div>

@@ -8,13 +8,33 @@ export function isRichMarkdownTheme(value: unknown): value is RichMarkdownTheme 
   return typeof value === 'string' && (RICH_MARKDOWN_THEMES as readonly string[]).includes(value);
 }
 
+export interface ArticleStyle {
+  size: number;
+  leading: number;
+  gap: number;
+  spacing: number;
+  accent: string;
+  font: 'sans-serif' | 'serif';
+}
+
+export function articleStyle(value: unknown): ArticleStyle | undefined {
+  if (!value || typeof value !== 'object') return;
+  const { size, leading, gap, spacing, accent, font } = value as ArticleStyle;
+  if (![size, leading, gap, spacing].every(Number.isFinite) || size < 12 || size > 24 ||
+      leading < 1.2 || leading > 2.5 || gap < 0 || gap > 40 || spacing < 0 || spacing > 4 ||
+      typeof accent !== 'string' || !/^#[0-9a-f]{6}$/i.test(accent) || (font !== 'serif' && font !== 'sans-serif')) return;
+  return { size, leading, gap, spacing, accent, font };
+}
+
 export interface RichMarkdownOptions {
+  style?: ArticleStyle;
   theme?: RichMarkdownTheme;
   /** 将非 http(s) 的相对图片地址解析为安全内联 Data URL（仅接受 data:image/(png|jpeg|gif|webp);base64,...） */
   resolveImage?: (href: string) => string | null;
 }
 
 export interface RichExportOptions {
+  style?: ArticleStyle;
   theme?: RichMarkdownTheme;
   cwd?: string;
   filePath?: string;
@@ -109,7 +129,15 @@ export function countUnverifiedSources(markdown: string): number {
 
 export function renderRichMarkdown(markdown: string, options?: RichMarkdownOptions): { html: string; document: string } {
   const theme = isRichMarkdownTheme(options?.theme) ? options.theme : 'default';
-  const palette = THEME_PALETTES[theme];
+  const base = THEME_PALETTES[theme];
+  const style = articleStyle(options?.style);
+  const palette = style ? {
+    ...base,
+    wrapper: base.wrapper + `;font:${style.size}px/${style.leading} ${style.font};letter-spacing:${style.spacing}px`,
+    paragraph: `margin:0 0 ${style.gap}px;line-height:${style.leading};font-size:${style.size}px;letter-spacing:${style.spacing}px`,
+    headingColor: style.accent,
+    quote: base.quote + ';border-left:3px solid ' + style.accent,
+  } : base;
   const renderer = new Renderer();
   renderer.html = ({ text }) => escape(text);
   renderer.heading = function ({ depth, tokens }) {

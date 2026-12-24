@@ -5,6 +5,7 @@ import { canSubmitReviewPrompt, type ReviewDeliveryResult, type ReviewWaitReason
 
 const WAIT_LIMIT_MS = 10 * 60_000;
 const MAX_BATCHES = 24;
+const STORAGE_KEY = 'oneai_review_batches_v1';
 
 export interface ReviewRequest {
   targetId: string;
@@ -40,15 +41,42 @@ function parseDefaults(raw: string | null): Record<string, string> {
   } catch { return {}; }
 }
 
+export function restoreBatches(raw: string | null): ReviewBatch[] {
+  const rows = JSON.parse(raw ?? '[]');
+  if (!Array.isArray(rows) || rows.length > MAX_BATCHES) throw new Error('Invalid queue');
+  return rows.map(row => {
+    if (!row || ![row.id, row.cwd, row.file, row.targetId, row.targetName, row.prompt].every(s => typeof s === 'string' && s)
+      || !['video', 'text'].includes(row.kind) || !canSubmitReviewPrompt(row.prompt)) throw new Error('Invalid batch');
+    const state = row.state === 'queued' ? 'expired' : row.state === 'sending' ? 'interrupted'
+      : ['verify', 'approved', 'changed', 'interrupted', 'expired', 'snapshot', 'manual'].includes(row.state) ? row.state : 'changed';
+    return { id: row.id, cwd: row.cwd, file: row.file, targetId: row.targetId, targetName: row.targetName, prompt: row.prompt,
+      kind: row.kind, state, generation: '', sourceStamp: '', expiresAt: 0 };
+  });
+}
+
 export function useReviewDelivery(deps: DeliveryDependencies) {
   const [defaults, setDefaults] = usePersistentState('oneai_review_targets', parseDefaults, JSON.stringify);
-  const [batches, setBatches] = useState<ReviewBatch[]>([]);
-  const current = useRef<ReviewBatch[]>([]);
+  const [initial] = useState(() => {
+    try { return restoreBatches(localStorage.getItem(STORAGE_KEY)); } catch { return null; }
+  });
+  const [storageError, setStorageError] = useState(initial === null);
+  const [batches, setBatches] = useState<ReviewBatch[]>(initial ?? []);
+  const current = useRef(batches);
   const latest = useRef(deps);
   latest.current = deps;
   const mounted = useRef(true);
 
-  const update = (next: ReviewBatch[]) => { current.current = next; if (mounted.current) setBatches(next); };
+  const update = (next: ReviewBatch[]) => {
+    current.current = next;
+    if (!mounted.current) return;
+    setBatches(next);
+    if (initial === null) return;
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(next.map(({ id, cwd, file, targetId, targetName, kind, prompt, state }) =>
+        ({ id, cwd, file, targetId, targetName, kind, prompt, state }))));
+      setStorageError(false);
+    } catch { setStorageError(true); }
+  };
   const patch = (id: string, changes: Partial<ReviewBatch>) => {
     update(current.current.map((item) => item.id === id ? { ...item, ...changes } : item));
   };
@@ -108,7 +136,7 @@ export function useReviewDelivery(deps: DeliveryDependencies) {
   }, []);
 
   return {
-    batches, defaults, enqueue,
+    batches, defaults, enqueue, storageError,
     takeManual: (id: string) => {
       if (!current.current.some((item) => item.id === id && item.state === 'queued')) return false;
       patch(id, { state: 'manual', reason: undefined, prepare: undefined });

@@ -7,6 +7,8 @@ import { execFile } from './exec-worker';
 import { isPathInside, readSlice, resolveProjectFile } from './fs-utils';
 import { projectCacheDir, writeProjectCache } from './project-cache';
 import { MAX_COMPARISON_BYTES, type WritingBaseline } from '../shared/writingCompare';
+import type { WritingHistory, WritingRevision, WritingUpdate } from '../shared/writingCompare';
+import { MAX_PREVIEW_EDIT_BYTES } from '../shared/types';
 
 const runGit = promisify(execFile);
 const cacheLimit = 2 * MAX_COMPARISON_BYTES;
@@ -73,7 +75,62 @@ export async function readWritingBaseline(cwd: string, candidate: unknown, gitOn
   return (!gitOnly && await readSnapshot(cwd, file)) || readGitBaseline(cwd, file);
 }
 
+const historyLimit = 16 * 1024 * 1024;
+const historyLocks = new Set<string>();
+function validRevision(row: WritingRevision): boolean {
+  return !!row && typeof row.name === 'string' && row.name.length <= 80 && Number.isSafeInteger(row.savedAt)
+    && typeof row.text === 'string' && Buffer.byteLength(row.text) <= MAX_PREVIEW_EDIT_BYTES && !row.text.includes('\0');
+}
+
+async function readHistory(file: string): Promise<WritingHistory> {
+  try {
+    const stat = await fs.lstat(file);
+    if (!stat.isFile() || stat.size > historyLimit) throw new Error('Invalid history');
+    const data: WritingHistory = JSON.parse(await readSlice(file, 'head', historyLimit + 1));
+    if (!Number.isSafeInteger(data.revision) || !Array.isArray(data.versions) || data.versions.length > 40 ||
+        !data.versions.every(validRevision) || (data.recovery !== undefined && !validRevision(data.recovery))) throw new Error('Invalid history');
+    return data;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { revision: 0, versions: [] };
+    throw error;
+  }
+}
+
+export async function writingHistory(cwd: string, candidate: string, update?: WritingUpdate): Promise<WritingHistory | null> {
+  try {
+    const source = await resolveMarkdown(cwd, candidate);
+    if (!source) return null;
+    let file: string;
+    try { file = (await snapshotFile(cwd, source, !!update)) + '.history'; }
+    catch (error) {
+      if (!update && (error as NodeJS.ErrnoException).code === 'ENOENT') return { revision: 0, versions: [] };
+      throw error;
+    }
+    if (!update) return await readHistory(file);
+    if (historyLocks.has(file)) return null;
+    historyLocks.add(file);
+    try {
+      const data = await readHistory(file);
+      if (data.revision !== update.revision) return null;
+      if (update.type === 'clear') delete data.recovery;
+      else {
+        const row = { savedAt: Date.now(), text: update.text, name: update.type === 'snapshot' ? update.name.trim() : '' };
+        if (!validRevision(row)) return null;
+        if (update.type === 'draft') data.recovery = row;
+        else if (update.type === 'snapshot' && row.name && data.versions.length < 40) data.versions.unshift(row);
+        else return null;
+      }
+      data.revision++;
+      const json = JSON.stringify(data);
+      if (Buffer.byteLength(json) > historyLimit) return null;
+      await writeProjectCache(file, json);
+      return data;
+    } finally { historyLocks.delete(file); }
+  } catch { return null; }
+}
+
 export function setupWritingCompare(): void {
+  ipcMain.handle('writing:history', (_event, cwd, file, update) => writingHistory(cwd, file, update));
   ipcMain.handle('writing:save-snapshot', (_event, cwd, file, text) => saveWritingSnapshot(cwd, file, text));
   ipcMain.handle('writing:baseline', (_event, cwd, file, gitOnly) => readWritingBaseline(cwd, file, gitOnly === true));
 }

@@ -120,7 +120,7 @@ function Versions({
         }
         if (action === 'seek' || action === 'play' || action === 'pause') {
           const targetTime = clampMediaTime(peer, source.currentTime);
-          if (Math.abs(peer.currentTime - targetTime) > 0.04) {
+          if (Math.abs(peer.currentTime - targetTime) > (action === 'seek' || source.paused ? 0.0005 : 0.04)) {
             peer.currentTime = targetTime;
           }
         }

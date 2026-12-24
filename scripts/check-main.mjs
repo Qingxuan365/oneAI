@@ -77,6 +77,53 @@ try {
       loader: 'ts',
       contents: `
         import test from 'node:test';
+        import {
+          extractTemplateVariables,
+          MAX_BATCH_TEMPLATE_ROWS,
+          parseBatchTemplateRows,
+          renderBatchTemplates,
+          renderTemplate,
+        } from './src/renderer/src/creativeTemplates';
+        test('creative templates parse single and multi-variable batch rows with validation', () => {
+          assert.deepEqual(extractTemplateVariables('给{{主题}}拟提纲，面向{{受众}}，围绕{{主题}}'), ['主题', '受众']);
+          assert.equal(renderTemplate('给{{主题}}拟提纲，围绕{{主题}}', { 主题: '读书' }), '给读书拟提纲，围绕读书');
+          assert.deepEqual(parseBatchTemplateRows('  \\n \\n', ['主题']), { ok: false, entries: [], errorKind: 'empty' });
+          assert.deepEqual(parseBatchTemplateRows('读书 | 笔记\\n\\n写作', ['主题']), {
+            ok: true,
+            entries: [{ 主题: '读书 | 笔记' }, { 主题: '写作' }],
+          });
+          assert.deepEqual(parseBatchTemplateRows('读书 | 新手\\n写作\\t自媒体', ['主题', '受众']), {
+            ok: true,
+            entries: [{ 主题: '读书', 受众: '新手' }, { 主题: '写作', 受众: '自媒体' }],
+          });
+          assert.deepEqual(parseBatchTemplateRows('读书 | 新手\\n\\n缺少第二列', ['主题', '受众']), {
+            ok: false,
+            entries: [],
+            errorKind: 'invalidRow',
+            line: 3,
+            expected: 2,
+          });
+          assert.deepEqual(parseBatchTemplateRows('读书 | ', ['主题', '受众']), {
+            ok: false,
+            entries: [],
+            errorKind: 'invalidRow',
+            line: 1,
+            expected: 2,
+          });
+          const overLimit = Array.from({ length: MAX_BATCH_TEMPLATE_ROWS + 1 }, (_, i) => '主题' + i).join('\\n');
+          assert.deepEqual(parseBatchTemplateRows(overLimit, ['主题']), {
+            ok: false,
+            entries: [],
+            errorKind: 'limit',
+            count: MAX_BATCH_TEMPLATE_ROWS + 1,
+            max: MAX_BATCH_TEMPLATE_ROWS,
+          });
+          assert.equal(renderBatchTemplates('写{{主题}}', [{ 主题: '读书' }]), '写读书');
+          assert.equal(
+            renderBatchTemplates('给{{受众}}写{{主题}}', [{ 主题: '读书', 受众: '新手' }, { 主题: '写作', 受众: '作者' }]),
+            '[1/2]\\n给新手写读书\\n\\n---\\n\\n[2/2]\\n给作者写写作',
+          );
+        });
         import { learningDate, learningTrend, parseLearningData, validLearningRecord } from './src/renderer/src/learningStats';
         test('learning statistics validate records, preserve dates and aggregate zero-filled trends', () => {
           const record = { id: 'one', date: '2026-03-01', content: 'TypeScript', minutes: 30 };
@@ -170,6 +217,7 @@ try {
         import { applySubtitleTextEdits, extractEditableSubtitles, mapSubtitleText } from './src/shared/subtitleEdits';
         import { countUnverifiedSources, renderRichMarkdown } from './src/shared/richCopy';
         import { renderRichExport } from './src/main/writing-export';
+        import { readWaveformSource } from './src/main/media-preview';
         import { diffWriting } from './src/renderer/src/textDiff';
         import { loadAnnotations, readReviewSourceStamp, saveAnnotations } from './src/main/annotation-files';
         import { canSubmitReviewPrompt, reviewWaitReason, supportsReviewAutoSubmit } from './src/renderer/src/reviewDelivery';
@@ -179,6 +227,8 @@ try {
         import { MOTION_IDLE_MS, msUntilIdle, shouldPauseMotion } from './src/renderer/src/motionPause';
         import { ensureFolder, normalizeState as normalizeFolderState, reorderFolders, setFolderWorkflow, suggestProjectParentDir, togglePinFolder } from './src/renderer/src/workspaceState';
         import { hasGitMarker, listLocalGitBranches, readGitBranch, switchLocalGitBranch } from './src/main/git-branch';
+        import { gitGraph } from './src/renderer/src/gitGraph';
+        import { browseGit } from './src/main/git-browse';
         import { commitGitChanges, parseGitDiffNumstat, parseGitStatusPorcelain, readGitChangeDiff, readGitStatus } from './src/main/git-commit';
         import { listGitConflicts, readGitConflictDiff } from './src/main/git-conflicts';
         import { setBoundedMap } from './src/main/fs-utils';
@@ -1047,6 +1097,14 @@ try {
           assert.equal(audioPreview.mime, 'audio/wav');
           assert.equal((await readPreview(cwd, 'voice.wav')).url, audioPreview.url, 'the same file reuses its grant');
           const grant = resolveMediaGrant(videoPreview.url);
+          assert.deepEqual(await readWaveformSource(videoPreview.url), clip);
+          assert.equal(await readWaveformSource(audioPreview.url), null);
+          assert.equal(await readWaveformSource('oneai-media://file/unknown'), null);
+          await fsp.writeFile(path.join(cwd, 'large.mp4'), clip.subarray(0, 512));
+          await fsp.truncate(path.join(cwd, 'large.mp4'), 32 * 1024 * 1024 + 1);
+          const largePreview = await readPreview(cwd, 'large.mp4');
+          assert.equal(largePreview.kind, 'video');
+          assert.equal(await readWaveformSource(largePreview.url), null);
           assert.equal(grant.path, await fsp.realpath(path.join(cwd, 'clip.MP4')));
           assert.equal(resolveMediaGrant('oneai-media://file/00000000-0000-0000-0000-000000000000'), null);
           assert.equal(resolveMediaGrant('oneai-music://file/' + videoPreview.url.split('/').pop()), null);
@@ -2071,6 +2129,24 @@ try {
           );
           assert.ok(!parsed.entries.some((e) => e.path === 'ignored.log'));
 
+          const graphRoot = path.join(fixtureRoot, 'history-graph');
+          await fsp.mkdir(graphRoot);
+          const graphGit = (...args: string[]) => execFileSync('git', ['-C', graphRoot, '-c', 'user.name=Check', '-c', 'user.email=check@example.invalid', '-c', 'commit.gpgSign=false', ...args], { windowsHide:true, stdio:'pipe' });
+          graphGit('init', '-q', '-b', 'main');
+          graphGit('commit','--allow-empty','-m','base');
+          graphGit('switch','-c','feature');
+          graphGit('commit','--allow-empty','-m','feature');
+          graphGit('switch','main');
+          graphGit('commit','--allow-empty','-m','main');
+          graphGit('merge','--no-ff','feature','-m','merge');
+          const firstPage = await browseGit(graphRoot, {kind:'log', branch:'main'});
+          const secondPage = await browseGit(graphRoot, {kind:'log', branch:'main', skip:2});
+          const graph = gitGraph(firstPage.commits.slice(0,2));
+          assert.deepEqual(graph.rows[0].parents, [0,1]);
+          const rest = gitGraph(secondPage.commits, graph.lanes);
+          assert.ok(rest.rows.every(row => row.connected));
+          assert.equal(rest.rows[0].width, 2);
+          assert.deepEqual(rest.lanes, []);
           const repo = path.join(fixtureRoot, 'git-commit-flow');
           const subdir = path.join(repo, 'sub');
           await fsp.mkdir(subdir, { recursive: true });
@@ -2128,6 +2204,12 @@ try {
             assert.equal(midStatus.deletions, 1);
           }
           assert.deepEqual(parseGitDiffNumstat('12\\t3\\tsrc/a.ts\\n-\\t-\\timg.png\\n4\\t0\\tsrc/b.ts\\n'), { insertions: 16, deletions: 3 });
+          const history = await browseGit(subdir, { kind: 'log' });
+          const hash = history.commits[0].hash;
+          assert.ok((await browseGit(repo, { kind: 'files', hash })).files.some(f => f.path === 'first.txt' && f.plus === '1'));
+          assert.match((await browseGit(repo, { kind: 'diff', hash, file: 'first.txt', full: true })).diff, /hello initial/);
+          assert.ok((await browseGit(repo, { kind: 'diff', file: '../outside' })).error);
+          assert.ok((await browseGit(repo, { kind: 'files', hash: '--all' })).error);
           const modDiff = await readGitChangeDiff(subdir, 'first.txt');
           assert.equal(modDiff.ok, true);
           if (modDiff.ok) {
@@ -3632,6 +3714,13 @@ try {
         });
 
         test('rich Markdown export includes inline formatting and blocks active HTML and unsafe targets', () => {
+          const style = { size: 19, leading: 2, gap: 20, spacing: 1, font: 'serif', accent: '#184d75' };
+          const article = renderRichExport(['## Heading', '', '> Quote', '', 'Text'].join(String.fromCharCode(10)), { style });
+          assert.ok(article.html.includes('font-size:19px') && article.html.includes('border-left:3px solid #184d75'));
+          assert.ok(article.document.includes('letter-spacing:1px') && article.document.includes('margin:0 0 20px'));
+          for (const bad of [{ size: 500 }, { leading: Infinity }, { font: 'bad' }, { accent: 'red;display:none' }]) {
+            assert.equal(renderRichExport('Text', { style: { ...style, ...bad } }).html, renderRichExport('Text').html);
+          }
           const text = ['# Heading', '', '> quoted', '', '- first', '', '~~~js', 'a < b', '~~~', '',
             '[website](https://example.com/)', '![Photo](https://example.com/spot.png)', '![Local](./assets/hidden.png)',
             '[blocked](javascript:alert%281%29)', '<script>alert(1)</script>', '<img src=x onerror=alert(1)>'].join(String.fromCharCode(10));
@@ -3800,6 +3889,14 @@ try {
           assert.ok(!prompt?.singleLine.includes(String.fromCharCode(27)));
           assert.equal(buildAnnotationPrompt([{ ...first, note: '  ' }], 'story.md', cwd, 'Revise'), null);
           assert.equal(videoFrameAt(10.4, 30), 312);
+          await fsp.writeFile(path.join(cwd, 'scene.mp4'), '');
+          const range = { id, note: 'Trim', anchor: { kind: 'video' as const, seconds: 0.5, endSeconds: 1.5, frame: 15 } };
+          for (const endSeconds of [0, 0.5, NaN, Infinity]) {
+            assert.equal(await saveAnnotations(cwd, 'scene.mp4', [{ ...range, anchor: { ...range.anchor, endSeconds } }], []), false);
+          }
+          assert.equal(await saveAnnotations(cwd, 'scene.mp4', [range], []), true);
+          assert.deepEqual(await loadAnnotations(cwd, 'scene.mp4'), [range]);
+          assert.ok(buildAnnotationPrompt([range], 'scene.mp4', cwd, 'Revise')?.singleLine.includes('0.500 s -- 1.500 s'));
           assert.equal(videoFrameAt(2), undefined);
           assert.deepEqual(await loadAnnotations(cwd, 'story.md'), []);
           assert.equal(await saveAnnotations(cwd, 'story.md', [first], []), true);

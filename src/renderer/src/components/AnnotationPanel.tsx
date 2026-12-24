@@ -1,10 +1,10 @@
 import { useEffect, useState, type ReactNode, type RefObject } from 'react';
 import { ChevronDown, MessageSquarePlus, SendHorizontal, Trash2 } from 'lucide-react';
 import { MAX_ANNOTATIONS, MAX_ANNOTATION_NOTE, type AnnotationAnchor, type ReviewAnnotation } from '../../../shared/annotations';
-import { buildReviewPrompt, sortAnnotations } from '../annotations';
+import { annotationTime, buildReviewPrompt, sortAnnotations } from '../annotations';
 import { useAnnotations } from '../hooks/useAnnotations';
 import { t } from '../i18n';
-import { formatMediaTime, type TerminalPrompt } from '../previewSelection';
+import type { TerminalPrompt } from '../previewSelection';
 import type { ReviewRequest } from '../hooks/useReviewDelivery';
 import { ReviewApprovalDialog } from './ReviewApprovalDialog';
 
@@ -24,12 +24,13 @@ interface Props {
   createAnchor: () => AnnotationAnchor | null;
   onJump: (anchor: AnnotationAnchor) => void;
   controls?: ReactNode;
+  timeline?: (items: ReviewAnnotation[]) => ReactNode;
   capture?: () => Promise<string | null>;
   shortcutTarget?: RefObject<HTMLElement>;
   saveBaseline?: () => Promise<boolean>;
 }
 
-export function AnnotationPanel({ cwd, filePath, kind, targets, createAnchor, onJump, controls, capture, shortcutTarget, saveBaseline }: Props) {
+export function AnnotationPanel({ cwd, filePath, kind, targets, createAnchor, onJump, controls, capture, shortcutTarget, saveBaseline, timeline }: Props) {
   const store = useAnnotations(cwd, filePath);
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState<ReviewAnnotation | null>(null);
@@ -132,6 +133,7 @@ export function AnnotationPanel({ cwd, filePath, kind, targets, createAnchor, on
       </button>
       {controls}
     </div>
+    {timeline?.(items)}
     {open && <div className="max-h-64 space-y-2 overflow-auto px-3 pb-3">
       {capture && <label className="flex items-center gap-1.5 text-fg-muted">
         <input type="checkbox" checked={captureImage} onChange={(event) => setCaptureImage(event.target.checked)} />{t('打点时附上当前画面')}
@@ -139,7 +141,7 @@ export function AnnotationPanel({ cwd, filePath, kind, targets, createAnchor, on
       {items.map((item) => {
         const anchor = item.anchor;
         const position = anchor.kind === 'video'
-          ? [formatMediaTime(anchor.seconds), anchor.frame === undefined ? '' : t('第 {n} 帧', { n: anchor.frame })].filter(Boolean).join(' · ')
+          ? [annotationTime(anchor), anchor.frame === undefined ? '' : t('第 {n} 帧', { n: anchor.frame })].filter(Boolean).join(' · ')
           : anchor.startLine === undefined ? '' : t('第 {n} 行', { n: anchor.startLine });
         const quote = anchor.kind === 'text' ? anchor.quote : anchor.cue;
         return <article key={item.id} className="rounded-lg border border-line/70 px-2 py-1.5">

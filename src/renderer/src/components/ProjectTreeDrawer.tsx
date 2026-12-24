@@ -1,3 +1,5 @@
+import { CreativeTools } from './CreativeTools';
+import { GitBrowser } from './GitBrowser';
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ChevronDown, ChevronsDownUp, FolderOpen, FolderTree, GitBranch, GitCommitHorizontal, GitMerge, Maximize2, Minimize2, RefreshCw, Search, X } from 'lucide-react';
@@ -132,6 +134,27 @@ export const ProjectTreeDrawer: React.FC<ProjectTreeDrawerProps> = React.memo(({
   const git = useProjectGit({ isOpen, rootPath, gitBranch, onGitBranchChanged, refreshTree });
   const { gitBranches, gitSwitchError, switchingGitBranch, gitChangeCount, gitMarks, refreshGitChangeCount, handleSwitchGitBranch } = git;
   const { feedback, copyText, copyFile, handleInsert, statusText, statusOk, statusErr } = useTreeFeedback(rootPath, onInsertPath);
+  const [gitView, setGitView] = useState(false);
+  const workflow = workflowOf?.(rootPath);
+  const creative = maximized && (workflow === 'video' || workflow === 'writing');
+  const [collection, setCollection] = useState('');
+  const [focusPreview, setFocusPreview] = useState(false);
+  const focused = creative && editorPath && focusPreview;
+  useEffect(() => {
+    setCollection('');
+    setFocusPreview(false);
+  }, [rootPath, workflow, isOpen]);
+  useEffect(() => { if (!editorPath) setFocusPreview(false); }, [editorPath]);
+  const shortcuts = workflow === 'video'
+    ? [['script.md', t('分镜稿')], ['edit-brief.md', t('剪辑简报')], ['assets', t('创作素材')], ['out', t('输出目录')]]
+    : [['ideas.md', t('选题本')], ['drafts', t('草稿箱')], ['final', t('定稿目录')], ['assets', t('创作素材')]];
+  const links = shortcuts.flatMap(([name, label]) => {
+    const entry = rootState?.entries.find(item => item.name.toLowerCase() === name && item.isDir === !name.endsWith('.md'));
+    return entry ? [{ entry, label }] : [];
+  });
+  const selected = links.find(({ entry }) => entry.relPath === collection);
+  const listing = selected ? dirs.get(collection) : rootState;
+  useEffect(() => { setGitView(false); }, [rootPath, isOpen, externalPreview?.openedAt]);
   const treePane = useTreePaneResize();
   const { confirmOptions, askConfirm, resolveConfirm, notify } = useConfirmDialog();
   // 右键新建 / 重命名 / 删除：完成后刷新目录树，新建的文件直接打开；被改名或删除的文件若正在编辑，同步编辑面板
@@ -209,6 +232,7 @@ export const ProjectTreeDrawer: React.FC<ProjectTreeDrawerProps> = React.memo(({
 
   /** 在目录树中展开上级目录并滚动高亮指定路径 */
   const revealPathInTree = useCallback(async (targetCwd: string, targetPath: string) => {
+    setFocusPreview(false);
     if (!targetPath) return;
     const baseCwd = folderKey(targetCwd) === folderKey(rootPath) ? rootPath : targetCwd;
     const relPath = relativeToCwd(targetPath, baseCwd);
@@ -311,11 +335,42 @@ export const ProjectTreeDrawer: React.FC<ProjectTreeDrawerProps> = React.memo(({
   const slot = isOpen && maximized ? document.getElementById('workspace-file-slot') : null;
   const body = (
     <>
-      <div className="flex min-h-0 flex-1">
+      {creative && !(gitBranch && gitView) && (
+        <nav data-creative-workspace={workflow} aria-label={t('创作工作区')} className="flex shrink-0 flex-wrap items-center gap-1 border-b border-line bg-surface px-3 py-2 text-xs">
+          <strong className="mr-2 text-accent">{workflow === 'video' ? t('视频创作') : t('写作')}</strong>
+          {links.map(({ entry, label }) => (
+            <button key={entry.relPath} data-creative-link={entry.relPath} disabled={editorDirty}
+              title={editorDirty ? t('请先保存或放弃当前修改') : entry.fullPath}
+              aria-pressed={entry.isDir ? !editorPath && collection === entry.relPath : editorPath === entry.fullPath}
+              className="rounded-md px-2 py-1.5 hover:bg-selected aria-pressed:bg-selected aria-pressed:text-accent disabled:opacity-50"
+              onClick={() => {
+                setFocusPreview(false);
+                if (entry.isDir) {
+                  setCollection(entry.relPath);
+                  setEditorPath(null);
+                  setFilter('');
+                  void tree.expandTo(entry.relPath, true);
+                } else previewFile(rootPath, entry.fullPath);
+              }}>{label}</button>
+          ))}
+          <CreativeTools key={rootPath + workflow} cwd={rootPath} video={workflow === 'video'} send={onSendPrompt} />
+          {editorPath && <button data-creative-focus className="btn-secondary ml-auto" aria-pressed={focusPreview}
+            onClick={() => setFocusPreview(value => !value)}>{focused ? t('显示文件树') : t('专注预览')}</button>}
+        </nav>
+      )}
+      {maximized && gitBranch && window.electronAPI?.browseGit && (
+        <div className="flex shrink-0 items-center gap-1 border-b border-line bg-surface px-2 py-1 text-xs">
+          <button className={gitView ? 'btn-secondary' : 'btn-primary'} onClick={() => setGitView(false)}>{t('文件')}</button>
+          <button data-git-tab className={gitView ? 'btn-primary' : 'btn-secondary'} onClick={() => setGitView(true)}>Git {gitChangeCount?.root === rootPath ? gitChangeCount.count : ''}</button>
+        </div>
+      )}
+      {maximized && gitBranch && gitView && <GitBrowser key={rootPath} dir={rootPath} branches={branchOptions?.ok ? branchOptions.branches : []} send={onSendPrompt} refresh={() => refreshGitChangeCount(rootPath)} close={() => setGitView(false)} />}
+      <div className={maximized && gitBranch && gitView ? 'hidden' : 'flex min-h-0 flex-1'}>
       <div
         ref={maximized ? treePane.paneRef : undefined}
         data-tree-pane
         style={maximized ? ({
+          display: focused ? 'none' : undefined,
           width: treePane.width,
           '--tree-min-width': `${TREE_PANE_MIN_WIDTH}px`,
           '--preview-min-width': `${PREVIEW_PANE_MIN_WIDTH}px`,
@@ -582,7 +637,19 @@ export const ProjectTreeDrawer: React.FC<ProjectTreeDrawerProps> = React.memo(({
       )}
 
       </div>
-      {maximized && (editorPath ? <FilePreviewPanel embedded onSendPrompt={onSendPrompt} onRevealInTree={(cwd, path) => { void revealPathInTree(cwd, path); }} onActiveContentChange={onActiveContentChange} workflow={workflowOf?.(editorCwdRef.current)} reviewTargets={reviewTargetsFor?.(editorCwdRef.current)} minimap={minimap} previewBackgroundColor={previewBackgroundColor} language={language} cwd={editorCwdRef.current} filePath={editorPath} line={editorLine} openedAt={editorOpenedAt} onNavigate={(path, line) => { if (!editorDirty) { setEditorPath(path); setEditorLine(line); setEditorOpenedAt(Date.now()); } }} onFileSaved={() => { void refreshTree(rootPath); }} width={600} onResize={() => {}} onClose={() => { setEditorDirty(false); setEditorPath(null); }} onDirtyChange={setEditorDirty} /> : <div className="flex min-w-0 flex-1 items-center justify-center text-ui text-fg-faint">{t('选择文件以预览或编辑')}</div>)}
+      {maximized && (editorPath ? <FilePreviewPanel embedded onSendPrompt={onSendPrompt} onRevealInTree={(cwd, path) => { void revealPathInTree(cwd, path); }} onActiveContentChange={onActiveContentChange} workflow={workflowOf?.(editorCwdRef.current)} reviewTargets={reviewTargetsFor?.(editorCwdRef.current)} minimap={minimap} previewBackgroundColor={previewBackgroundColor} language={language} cwd={editorCwdRef.current} filePath={editorPath} line={editorLine} openedAt={editorOpenedAt} onNavigate={(path, line) => { if (!editorDirty) { setEditorPath(path); setEditorLine(line); setEditorOpenedAt(Date.now()); } }} onFileSaved={() => { void refreshTree(rootPath); }} width={600} onResize={() => {}} onClose={() => { setEditorDirty(false); setEditorPath(null); }} onDirtyChange={setEditorDirty} /> : creative ? (
+        <section data-creative-list className="min-w-0 flex-1 overflow-auto px-6 py-6">
+          <h2 className="mb-4 text-lg font-semibold">{selected?.label ?? (workflow === 'video' ? t('视频创作') : t('写作'))}</h2>
+          {listing?.error || (!listing || listing.loading ? t('读取中…') : !listing.entries.length ? t('此目录暂无文件') :
+            listing.entries.map(entry => (
+              <button key={entry.relPath} className="flex w-full items-center gap-3 border-b border-line/60 px-2 py-3 text-left text-ui hover:bg-selected"
+                onClick={() => entry.isDir ? void revealMatch(entry) : previewFile(rootPath, entry.fullPath)}>
+                {entry.isDir ? <FolderOpen size={16} className="shrink-0 text-accent" /> : <span className="w-4 shrink-0 text-center text-fg-faint">·</span>}
+                <span className="truncate">{entry.name}</span>
+              </button>
+            )))}
+        </section>
+      ) : <div className="flex min-w-0 flex-1 items-center justify-center text-ui text-fg-faint">{t('选择文件以预览或编辑')}</div>)}
       </div>
       {/* 右键菜单 */}
       {contextMenu && (

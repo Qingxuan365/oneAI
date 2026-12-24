@@ -10,6 +10,7 @@ import { MAX_SUBTITLE_EDIT_BYTES } from '../../../shared/subtitleEdits';
 import { AnnotationPanel, type ReviewTargets } from './AnnotationPanel';
 import { MAX_ANNOTATION_QUOTE, type AnnotationAnchor } from '../../../shared/annotations';
 import { videoFrameAt } from '../annotations';
+import { ReviewTimeline, type ReviewRange } from './ReviewTimeline';
 
 interface MediaPreviewProps {
   kind: 'video' | 'audio';
@@ -55,6 +56,8 @@ export const MediaPreview: React.FC<MediaPreviewProps> = ({ kind, url, name, siz
   const [sent, setSent] = useState<boolean | null>(null);
   const [detectedFps, setDetectedFps] = useState<number | null>(null);
   const [manualFps, setManualFps] = useState('');
+  const [range, setRange] = useState<ReviewRange>();
+  const rate = manualFps ? Number(manualFps) : detectedFps ?? undefined;
   const mediaRef = useRef<HTMLVideoElement & HTMLAudioElement>(null);
   const onMediaMountRef = useRef(onMediaMount);
   onMediaMountRef.current = onMediaMount;
@@ -114,10 +117,10 @@ export const MediaPreview: React.FC<MediaPreviewProps> = ({ kind, url, name, siz
     const video = mediaRef.current;
     if (!video || video.readyState < 2 || video.seeking) return null;
     video.pause();
-    const seconds = video.currentTime;
-    const rate = manualFps ? Number(manualFps) : detectedFps ?? undefined;
+    const seconds = range?.end ? range.start : video.currentTime;
     const end = Number.isFinite(video.duration) ? Math.max(0, video.duration - 0.0001) : seconds;
     return { kind: 'video', seconds, frame: videoFrameAt(Math.min(seconds, end), rate),
+      ...(range?.end ? { endSeconds: range.end } : {}),
       cue: cues?.[findCueIndex(cues, seconds)]?.text.slice(0, MAX_ANNOTATION_QUOTE) };
   };
   const capture = async () => {
@@ -209,7 +212,13 @@ export const MediaPreview: React.FC<MediaPreviewProps> = ({ kind, url, name, siz
         </div>
       )}
       {reviewEnabled && kind === 'video' && cwd && filePath && <AnnotationPanel kind="video" cwd={cwd} filePath={filePath} targets={reviewTargets}
-        createAnchor={reviewAnchor} onJump={(anchor) => { if (anchor.kind === 'video') { mediaRef.current?.pause(); seek(anchor.seconds); } }}
+        timeline={notes => meta.duration && Number.isFinite(meta.duration) && meta.duration > 0 ?
+          <ReviewTimeline key={url} video={mediaRef} url={url} duration={meta.duration} fps={rate}
+            cues={cues} notes={notes} range={range} change={setRange} /> : null}
+        createAnchor={reviewAnchor} onJump={(anchor) => { if (anchor.kind === 'video') {
+          setRange(anchor.endSeconds ? { start: anchor.seconds, end: anchor.endSeconds } : undefined);
+          mediaRef.current?.pause(); seek(anchor.seconds);
+        } }}
         capture={capture} shortcutTarget={mediaRef}
         controls={<label className="ml-auto flex items-center gap-1 text-fg-muted">
           <span>FPS</span><input type="number" min={1} max={1000} step="any" className="input w-20 px-1.5 py-1"

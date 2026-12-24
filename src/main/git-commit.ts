@@ -92,14 +92,14 @@ export function parseGitStatusPorcelain(stdout: string): { entries: GitStatusEnt
   return { entries, hasConflicts };
 }
 
-async function resolveRepoRoot(dir: string): Promise<string> {
+export async function resolveRepoRoot(dir: string): Promise<string> {
   const { stdout } = await runGitFile('git', ['-C', dir, 'rev-parse', '--show-toplevel'], GIT_READ_OPTS);
   const top = stdout.trim();
   if (!top) throw new Error(t('当前目录不是 Git 仓库'));
   return path.resolve(top);
 }
 
-async function repoHasHead(repoRoot: string): Promise<boolean> {
+export async function repoHasHead(repoRoot: string): Promise<boolean> {
   try {
     await runGitFile('git', ['-C', repoRoot, 'rev-parse', '--verify', '--quiet', 'HEAD'], GIT_READ_OPTS);
     return true;
@@ -268,7 +268,7 @@ async function readGitDiffLineStats(repoRoot: string, entries: GitStatusEntry[])
   return { insertions, deletions };
 }
 
-export async function readGitStatus(dir: unknown): Promise<GitStatusResult> {
+export async function readGitStatus(dir: unknown, forDiff = false): Promise<GitStatusResult> {
   if (typeof dir !== 'string' || !path.isAbsolute(dir)) {
     return { ok: false, error: t('无法读取 Git 状态') };
   }
@@ -279,8 +279,8 @@ export async function readGitStatus(dir: unknown): Promise<GitStatusResult> {
       readGitBranch(repoRoot),
     ]);
     const { entries, hasConflicts } = parseGitStatusPorcelain(stdout);
-    const { insertions, deletions } = await readGitDiffLineStats(repoRoot, entries);
-    const truncated = entries.length > MAX_STATUS_ENTRIES;
+    const { insertions, deletions } = forDiff ? { insertions: undefined, deletions: undefined } : await readGitDiffLineStats(repoRoot, entries);
+    const truncated = !forDiff && entries.length > MAX_STATUS_ENTRIES;
     return {
       ok: true,
       branch,
@@ -296,11 +296,11 @@ export async function readGitStatus(dir: unknown): Promise<GitStatusResult> {
   }
 }
 
-export async function readGitChangeDiff(dir: unknown, file: unknown): Promise<GitChangeDiffResult> {
+export async function readGitChangeDiff(dir: unknown, file: unknown, full = false): Promise<GitChangeDiffResult> {
   if (typeof dir !== 'string' || !path.isAbsolute(dir) || typeof file !== 'string' || !file) {
     return { ok: false, error: t('无法读取 Git 差异') };
   }
-  const status = await readGitStatus(dir);
+  const status = await readGitStatus(dir, true);
   if (!status.ok) return status;
   const entry = status.entries.find((item) => item.path === file);
   if (!entry) return { ok: false, error: t('该文件已不在变更列表中') };
@@ -316,7 +316,7 @@ export async function readGitChangeDiff(dir: unknown, file: unknown): Promise<Gi
     if (entry.status === 'conflicted') {
       const { stdout } = await runGitFile('git', [
         '-C', repoRoot, '-c', 'core.quotepath=false', '--no-pager', '--literal-pathspecs',
-        'diff', '--cc', '--no-ext-diff', '--no-textconv', '--no-color', '--', ...pathspecs,
+        'diff', '--cc', '--no-ext-diff', '--no-textconv', '--no-color', full ? '-U1000000' : '-U3', '--', ...pathspecs,
       ], GIT_READ_OPTS);
       return { ok: true, diff: stdout };
     }
@@ -325,7 +325,7 @@ export async function readGitChangeDiff(dir: unknown, file: unknown): Promise<Gi
     if (hasHead) {
       const { stdout } = await runGitFile('git', [
         '-C', repoRoot, '-c', 'core.quotepath=false', '--no-pager', '--literal-pathspecs',
-        'diff', 'HEAD', '--no-ext-diff', '--no-textconv', '--no-color', '--', ...pathspecs,
+        'diff', 'HEAD', '--no-ext-diff', '--no-textconv', '--no-color', full ? '-U1000000' : '-U3', '--', ...pathspecs,
       ], GIT_READ_OPTS);
       return { ok: true, diff: stdout };
     }
@@ -333,13 +333,13 @@ export async function readGitChangeDiff(dir: unknown, file: unknown): Promise<Gi
     // Initial commit (unborn HEAD): show staged diff and fall back to worktree file if needed
     const { stdout: cached } = await runGitFile('git', [
       '-C', repoRoot, '-c', 'core.quotepath=false', '--no-pager', '--literal-pathspecs',
-      'diff', '--cached', '--no-ext-diff', '--no-textconv', '--no-color', '--', ...pathspecs,
+      'diff', '--cached', '--no-ext-diff', '--no-textconv', '--no-color', full ? '-U1000000' : '-U3', '--', ...pathspecs,
     ], GIT_READ_OPTS);
     if (cached) {
       if (entry.worktreeStatus !== ' ') {
         const { stdout: unstaged } = await runGitFile('git', [
           '-C', repoRoot, '-c', 'core.quotepath=false', '--no-pager', '--literal-pathspecs',
-          'diff', '--no-ext-diff', '--no-textconv', '--no-color', '--', ...pathspecs,
+          'diff', '--no-ext-diff', '--no-textconv', '--no-color', full ? '-U1000000' : '-U3', '--', ...pathspecs,
         ], GIT_READ_OPTS);
         if (unstaged) return { ok: true, diff: `${cached}\n${unstaged}` };
       }

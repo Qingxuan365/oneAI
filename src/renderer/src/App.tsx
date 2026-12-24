@@ -1736,7 +1736,8 @@ ${entry.cwd}`,
           onOpenSearch={handleOpenSearch}
           onOpenArtifacts={!isDashboardOpen && artifactCwd ? artifacts.show : undefined}
           newArtifactCount={artifacts.count}
-          reviewQueue={reviewDelivery.batches.length > 0 && <ReviewDeliveryQueue
+          reviewQueue={(reviewDelivery.batches.length > 0 || reviewDelivery.storageError) && <ReviewDeliveryQueue
+            storageError={reviewDelivery.storageError}
             batches={reviewDelivery.batches}
             onRemove={reviewDelivery.remove}
             onApprove={reviewDelivery.approve}

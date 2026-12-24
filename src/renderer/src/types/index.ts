@@ -265,9 +265,13 @@ export interface ElectronTerminalAPI {
   loadAnnotations?: (cwd: string, file: string) => Promise<import('../../../shared/annotations').ReviewAnnotation[] | null>;
   saveAnnotations?: (cwd: string, file: string, items: import('../../../shared/annotations').ReviewAnnotation[], previous: import('../../../shared/annotations').ReviewAnnotation[]) => Promise<boolean>;
   captureAnnotationImage?: (cwd: string, bounds: { x: number; y: number; width: number; height: number }) => Promise<string | null>;
+  waveformSource?: (url: string) => Promise<Uint8Array | null>;
+  previewArticle?: (source: string, options: import('../../../shared/richCopy').RichExportOptions) => Promise<string | null>;
   probeAnnotationFps?: (cwd: string, file: string) => Promise<number | null>;
   readReviewSourceStamp?: (cwd: string, file: string) => Promise<string | null>;
   scanProjectArtifacts?: (cwd: string, output: string) => Promise<import('../../../shared/projectArtifacts').ArtifactScan>;
+  renderQueue?: (cwd: string, action?: import('../../../shared/projectActions').RenderAction) => Promise<import('../../../shared/projectActions').RenderJob[] | null>;
+  writingHistory?: (cwd: string, file: string, update?: import('../../../shared/writingCompare').WritingUpdate) => Promise<import('../../../shared/writingCompare').WritingHistory | null>;
   saveWritingSnapshot?: (cwd: string, file: string, text: string) => Promise<boolean>;
   readWritingBaseline?: (cwd: string, file: string, gitOnly?: boolean) => Promise<import('../../../shared/writingCompare').WritingBaseline | null>;
   saveSubtitleEdits?: (cwd: string, file: string, original: string, edits: import('../../../shared/subtitleEdits').SubtitleTextEdit[]) => Promise<{ ok: boolean; message?: string }>;
@@ -384,6 +388,7 @@ export interface ElectronTerminalAPI {
   removeGitWorktree?: (worktree: TaskWorktree) => Promise<GitWorktreeActionResult>;
   listGitConflicts?: (dir: string) => Promise<GitConflictFilesResult>;
   readGitConflictDiff?: (dir: string, file: string) => Promise<GitConflictDiffResult>;
+  browseGit?: (dir: string, query: import('../../../shared/types').GitBrowseQuery) => Promise<import('../../../shared/types').GitBrowseResult>;
   readGitStatus?: (dir: string) => Promise<GitStatusResult>;
   /** 一键交接：建好 .tmp/handoffs/（含只忽略自身的 .gitignore）并返回一个尚不存在的交接文件路径 */
   prepareHandoffFile?: (cwd: string, relPath: string) => Promise<PrepareHandoffFileResult>;

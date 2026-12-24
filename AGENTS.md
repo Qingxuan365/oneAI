@@ -158,7 +158,7 @@ d:/GitHub/OneAI/
 │           ├── previewSelection.ts       # 文件预览「发送到任务」：选区 / 视频时间点转成带 `路径:行号` 的提示词（括号粘贴用多行引用，否则单行），渲染页选区定位回源码行
 │           ├── subtitles.ts              # 字幕解析（SRT / WebVTT / ASS·SSA 的时间轴与文字）、当前字幕查找与同名字幕候选
 │           ├── guideContent.ts           # 设置 → 说明的功能介绍（按章节，文案经 T() 登记、只显示当前语言）与关键词过滤；新增功能时在这里补一条
-│           ├── runningOverview.ts        # 「运行中」总览纯逻辑：存活任务按侧栏顺序列出、终端快照裁剪（末尾 14 行、合并空行）与比较
+│           ├── runningOverview.ts        # 「运行中」总览纯逻辑：存活任务按侧栏顺序列出、终端快照裁剪（末尾 20 行、合并空行）与比较
 │           ├── components/
 │           │   ├── Sidebar.tsx           # 左侧导航（参照 macOS 侧栏）：品牌区（左对齐图标、名称、等宽版本号与更新徽标、按工作时段切换的提示语（HomeGreeting.tsx））、一行三张入口卡片（数据面板、会话面板（打开「运行中」总览）、主页）、「待我处理」分区（sidebar/AttentionTasks.tsx，待查看与等待输入的任务）、「项目」分区（标题右侧有历史与新建项目）、文件夹树（Git 分支、项目类型标记、任务），底栏以轻玻璃工具坞放截图与设置两个按钮；头部、文件夹段、任务行、折叠窄条、项目类型菜单（FolderWorkflowItems.tsx）与右键菜单在 sidebar/
 │           │   ├── RunningOverview.tsx   # 「运行中」总览：盖在终端区上、一行两张卡片（状态、项目与分支、终端屏幕快照、最近消息与模型），点击进入终端、Esc 返回；快照由 useRunningOverview 在打开且窗口可见时每秒读取
@@ -184,7 +184,7 @@ d:/GitHub/OneAI/
 │           │   ├── WritingExportActions.tsx # 写作 Markdown 的富文本复制与 HTML 导出：三套排版主题、主题记忆与 [source?] 统计
 │           │   ├── SubtitleCueList.tsx   # 媒体预览下方的字幕列表：当前句高亮、点击跳转
 │           │   ├── TypographyPanel.tsx   # 文件预览的中文排版检查面板：问题列表（原文 → 修改后片段）、定位与全部修复
-│           │   ├── MarkdownPreview.tsx   # Markdown 渲染（marked + highlight.js），放在不允许脚本的沙箱 iframe 里（同源仅供外层读取滚动位置、高亮大纲当前章节）
+│           │   ├── MarkdownPreview.tsx   # Markdown 渲染（marked + highlight.js），沙箱 iframe 禁止脚本，外层通过同源 DOM 处理大纲、滚动、代码块换行和复制（useMarkdownCodeTools）
 │           │   ├── DataTable.tsx         # 虚拟滚动的只读表格（CSV 与 Excel 共用），只挂载可见行
 │           │   ├── OfficePreview.tsx     # Excel 工作表标签与表格、PPT 逐页卡片（图片按需读取，包内图片组件与 Word 共用）
 │           │   ├── DocumentPreview.tsx   # Word 单栏阅读视图：标题、段落格式、列表、表格与按需读取的图片
@@ -308,3 +308,27 @@ interface Account {
 - 前缀沿用 `init:`、`feat:`、`fix:`、`refactor:`、`docs:`、`chore:`；描述写清改了什么、原因和影响，禁止使用 "fix bug"、"update code"、"tweaks" 等泛化表述；由 Claude 参与完成的提交，信息末尾加一行 `Co-Authored-By: Claude <noreply@anthropic.com>`；由 Gemini（含 Antigravity / Gemini CLI）参与完成的提交，信息末尾加一行 `Co-Authored-By: Gemini <200291788+gemini-code-assist@users.noreply.github.com>`，让二者计入 GitHub 贡献者；此规则覆盖全局规则里「不添加 `Co-Authored-By`」，其他署名不添加。
 - 示例：`feat: add custom CLI support in Settings so any command can be launched as a task`。
 - 本规则生效前的历史提交保持原样，不改写历史。
+
+## 界面回归坑点
+
+- 文件预览放大按钮时，工具组使用 display: contents 会让关闭按钮在窄面板单独换行。保留工具组的 flex 布局，检查 380 px 下查看与编辑两种状态。
+
+隐藏的 Electron 测试窗口切换视图后，首次 capturePage 可能读到上一帧。先触发一次捕获，等合成帧更新后再保存，打开截图核实目标视图。
+
+隐藏窗口里的弹窗可能停在入场动画中间，截图中会透出底层文字。检查弹窗静态布局时，先对遮罩与面板的入场动画调用 finish()，再按上面的步骤捕获。测试动画本身时保留原始时序。
+
+模拟 preload 的 invoke 接口时保留 Promise 返回值。手机预览测试曾直接返回同步 HTML 字符串，导致调用方的 catch 报错。即便复用同步渲染函数，也应通过 async 包装测试接口。
+
+scripts/check-ui.mjs 用外层模板字符串生成 Electron 测试脚本。内层 executeJavaScript 的反引号漏转义会提前结束模板，导致测试启动时报 TypeError。新增片段时沿用相邻的转义写法并实际运行界面测试。
+
+定向检查把多行脚本嵌入上述模板时，外层会提前展开换行转义，导致生成的 JS 字符串断行。将脚本作为独立文件读取或按嵌套层数转义，启动 Electron 前用 `node --check` 检查生成的脚本。
+
+Markdown 代码块在窄面板里还会受滚动条和列表缩进挤压，英文按钮可能分到两行。按代码块实际宽度收紧图标和间距，检查 280 px 面板下的英文标签及复制反馈。
+
+Markdown 沙箱禁止脚本，调用 iframe 的 `contentWindow.setTimeout` 会导致复制反馈一直不消失。把交互计时器放在外层窗口，切换文档时清理，回归检查同时覆盖即时提示和延时恢复。
+
+Word 预览的段内图片会触发 React 嵌套警告，原因是 DocumentPreview 的 `p` 内嵌了 SlideImage 的 `div`。后续修改段内图片时使用合法的行内容器，并检查文图混排和图片尺寸。
+
+侧栏 Esc 关闭菜单后，useSidebarMenu 在下一帧归还焦点。若回调晚于自定义审核弹窗打开，旧任务按钮会抢走输入焦点。检查焦点时要覆盖延迟帧，归还前应确认没有打开新的菜单或弹窗。
+
+独立运行终端截图用例时，需提供 `onSessionData` 与 `onSessionExit` 订阅及取消函数，不能依赖前面用例设置的模拟接口，否则 TerminalViewport 挂载时会报错。

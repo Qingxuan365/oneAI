@@ -73,7 +73,7 @@ export function parseRemotionCompositions(output: string): RemotionComposition[]
 
 const listing = new Set<string>();
 
-async function installedWindowsBrowser(): Promise<string | null> {
+export async function installedWindowsBrowser(): Promise<string | null> {
   if (process.platform !== 'win32') return null;
   const roots = [process.env.LOCALAPPDATA, process.env.ProgramFiles, process.env['ProgramFiles(x86)']];
   for (const root of roots) {

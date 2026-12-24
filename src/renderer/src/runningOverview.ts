@@ -5,7 +5,7 @@ import { orderedTasks } from './workspaceState';
 /** 「运行中」总览的纯逻辑：列出哪些任务、终端快照的裁剪与比较（不依赖 React，可单独测试） */
 
 /** 卡片里预览的终端行数：够看清 CLI 正在做什么，又不至于每秒读太多 */
-export const SNAPSHOT_LINES = 14;
+export const SNAPSHOT_LINES = 20;
 /** 总览打开时读取终端快照的间隔 */
 export const SNAPSHOT_INTERVAL_MS = 1000;
 

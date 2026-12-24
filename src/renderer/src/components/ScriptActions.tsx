@@ -4,6 +4,7 @@ import { remotionCommand } from '../../../shared/projectActions';
 import { useProjectActions } from '../hooks/useProjectActions';
 import { t } from '../i18n';
 import { Modal } from './Modal';
+import { RenderCenter } from './RenderCenter';
 
 interface Props {
   cwd: string;
@@ -71,6 +72,7 @@ export function ScriptActions({ cwd, onClose, onRun }: Props) {
           {action(t('渲染合成'), render)}
           {action(t('导出静帧'), selected && Number(frame) >= selected.frames ? null : still)}
         </div>
+        {window.electronAPI?.renderQueue && <RenderCenter cwd={cwd} composition={composition.trim()} frames={selected?.frames} />}
       </section>}
     </div>
   </Modal>;

@@ -13,6 +13,8 @@ await build({
     import React from 'react';
     import { createRoot } from 'react-dom/client';
     import { flushSync } from 'react-dom';
+    import { renderRichMarkdown } from './src/shared/richCopy';
+    window.renderArticle = async (source, options) => renderRichMarkdown(source, options).document;
     import { Sidebar } from './src/renderer/src/components/Sidebar';
     import { HomeGreeting } from './src/renderer/src/components/HomeGreeting';
     import { HomeStart } from './src/renderer/src/components/HomeStart';
@@ -437,7 +439,7 @@ await build({
       <button id="tree-sidebar-probe" style={{ position: 'fixed', left: 20, top: 120 }} onClick={() => window.events.push('sidebar-click')}>Sidebar</button>
       <Modal isOpen={showModal} title="Overlay probe" titleId="tree-overlay-probe" onClose={() => window.events.push('overlay-close')}><button>Inside modal</button></Modal>
       <ProjectTreeDrawer isOpen={isOpen} onClose={() => window.events.push('tree-close')} rootPath={rootPath} gitBranch="main"
-        activePreviewPath={activePreviewPath} hasActiveTerminal={hasActiveTerminal}
+        onSendPrompt={prompt => { window.gitQuote = prompt; return true; }} activePreviewPath={activePreviewPath} hasActiveTerminal={hasActiveTerminal}
         onGitBranchChanged={(dir, branch) => window.events.push('tree-branch-changed:' + dir + '|' + branch)}
         onOpenGitCommit={() => window.events.push('tree-open-commit')}
         onOpenGitConflicts={() => window.events.push('tree-open-conflicts')}
@@ -445,10 +447,11 @@ await build({
         onInsertPath={(relPath) => window.events.push('tree-insert:' + relPath)}
         onRevealInExplorer={(targetPath) => window.events.push('tree-reveal:' + targetPath)} />
     </div>));
-    window.drawTreeCliPane = (collapsed = false, insertResult = undefined) => flushSync(() => root.render(<div id="workspace-main" style={{ marginLeft: 240 }} className="workbench-ui relative flex h-screen">
+    window.drawTreeCliPane = (collapsed = false, insertResult = undefined, workflow = 'code', projectRoot = 'D:/GitHub/OneAI') => flushSync(() => root.render(<div id="workspace-main" style={{ marginLeft: 240 }} className="workbench-ui relative flex h-screen">
       <div id="workspace-file-slot" className="contents" />
-      <ProjectTreeDrawer isOpen onClose={() => window.events.push('tree-close')} rootPath="D:/GitHub/OneAI" gitBranch="main"
-        maximizeRequest={1} hasActiveTerminal onPreviewFile={() => {}} onInsertPath={() => insertResult} />
+      <ProjectTreeDrawer isOpen onClose={() => window.events.push('tree-close')} rootPath={projectRoot} gitBranch="main"
+        maximizeRequest={1} workflowOf={() => workflow} onSendPrompt={workflow === 'code' ? undefined : prompt => { window.creativePrompt = prompt; return true; }}
+        hasActiveTerminal onPreviewFile={() => {}} onInsertPath={() => insertResult} />
       <WorkspaceCliPane
         embedded
         collapsed={collapsed}
@@ -586,6 +589,248 @@ app.whenReady().then(async () => {
   };
   try {
     await win.loadFile(require('node:path').join(__dirname, 'fixture.html'));
+    if (process.env.ONEAI_CHECK_REVIEW_VIDEO) {
+      const clip = require('node:fs').readFileSync(process.env.ONEAI_CHECK_REVIEW_VIDEO).toString('base64');
+      await win.webContents.executeJavaScript('window.clipBytes = Uint8Array.from(atob(' + JSON.stringify(clip) + '), c => c.charCodeAt(0))');
+      const run = code => win.webContents.executeJavaScript('(async () => {' + code + '})()');
+      const shot = async name => {
+        await run("document.querySelectorAll('.modal-overlay,.modal-panel').forEach(el=>el.getAnimations().forEach(a=>a.finish()))");
+        await win.webContents.capturePage();
+        await new Promise(r => setTimeout(r, 300));
+        require('node:fs').writeFileSync(require('node:path').join(__dirname, name + '.png'), (await win.webContents.capturePage()).toPNG());
+      };
+      await run(\`
+        window.q = s => document.querySelector(s);
+        window.check = (ok, name) => { if (!ok) throw new Error(name); console.log(name); };
+        window.wait = (ms = 120) => new Promise(r => setTimeout(r, ms));
+        window.tap = async s => { if (!q(s)) throw new Error(s); q(s).click(); await wait(); };
+        window.fill = async (s, value) => {
+          const el = q(s);
+          Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), 'value').set.call(el, value);
+          el.dispatchEvent(new Event('input', { bubbles: true })); await wait();
+        };
+        const api = window.electronAPI;
+        const url = URL.createObjectURL(new Blob([clipBytes], { type: 'video/mp4' }));
+        const lines = ['# 一页书的旅行', '', '## 从一段文字开始', '', '晨光照进书房。我翻开昨天读到的那一页，页角还留着一行铅笔写的小字。', '', '> 读到喜欢的地方，停一停。'];
+        api.readPreviewFile = async (_, path) => path.endsWith('.mp4') ? { kind:'video', path, url, size:clipBytes.length } :
+          { kind:'text', path, size:200, content: (path.endsWith('.srt') ? ['1','00:00:00,300 --> 00:00:02,500','第一镜'] : lines).join(String.fromCharCode(10)) };
+        api.previewArticle = window.renderArticle;
+        api.copyRichMarkdown = async (_, opts) => { window.copyOptions = opts; return true; };
+        api.savePreviewFile = async (_, file, text) => { window.savedText = text; return { ok:true }; };
+        api.probeAnnotationFps = async () => 30;
+        api.loadAnnotations = async () => [];
+        api.saveAnnotations = async (_, file, rows) => { window.notes = rows; return true; };
+        api.waveformSource = async () => clipBytes;
+        window.drawReviewPreview('book.md', 'writing', 1); await wait(300);
+        await tap('[data-writing-focus]');
+        await fill('[data-focus-editor]', q('[data-focus-editor]').value + '再读一遍。');
+        await tap('[data-focus-save]');
+        check(window.savedText?.endsWith('再读一遍。'), 'focus save');
+      \`);
+      await shot('focus');
+      await run(\`
+        await tap('[role=dialog] button[aria-label="关闭"]');
+        await tap('[data-phone-open]');
+        await fill('[data-article-range=size]', '19'); await wait(400);
+        check(q('[data-phone-preview]')?.srcdoc.includes('font-size:19px'), 'phone style');
+      \`);
+      await shot('phone');
+      await run(\`
+        await tap('[role=dialog] button[aria-label="关闭"]');
+        await tap('[data-writing-rich-copy]'); check(window.copyOptions.style.size === 19, 'copy style');
+        window.drawReviewPreview('clip.mp4', 'video', 2); await wait(600);
+        window.vid = q('video'); check(vid?.readyState >= 2, 'video loaded');
+        await tap('[data-timeline-toggle]');
+        await tap('[data-frame-next]'); check(Math.floor(vid.currentTime * 30) === 1, 'next frame');
+        await tap('[data-frame-prev]'); check(Math.floor(vid.currentTime * 30) === 0, 'previous frame');
+        await fill('[data-review-seek]', '0.5'); await tap('[data-in-point]'); await tap('[data-out-point]');
+        check(q('[data-review-timeline] [role=alert]'), 'reject zero range');
+        await fill('[data-review-seek]', '1.5'); await tap('[data-out-point]');
+        await tap('[data-review-loop]'); await wait(1150);
+        check(!vid.paused && vid.currentTime >= 0.5 && vid.currentTime < 1.5, 'loop playback');
+        await tap('[data-review-loop]');
+        await tap('[data-waveform-load]'); await wait(400);
+        check(q('[data-waveform]'), 'waveform decode');
+        await tap('[data-annotation-add]'); await fill('[data-annotation-note]', '调整转场');
+        await tap('[data-annotation-panel] button[type=submit]');
+        check(window.notes?.[0].anchor.seconds === 0.5 && notes[0].anchor.endSeconds === 1.5 && q('[data-note-marker]'), 'range annotation');
+        await tap('[data-note-marker]');
+        check(vid.currentTime === 0.5 && !window.uncaughtErrors.length, 'marker seek');
+      \`);
+      await shot('timeline');
+      await run(\`
+        const path = 'out/clip.mp4';
+        const versions = [path, 'old.mp4'].map((previewPath, n) => ({ id: 'v' + n, previewPath, size: 500, modifiedAt: 1000, observedAt: 1000 }));
+        window.drawArtifactShelf({ state:'ready', limited:false, items:[{ path, kind:'video', versions }] });
+        await wait(250); await tap('[data-artifact-compare]'); await wait(400);
+        const [left, right] = document.querySelectorAll('[data-artifact-versions] video');
+        right.currentTime = 1; await wait(250);
+        await tap('[data-frame-next]'); await wait(200);
+        check(Math.floor(right.currentTime * 30) === 31 && Math.abs(left.currentTime-right.currentTime) < 0.001, 'paired frame step');
+        await tap('[data-artifact-sync]'); left.currentTime = 0.3; await wait();
+        await tap('[data-artifact-align-time]');
+        check(Math.abs(left.currentTime-right.currentTime) < 0.001, 'align versions');
+      \`);
+      console.log('Stage 3 review and writing passed');
+      return app.exit(0);
+    }
+    if (process.env.ONEAI_CHECK_CREATIVE) {
+      const captureCreative = async name => {
+        await win.webContents.executeJavaScript("document.querySelectorAll('.modal-overlay, .modal-panel').forEach(el => el.getAnimations().forEach(a => a.finish()))");
+        await win.webContents.capturePage();
+        await new Promise(resolve => setTimeout(resolve, 250));
+        require('node:fs').writeFileSync(require('node:path').join(__dirname, name + '.png'), (await win.webContents.capturePage()).toPNG());
+      };
+      for (const kind of ['writing', 'video', 'code']) {
+        await win.reload();
+        await new Promise(resolve => win.webContents.once('did-finish-load', resolve));
+        await win.webContents.executeJavaScript(\`(async () => {
+          const kind = '\${kind}';
+          const wait = () => new Promise(r => setTimeout(r, 120));
+          const check = (ok, name) => { if (!ok) throw new Error(kind + ' ' + name); };
+          const file = kind === 'writing' ? 'ideas.md' : 'script.md';
+          const folder = kind === 'writing' ? 'drafts' : 'out';
+          const names = kind === 'writing' ? [file, folder, 'assets', 'final'] : [file, folder, 'assets'];
+          window.electronAPI.listDirectory = async (root, dir) => ({ ok: true, entries: (dir ? ['chapter.md'] : names).map(name => {
+            const relPath = dir ? dir + '/' + name : name;
+            return { name, relPath, fullPath: root + '/' + relPath, isDir: !name.includes('.') };
+          }) });
+          const gap = String.fromCharCode(10, 10);
+          window.electronAPI.readPreviewFile = async (_, path) => ({ kind: 'text', path, size: 36, content: '创作笔记' + gap + '正文' });
+          window.drawTreeCliPane(true, undefined, kind);
+          await wait();
+          const q = s => document.querySelector(s);
+          check(q('[data-tree-pane]'), 'tree mounted');
+          if (kind === 'code') return check(!q('[data-creative-workspace]'), 'code unchanged');
+          check(document.querySelectorAll('[data-creative-link]').length === names.length, 'available links');
+          q('[data-creative-link="' + folder + '"]').click(); await wait();
+          check(q('[data-creative-list]').textContent.includes('chapter.md'), 'folder');
+          q('[data-creative-list] button').click(); await wait();
+          q('[data-creative-focus]').click(); await wait();
+          check(!q('[data-tree-pane]').offsetWidth, 'hide files');
+          q('[data-creative-focus]').click(); await wait();
+          check(q('[data-tree-pane]').offsetWidth, 'restore files');
+          q('[data-creative-link="' + file + '"]').click(); await wait();
+          check(q('[data-creative-link][aria-pressed=true]')?.dataset.creativeLink === file, 'open file');
+          const click = async selector => { check(q(selector), selector); q(selector).click(); await wait(); };
+          const fill = async (selector, value) => {
+            const el = q(selector);
+            Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), 'value').set.call(el, value);
+            el.dispatchEvent(new Event(el.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true }));
+            await new Promise(r => setTimeout(r, 25));
+          };
+          const open = tool => click('[data-creative-tool="' + tool + '"]');
+          const close = () => click('[role=dialog] button[aria-label="关闭"]');
+          const title = value => fill('[data-creative-field=title]', value);
+          const save = () => click('[data-planner-save]');
+          if (kind === 'writing') {
+            await open('templates');
+            await title('提纲'); await fill('[data-creative-field=notes]', '给{{主题}}拟提纲，围绕{{主题}}');
+            await save();
+            check(!q('[data-creative-insert]'), 'missing variable');
+            await fill('[data-template-variable]', '读书'); await click('[data-creative-insert]');
+            check(window.creativePrompt.multiline === '给读书拟提纲，围绕读书', 'repeated variable');
+            await click('[data-planner-new]');
+            await title('选题拆解'); await fill('[data-creative-field=notes]', '给{{主题}}拟提纲，面向{{受众}}');
+            await save();
+            await click('[data-template-mode=batch]');
+            const nl = String.fromCharCode(10);
+            const tab = String.fromCharCode(9);
+            await fill('[data-template-batch]', '读书 | 新手' + nl + '缺一列');
+            check(q('[role=dialog] [role=alert]')?.textContent.includes('2') && !q('[data-creative-insert]'), 'invalid batch row');
+            await fill('[data-template-batch]', '读书 | 新手' + nl + nl + '写作' + tab + '作者');
+            check(q('[data-planner]').textContent.includes('2'), 'batch parsed count');
+            await click('[data-creative-insert]');
+            check(window.creativePrompt.multiline === '[1/2]' + nl + '给读书拟提纲，面向新手' + nl + nl + '---' + nl + nl + '[2/2]' + nl + '给写作拟提纲，面向作者', 'batch template insert');
+            await close();
+            await open('tasks'); await title('核对引文'); await fill('[data-creative-stage]', '3'); await save(); await close();
+            await open('tasks'); check(q('[data-planner]').textContent.includes('1/1'), 'task progress'); await close();
+            await click('[aria-label="编辑文件"]');
+            const editor = 'textarea[aria-label="编辑文件内容"]';
+            q(editor).setSelectionRange(0, 0); await click('[data-rewrite-start]');
+            check(!q('[data-rewrite-reply]'), 'empty selection');
+            q(editor).select(); await click('[data-rewrite-start]'); await click('[data-creative-insert]');
+            check(window.creativePrompt.multiline.includes('创作笔记'), 'rewrite prompt');
+            await fill('[data-rewrite-reply]', '一段'); check(!q('[data-accept-rewrite]'), 'mismatched paragraphs');
+            await fill('[data-rewrite-reply]', '开篇' + gap + '第二段');
+            await click('[data-accept-rewrite]'); check(q(editor).value === '开篇' + gap + '正文', 'first paragraph');
+            await click('[data-accept-rewrite]'); check(q(editor).value === '开篇' + gap + '第二段', 'second paragraph');
+            q(editor).select(); await click('[data-rewrite-start]'); await fill(editor, '新版');
+            check(!q('[data-rewrite-reply]'), 'stale draft');
+            await open('ideas'); await title('如何读一本书'); await fill('[data-creative-stage]', '2'); await save();
+            await close(); await open('ideas');
+            check(q('[data-planner-row]').closest('section').textContent.includes('写作中'), 'idea stage persisted');
+            await click('[data-planner-row]');
+          } else {
+            window.drawTreeCliPane(true, undefined, kind, 'D:/Other'); await wait();
+            await open('tasks'); check(!q('[data-planner-row]'), 'project isolation'); await close();
+            await open('templates'); check(q('[data-planner-row]')?.textContent.includes('提纲'), 'template persisted'); await close();
+            const key = 'oneai-creative-v1:tasks:d:' + String.fromCharCode(92) + 'other';
+            localStorage.setItem(key, '{');
+            await open('tasks'); check(q('[role=dialog] [role=alert]') && localStorage.getItem(key) === '{', 'protect damaged storage'); await close();
+            window.drawTreeCliPane(true, undefined, kind); await wait();
+            await open('shots'); check(q('[data-planner-save]').disabled, 'empty name');
+            await title('翻开书页'); await fill('[data-creative-field=seconds]', '-1');
+            check(q('[data-planner-save]').disabled, 'invalid duration');
+            await fill('[data-creative-field=seconds]', '3'); await save();
+            await click('[data-planner-new]'); await title('书桌全景'); await fill('[data-creative-field=notes]', '晨光落在摊开的书上'); await save();
+            await click('[aria-label="下移镜头"]');
+            check(q('[data-planner-row]').textContent.includes('书桌全景') && q('[data-planner]').textContent.includes('8 s'), 'shot order and duration');
+            const rows = [...document.querySelectorAll('[data-planner-row]')].map(el => el.parentElement);
+            const dataTransfer = new DataTransfer();
+            for (const [el, type] of [[rows[0], 'dragstart'], [rows[1], 'dragover'], [rows[1], 'drop']]) {
+              el.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer })); await wait();
+            }
+            check(q('[data-planner-row]').textContent.includes('翻开书页'), 'drag shot');
+            await click('[aria-label="下移镜头"]');
+          }
+          check(!window.uncaughtErrors.length, 'renderer errors');
+        })()\`);
+        await captureCreative(kind);
+        if (kind === 'writing') {
+          for (const name of ['tasks', 'templates', 'rewrite']) {
+            await win.webContents.executeJavaScript(\`(async () => {
+              const q = s => document.querySelector(s);
+              const wait = () => new Promise(r => setTimeout(r, 100));
+              q('[role=dialog] button[aria-label="关闭"]').click(); await wait();
+              if ('\${name}' === 'rewrite') {
+                q('textarea[aria-label="编辑文件内容"]').select();
+                q('[data-rewrite-start]').click(); await wait();
+                const reply = q('[data-rewrite-reply]');
+                Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(reply, '第一版草稿');
+                reply.dispatchEvent(new Event('input', { bubbles: true })); await wait();
+                if (!q('[data-accept-rewrite]')) throw new Error('missing rewrite');
+              } else {
+                q('[data-creative-tool="\${name}"]').click(); await wait();
+                const rows = document.querySelectorAll('[data-planner-row]');
+                (rows[rows.length - 1] || rows[0]).click(); await wait();
+                if ('\${name}' === 'templates') {
+                  q('[data-template-mode=batch]')?.click(); await wait();
+                  const batch = q('[data-template-batch]');
+                  if (batch) {
+                    const nl = String.fromCharCode(10);
+                    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(batch, '读书 | 职场新人' + nl + '写作 | 自媒体作者');
+                    batch.dispatchEvent(new Event('input', { bubbles: true })); await wait();
+                  }
+                }
+              }
+            })()\`);
+            await captureCreative(name);
+          }
+        }
+        console.log(kind + ' passed');
+      }
+      await win.webContents.executeJavaScript(\`(async () => {
+        window.clearRoot(); window.drawSettings();
+        await new Promise(r => setTimeout(r, 250));
+        document.getElementById('settings-tab-guide').click();
+        await new Promise(r => setTimeout(r, 250));
+        const guide = document.querySelector('[data-guide]')?.textContent;
+        if (!['专注预览', '分镜管理', '选题看板', '选区 AI 改写', '创作任务', '提示词模板库'].every(label => guide?.includes(label))) throw new Error('missing creative guide');
+      })()\`);
+      console.log('creative guide passed');
+      return app.exit(0);
+    }
     if (process.env.ONEAI_CHECK_LEARNING) {
       const results = await win.webContents.executeJavaScript(\`(async () => {
         const results = [];
@@ -3338,13 +3583,14 @@ app.whenReady().then(async () => {
       document.querySelector('[data-view-mode="rendered"]').click(); await wait();
       // Markdown：默认渲染，相对图片换成项目地址，外链新窗口打开，项目内链接不导航，页面不允许脚本
       const nl = String.fromCharCode(10);
-      const mdSource = ['# 标题 One', '', '![图](img/a.png) [外链](https://example.com) [本地](other.md) [跳转](#标题-one)', '', '<script>window.parent.hacked = 1</script>', '', '~~~ts', 'const x = 1;', '~~~'].join(nl);
+      const codeLines = ['/* <one> & two', '    ' + 'long'.repeat(36) + ' */', '', 'const x = 1;'];
+      const mdSource = ['# 标题 One', '', '![图](img/a.png) [外链](https://example.com) [本地](other.md) [跳转](#标题-one)', '', '<script>window.parent.hacked = 1</script>', '', '~~~ts', ...codeLines, '~~~', '', '~~~bash', 'npm run build', '~~~', '', '~~~', 'a', 'b', '~~~', '', '~~~', '~~~'].join(nl);
       window.electronAPI.readPreviewFile = async () => ({ kind: 'text', path: 'docs/guide.md', size: mdSource.length, content: mdSource, pageUrl: 'oneai-html://tok/docs/guide.md' });
       window.drawPreview(1, 18, true, 400, null, 'docs/guide.md'); await wait(150);
       const mdFrame = document.querySelector('iframe[data-markdown-preview]');
       const mdDoc = new DOMParser().parseFromString(mdFrame?.getAttribute('srcdoc') || '', 'text/html');
       const mdSandbox = (mdFrame?.getAttribute('sandbox') || '').split(' ');
-      check('Markdown renders by default in a sandbox that allows no scripts (same-origin only for the outline scroll spy)',
+      check('Markdown renders by default in a sandbox that allows no scripts',
         Boolean(mdFrame) && !mdSandbox.includes('allow-scripts') && mdSandbox.includes('allow-same-origin') && !mdSandbox.some((token) => token.startsWith('allow-top-navigation')) && !window.hacked && !mdFrame.contentWindow?.hacked && !document.querySelector('button[aria-label="在文件中搜索"]'));
       check('Markdown images resolve against the file location and headings get anchor ids',
         mdDoc.querySelector('img')?.getAttribute('src') === 'oneai-html://tok/docs/img/a.png' && mdDoc.querySelector('h1')?.id === '标题-one');
@@ -3353,6 +3599,57 @@ app.whenReady().then(async () => {
         mdLinks[0]?.getAttribute('target') === '_blank' && !mdLinks[1]?.hasAttribute('href') && decodeURIComponent(mdLinks[2]?.getAttribute('href') || '') === '#标题-one');
       check('Markdown code blocks are syntax highlighted', Boolean(mdDoc.querySelector('pre code .hljs-keyword')));
       check('a Markdown file with a single heading gets no outline', !mdDoc.querySelector('[data-markdown-outline]'));
+      {
+        const [multi, single, plain, empty] = mdFrame.contentDocument.querySelectorAll('.md-code');
+        const wrap = multi.querySelector('[aria-pressed]');
+        const copy = multi.querySelector('button:last-child');
+        const pre = multi.querySelector('pre');
+        const markers = [...pre.querySelectorAll('[data-md-line]')];
+        check('Markdown text and controls use the workspace sans font and code has the same Chinese fallback',
+          [mdFrame.contentDocument.body, copy, wrap].every(el => getComputedStyle(el).fontFamily.startsWith('"Microsoft YaHei"'))
+          && getComputedStyle(pre.querySelector('code')).fontFamily.includes('Microsoft YaHei'));
+        check('Markdown toolbar shows language, logical line count and aligned numbers across wrapped comments and blank lines',
+          multi.querySelector('.md-code-lang').textContent === 'ts' && multi.textContent.includes('4 行')
+          && markers.map(el => el.dataset.mdLine).join() === '1,2,3,4'
+          && markers[2].offsetTop - markers[1].offsetTop > markers[1].offsetTop - markers[0].offsetTop
+          && pre.scrollWidth === pre.clientWidth && plain.querySelector('.md-code-lang').textContent === '纯文本');
+        wrap.click();
+        check('turning off wrap scrolls only that code block horizontally',
+          pre.scrollWidth > pre.clientWidth && wrap.getAttribute('aria-pressed') === 'false'
+          && plain.querySelector('[aria-pressed]').getAttribute('aria-pressed') === 'true');
+        wrap.click();
+        check('restoring wrap fits the preview', pre.scrollWidth === pre.clientWidth && wrap.getAttribute('aria-pressed') === 'true');
+        check('a single command has only Copy and an empty block cannot clear the clipboard',
+          single.querySelectorAll('button').length === 1 && !single.querySelector('[data-md-line]') && empty.querySelector('button').disabled);
+        const originalWrite = window.electronAPI.writeClipboardText;
+        const writes = [];
+        try {
+          window.electronAPI.writeClipboardText = async text => { writes.push(text); return true; };
+          copy.click(); single.querySelector('button').click(); await wait(20);
+          check('copy preserves indentation, blank lines and special characters without UI text or extra newlines',
+            writes.length === 2 && writes[0] === codeLines.join(nl) && writes[1] === 'npm run build' && copy.textContent === '已复制');
+          window.electronAPI.writeClipboardText = async () => { throw new Error('clipboard unavailable'); };
+          copy.click(); await wait(20);
+          check('clipboard errors are shown on the affected block', copy.textContent === '复制失败' && single.querySelector('button').textContent === '已复制');
+        } finally { window.electronAPI.writeClipboardText = originalWrite; }
+        await wait(1750);
+        check('both copy notices reset with scripts disabled in the Markdown sandbox',
+          copy.textContent === '复制' && single.querySelector('button').textContent === '复制');
+        const toggle = document.querySelector('[data-view-mode-toggle="markdown"]');
+        const header = toggle.closest('header');
+        const panel = header.parentElement;
+        const oldWidth = panel.style.width;
+        for (const width of [280, 400, 960]) {
+          panel.style.width = width + 'px';
+          const rect = toggle.getBoundingClientRect();
+          const bar = header.getBoundingClientRect();
+          const actions = header.querySelector('.md-preview-actions').getBoundingClientRect();
+          check('Markdown mode switch is large, centered and clear of actions at ' + width + 'px',
+            Math.abs(rect.left + rect.right - bar.left - bar.right) < 2 && toggle.firstElementChild.offsetHeight >= 30
+            && (actions.left >= rect.right || actions.top >= rect.bottom) && header.scrollWidth <= header.clientWidth);
+        }
+        panel.style.width = oldWidth;
+      }
       document.querySelector('[data-view-mode="source"]').click(); await wait(100);
       check('switching Markdown to source shows the raw text with search', !document.querySelector('iframe[data-markdown-preview]') && document.querySelector('pre')?.textContent.includes('# 标题 One') && Boolean(document.querySelector('button[aria-label="在文件中搜索"]')));
       document.querySelector('[data-view-mode="rendered"]').click(); await wait(60);
@@ -4293,6 +4590,9 @@ app.whenReady().then(async () => {
       const sidebarHeader = document.querySelector('[data-sidebar-header]');
       const brandName = sidebarHeader?.querySelector('[data-sidebar-brand-title] > span');
       const brandVersion = sidebarHeader?.querySelector('[data-sidebar-version]');
+      check('OneAI brand and sidebar headings use Microsoft YaHei as the first font',
+        [document.body, brandName, document.querySelector('.sidebar-section-head')].every(el =>
+          el && getComputedStyle(el).fontFamily.startsWith('"Microsoft YaHei"') && getComputedStyle(el).fontFamily.endsWith('sans-serif')));
       check('sidebar brand area left-aligns icon, app name and inline mono version with greeting below, and draws no state arc',
         brandName?.textContent === 'OneAI' && /^v[0-9]+[.][0-9]+[.][0-9]+$/.test(brandVersion?.textContent ?? '')
         && Math.abs((brandVersion.getBoundingClientRect().top + brandVersion.getBoundingClientRect().bottom) / 2 - (brandName.getBoundingClientRect().top + brandName.getBoundingClientRect().bottom) / 2) < 8
@@ -5570,7 +5870,7 @@ app.whenReady().then(async () => {
       };
       const api = window.electronAPI;
       const nl = String.fromCharCode(10);
-      const draft = '# Draft' + (nl + nl + 'Paragraph to scroll.').repeat(80);
+      const draft = ['# Draft', '', '~~~js', 'const a = 1;', 'const b = 2;', '~~~'].join(nl) + (nl + nl + 'Paragraph to scroll.').repeat(80);
       let copied, copiedOpts, exported, saved;
       api.readPreviewFile = async (cwd, file) => ({ kind: 'text', path: file, content: draft, size: draft.length });
       api.copyRichMarkdown = async (content, opts) => { copied = content; copiedOpts = opts; return true; };
@@ -5585,6 +5885,9 @@ app.whenReady().then(async () => {
       check('editing updates the rendered pane before any save and surfaces unverified [source?] badge',
         frame().contentDocument.body.textContent.includes('Live editing') && !saved
         && $('[data-writing-unverified-sources]')?.getAttribute('data-writing-unverified-sources') === '1');
+      const splitBlock = frame().contentDocument.querySelector('.md-code');
+      splitBlock.querySelector('[aria-pressed]').click();
+      check('the refreshed split preview keeps its code tools', splitBlock.querySelectorAll('button').length === 2 && splitBlock.classList.contains('nowrap'));
       input.scrollTop = 320;
       input.dispatchEvent(new Event('scroll')); await wait();
       check('the Markdown preview scrolls when the source scrolls', frame().contentDocument.scrollingElement.scrollTop > 0);
@@ -5640,6 +5943,32 @@ app.whenReady().then(async () => {
       check('the image grid can open the original in file preview', window.events.includes('grid-open:images/one.png'));
       return results;
     })()\`));
+    await win.webContents.executeJavaScript(\`
+      (async () => {
+        window.clearRoot();
+        window.electronAPI.listDirectory = async () => ({ ok: true, entries: [] });
+        window.electronAPI.browseGit = async (_, q) => q.kind === 'log'
+          ? { commits: [{ hash: 'abc12345', title: 'Update project settings', date: '2026-12-01', refs: 'main', parents: ['aaa','bbb'] }, ...['aaa','bbb','ccc'].map((hash,i) => ({ hash, title: ['Main changes','Feature branch','Common ancestor'][i], parents: i < 2 ? ['ccc'] : [], date: '2026-11-30', refs: '' }))] }
+          : q.kind === 'files' ? { root: 'D:/repo', files: [{ path: q.hash ? 'history.ts' : 'src/settings.ts', code: 'M', plus: '1', minus: '1' }] }
+          : { diff: ['@@ -1,3 +1,3 @@', ' export const settings = {', '-  limit: 1000,', '+  limit: 2000,', ' };'].join(String.fromCharCode(10)) };
+        window.drawFileTree();
+        const wait = () => new Promise(resolve => setTimeout(resolve,120));
+        await wait(); document.querySelector('[aria-label="最大化目录树"]').click();
+        await wait(); document.querySelector('[data-git-tab]').click(); await wait();
+      })()\`);
+    await win.webContents.capturePage();
+    await new Promise(resolve => setTimeout(resolve, 300));
+    require('node:fs').writeFileSync(require('node:path').join(__dirname, 'git-browser.png'), (await win.webContents.capturePage()).toPNG());
+    result.push({ name: 'Git workspace displays split changes and loads a historical file', ok: await win.webContents.executeJavaScript(\`
+      (async () => {
+        const panel = document.querySelector('[data-git-browser]');
+        panel.querySelector('section .text-accent.btn-secondary').click();
+        const split = window.gitQuote?.multiline.includes('settings.ts') && panel.querySelector('[data-git-change-diff]')?.textContent.includes('2000');
+        panel.querySelector('aside button[title^="Update"]').click();
+        await new Promise(resolve => setTimeout(resolve,150));
+        delete window.electronAPI.browseGit;
+        return split && panel.querySelector('[data-git-parents=\"2\"]') !== null && panel.textContent.includes('history.ts');
+      })()\`) });
     // Real Chromium input is needed here: synthetic DOM events bypass iframe hit testing.
     const resizeStart = await win.webContents.executeJavaScript(\`
       (async () => {

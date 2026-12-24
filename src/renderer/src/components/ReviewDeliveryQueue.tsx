@@ -6,6 +6,7 @@ import { t } from '../i18n';
 import { Modal } from './Modal';
 
 interface Props {
+  storageError?: boolean;
   batches: ReviewBatch[];
   onRemove: (id: string) => void;
   onApprove: (id: string) => void;
@@ -32,7 +33,7 @@ function stateLabel(batch: ReviewBatch): string {
   }
 }
 
-export function ReviewDeliveryQueue({ batches, onRemove, onApprove, onTakeManual, onOpenTask, onOpenFile }: Props) {
+export function ReviewDeliveryQueue({ batches, storageError, onRemove, onApprove, onTakeManual, onOpenTask, onOpenFile }: Props) {
   const [open, setOpen] = useState(false);
   const [copied, setCopied] = useState('');
   const count = batches.filter((batch) => batch.state !== 'approved').length;
@@ -44,6 +45,7 @@ export function ReviewDeliveryQueue({ batches, onRemove, onApprove, onTakeManual
     {open && createPortal(<div className="workbench-ui">
       <Modal isOpen title={t('批注投递')} titleId="review-delivery-queue-title" onClose={() => setOpen(false)} widthClass="max-w-xl">
         <div className="space-y-2 text-ui" data-review-queue-panel>
+          {storageError && <p role="alert" className="text-warning">{t('无法持久保存投递记录，请在退出前检查。')}</p>}
           {batches.map((batch) => {
             const name = batch.file.split(/[\\/]/).at(-1) || batch.file;
             return <article data-review-batch-state={batch.state} key={batch.id} className="space-y-2 rounded-lg border border-line/70 p-2.5">
@@ -54,8 +56,10 @@ export function ReviewDeliveryQueue({ batches, onRemove, onApprove, onTakeManual
               <p className="truncate text-2xs text-fg-muted">{batch.targetName}</p>
               <div className="flex flex-wrap gap-1.5 text-2xs">
                 <button type="button" className="btn-ghost px-2 py-1" onClick={() => { setOpen(false); onOpenTask(batch.targetId); }}>{t('打开任务终端')}</button>
-                {batch.state === 'verify' && <>
+                {batch.state !== 'sending' &&
                   <button type="button" className="btn-ghost px-2 py-1" onClick={() => { setOpen(false); onOpenFile(batch.cwd, batch.file); }}>{t('打开文件预览')}</button>
+                }
+                {batch.state === 'verify' && <>
                   <button type="button" className="btn-secondary px-2 py-0.5" onClick={() => onApprove(batch.id)}>{t('复核通过')}</button>
                 </>}
                 {['queued', 'interrupted', 'expired', 'manual'].includes(batch.state) && <button type="button" className="btn-ghost px-2 py-1"

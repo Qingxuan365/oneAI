@@ -1,11 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Marked } from 'marked';
 import hljs from 'highlight.js/lib/common';
-import { t } from '../i18n';
+import { getLanguage, t } from '../i18n';
+import { useMarkdownCodeTools } from '../hooks/useMarkdownCodeTools';
 import { useMarkdownOutlineSpy } from '../hooks/useMarkdownOutlineSpy';
 import type { getPreviewColors } from '../previewColors';
 
 const MAX_HIGHLIGHT_BLOCK_CHARS = 100_000;
+const MAX_NUMBERED_LINES = 5000;
 
 const marked = new Marked({ gfm: true, breaks: false });
 
@@ -23,7 +25,19 @@ marked.use({
             : html;
         } catch { /* 高亮失败时保留纯文本 */ }
       }
-      return `<pre><code class="hljs">${html}</code></pre>\n`;
+      const lines = 1 + (text.match(/\n/g)?.length ?? 0);
+      const multi = lines > 1;
+      // 空标记只负责定位行号。保留原有换行和跨行高亮，软换行不产生新行号。
+      const numbered = multi && lines <= MAX_NUMBERED_LINES;
+      if (numbered) {
+        let line = 0;
+        const marker = () => `<span aria-hidden="true" data-md-line="${++line}"></span>`;
+        html = marker() + html.replace(/\n/g, () => '\n' + marker());
+      }
+      const header = multi
+        ? `<div class="md-code-head"><span class="md-code-lang">${escapeHtml(language || t('纯文本'))}</span><span>${escapeHtml(t('{n} 行', { n: lines }))}</span></div>`
+        : '';
+      return `<div class="md-code${multi ? '' : ' md-code-single'}">${header}<pre><code class="hljs${numbered ? ' md-numbered' : ''}">${html}</code></pre></div>\n`;
     },
   },
 });
@@ -90,12 +104,14 @@ export function renderMarkdownDocument(source: string, baseUrl: string | undefin
   }
   const outline = buildOutline(doc);
   const style = getComputedStyle(document.documentElement);
+  const uiFont = style.getPropertyValue('--font-ui').trim() || '"Microsoft YaHei", sans-serif';
+  const codeFont = style.getPropertyValue('--font-code').trim() || 'Consolas, "Microsoft YaHei", monospace';
   const color = (name: keyof NonNullable<typeof previewColors>['tokens']) =>
     `rgb(${previewColors?.tokens[name] ?? (style.getPropertyValue(name).trim() || '128 128 128')})`;
   const css = `
     :root { color-scheme: ${previewColors?.scheme ?? theme}; }
     html, body { margin: 0; background: transparent; }
-    body { padding: 20px 28px 48px; color: ${color('--color-fg')}; font: 14px/1.7 system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif; word-wrap: break-word; }
+    body { padding: 20px 28px 48px; color: ${color('--color-fg')}; font: 14px/1.7 ${uiFont}; word-wrap: break-word; }
     h1, h2, h3, h4, h5, h6 { scroll-margin-top: 16px; }
     .md-layout { display: grid; grid-template-columns: minmax(0, 1fr) 220px; gap: 28px; align-items: start; }
     .md-body { min-width: 0; }
@@ -113,11 +129,43 @@ export function renderMarkdownDocument(source: string, baseUrl: string | undefin
     a:not([href]) { color: inherit; text-decoration: underline dotted; }
     p, ul, ol, blockquote, pre, table { margin: 0 0 1em; }
     blockquote { margin-left: 0; padding: .2em 1em; color: ${color('--color-fg-subtle')}; border-left: 3px solid ${color('--color-line-strong')}; }
-    code { font-family: "Cascadia Code", Consolas, monospace; font-size: .9em; padding: .15em .35em; border-radius: 4px; background: ${color('--color-muted')}; }
+    pre, code, kbd, samp { font-family: ${codeFont}; }
+    code { font-size: .9em; padding: .15em .35em; border-radius: 4px; background: ${color('--color-muted')}; }
     pre { padding: 12px 14px; border-radius: 8px; overflow: auto; background: ${color('--color-panel')}; border: 1px solid ${color('--color-line')}; }
     pre code { padding: 0; background: none; font-size: 12.5px; line-height: 1.6; }
     /* 代码块自动换行，长行不必横向滚动 */
     pre, pre code { white-space: pre-wrap; overflow-wrap: anywhere; }
+    .md-code { container: md-code / inline-size; margin-bottom: 1em; border: 1px solid ${color('--color-line')}; border-radius: 9px; overflow: hidden; background: ${color('--color-panel')}; }
+    .md-code pre { margin: 0; border: none; background: none; border-radius: 0; min-width: 0; }
+    .md-code code { display: block; tab-size: 4; font-size: 13px; line-height: 22px; }
+    .md-code.nowrap pre, .md-code.nowrap code { white-space: pre; }
+    .md-numbered { position: relative; margin-left: 4ch; padding-left: 12px; border-left: 1px solid ${color('--color-line')}; }
+    [data-md-line] { position: absolute; right: calc(100% + 10px); color: ${color('--color-fg-subtle')}; font: normal 11px/22px ${codeFont}; user-select: none; }
+    [data-md-line]::before { content: attr(data-md-line); }
+    .md-code-single, .md-code-head { display: flex; align-items: center; gap: 6px; padding-right: 8px; }
+    .md-code-single pre { flex: 1; padding: 10px 0 10px 14px; }
+    .md-code-head { padding: 5px 8px 5px 14px; border-bottom: 1px solid ${color('--color-line')}; background: ${color('--color-muted')}; color: ${color('--color-fg-subtle')}; font-size: 12px; white-space: nowrap; user-select: none; }
+    .md-code-lang { overflow: hidden; text-overflow: ellipsis; color: ${color('--color-fg')}; }
+    .md-code-lang::before { content: ''; display: inline-block; width: 6px; height: 6px; margin: 0 8px 2px 0; border-radius: 50%; background: ${color('--color-accent')}; }
+    .md-code button { display: inline-flex; align-items: center; justify-content: center; gap: 5px; flex: none; min-height: 30px; padding: 0 10px; background: ${color('--color-control')}; color: ${color('--color-fg')}; border: 0; border-radius: 6px; font: 500 12px ${uiFont}; cursor: pointer; white-space: nowrap; }
+    .md-code button[aria-pressed=true] { background: ${color('--color-selected')}; color: ${color('--color-accent')}; }
+    .md-code button:hover { background: ${color('--color-control-hover')}; }
+    .md-code button:focus-visible { outline: 2px solid ${color('--color-accent')}; }
+    .md-code button:disabled { opacity: .5; cursor: default; }
+    .md-code button[data-copy-status=success] { color: ${color('--color-success')}; }
+    .md-code button[data-copy-status=error] { color: ${color('--color-danger')}; }
+    .md-code-head button:first-of-type { margin-left: auto; }
+    @media (max-width: 400px) { body { padding-inline: 12px; } }
+    @container md-code (max-width: 290px) {
+      .md-code-head { padding-inline: 8px; gap: 4px; }
+      .md-code button { padding-inline: 8px; }
+      .md-code button svg { display: none; }
+      .md-code-lang::before { display: none; }
+    }
+    @container md-code (max-width: 210px) {
+      .md-code-head { flex-wrap: wrap; }
+      .md-code-lang { max-width: 40%; }
+    }
     table { border-collapse: collapse; display: block; overflow: auto; }
     th, td { border: 1px solid ${color('--color-line')}; padding: 5px 10px; }
     th { background: ${color('--color-muted')}; font-weight: 600; }
@@ -160,19 +208,24 @@ export function useThemeKey(): string {
 
 export const MarkdownPreview: React.FC<MarkdownPreviewProps> = ({ source, baseUrl, name, previewColors, onFrameLoad }) => {
   const themeKey = useThemeKey();
+  const language = getLanguage();
+  const connectCodeTools = useMarkdownCodeTools();
   const frameRef = useRef<HTMLIFrameElement>(null);
   const html = useMemo(() => {
     try { return renderMarkdownDocument(source, baseUrl, themeKey.endsWith('|light') ? 'light' : 'dark', previewColors); } catch { return null; }
-  }, [source, baseUrl, themeKey, previewColors]);
+  }, [source, baseUrl, themeKey, previewColors, language]);
   useMarkdownOutlineSpy(frameRef, html);
   if (html === null) return <p role="alert" className="p-4 text-ui text-fg-subtle">{t('这个文件无法预览：渲染时出错。')}</p>;
   return (
     <iframe
       ref={frameRef}
-      onLoad={onFrameLoad ? (event) => onFrameLoad(event.currentTarget) : undefined}
+      onLoad={({ currentTarget }) => {
+        connectCodeTools(currentTarget);
+        onFrameLoad?.(currentTarget);
+      }}
       srcDoc={html}
       title={t('Markdown 预览：{name}', { name })}
-      // 不允许脚本，页面里的 <script> 与事件属性都不执行；同源只为让外层读取滚动位置、高亮大纲当前章节。
+      // 页面内禁止脚本。外层通过同源 DOM 处理大纲、滚动和代码块操作。
       // 外链通过新窗口交给系统浏览器，弹出的窗口不继承沙箱
       sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"
       referrerPolicy="no-referrer"
