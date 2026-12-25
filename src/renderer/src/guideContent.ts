@@ -56,6 +56,9 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
     title: T('终端'),
     icon: SquareTerminal,
     items: [
+      { title: T('分屏与协作'), desc: T('每个窗格需要一个独立任务。点击窗格切换输入目标。'), where: T('顶栏') },
+      { title: T('协作流程'), desc: T('勾选前置步骤可传递确认后的结果。无依赖的步骤可在不同任务中并行。'), where: T('分屏与协作') },
+      { title: T('Git 管理'), desc: T('审核与交接会在所选任务目录新建会话。加入流程只生成草稿，可另选接收任务。'), where: T('分屏与协作') },
       { title: T('保活终端'), desc: T('切换任务、文件夹或打开数据面板时终端不会结束；关闭窗口时可隐藏到托盘，后台任务继续运行。') },
       { title: T('搜索、清屏与导出'), desc: T('Ctrl + Shift + F 搜索终端内容，Ctrl + Shift + K 清屏；顶栏可复制或保存终端日志，滚动时有「回到顶部 / 底部」按钮。'), where: T('顶栏') },
       { title: T('链接、路径与粘贴'), desc: T('按住 Ctrl 单击终端里的网址或文件路径即可打开或预览；可直接粘贴截图和复制的文件，拖入文件会插入其路径。') },

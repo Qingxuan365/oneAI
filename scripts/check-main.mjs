@@ -297,6 +297,58 @@ try {
           setLanguage('zh-CN');
         });
 
+        import { newStep, readyStep, stepMessage, syncStep } from './src/renderer/src/agentFlow';
+        test('agent flow requires submission, activity and manual confirmation', () => {
+          const step = { ...newStep(1, 'a', [], 'D:/repo'), status: 'filled' };
+          const task = { id: 'a', cwd: 'd:/Repo/', status: 'running' };
+          assert.equal(syncStep(step, [task]).status, 'filled');
+          assert.equal(syncStep(step, []).status, 'failed');
+          assert.equal(syncStep(step, [{ ...task, cwd: 'D:/repo.worktrees/b' }]).status, 'failed');
+          const sent = { ...step, status: 'sent' };
+          const waiting = { ...task, status: 'waiting' };
+          assert.equal(syncStep(sent, [waiting]).status, 'sent');
+          const running = syncStep(sent, [task]);
+          assert.equal(running.status, 'running');
+          assert.equal(syncStep(running, [{ ...task, status: 'stopped' }]).status, 'failed');
+          const pending = syncStep(running, [waiting]);
+          assert.equal(pending.status, 'pending');
+          assert.equal(syncStep(pending, [task]).status, 'running');
+          assert.equal(syncStep({ ...pending, status: 'done' }, []).status, 'done');
+        });
+        test('agent flow rejects a dependency from a different working directory', () => {
+          const a = { ...newStep(1, 'codex', [], 'D:/a'), status: 'done', result: 'private' };
+          const b = { ...newStep(2, 'agy', [1], 'D:/b'), name: 'B', prompt: 'review' };
+          assert.equal(readyStep([a,b], b), false);
+          assert.ok(!stepMessage([a,b], b).includes('private'));
+        });
+        test('agent flow historical review uses only the selected revision', () => {
+          const gitRevision = 'a'.repeat(40);
+          for (const worktreeBase of [undefined, 'main']) {
+            const prompt = buildReviewPrompt({ taskTitle: 'A', gitRevision, gitReference: gitRevision + ' src/a.ts', worktreeBase });
+            assert.ok(!/HEAD|git status|git diff --cached/.test(prompt), prompt);
+            assert.ok(prompt.includes(gitRevision) && prompt.includes('src/a.ts'));
+          }
+        });
+        test('agent flow blocks stale gates, permits parallel tasks and passes approved results only', () => {
+          const a = { ...newStep(1, 'codex', [], 'D:/project'), name: 'A', prompt: 'implement' };
+          const b = { ...newStep(2, 'agy', [1], 'D:/project/'), name: 'B', prompt: 'review' };
+          const steps = [a, b];
+          assert.equal(readyStep(steps, a), true);
+          assert.equal(readyStep(steps, { ...a, prompt: ' ' }), false);
+          assert.equal(readyStep(steps, b), false);
+          a.status = 'pending';
+          assert.equal(readyStep(steps, { ...b, dependencies: [] }), true);
+          assert.equal(readyStep(steps, { ...b, dependencies: [], target: a.target }), false);
+          a.status = 'done';
+          assert.equal(readyStep(steps, b), false);
+          a.result = 'approved';
+          assert.equal(readyStep(steps, b), true);
+          assert.equal(readyStep(steps, { ...b, dependencies: [1, 99] }), false);
+          assert.equal(readyStep(steps, { ...b, dependencies: [2] }), false);
+          assert.ok(stepMessage(steps, b).includes('approved'));
+          assert.ok(!stepMessage(steps, { ...b, dependencies: [] }).includes('approved'));
+        });
+
         test('guide content has unique entries and search needs every keyword to match', () => {
           const titles = GUIDE_CHAPTERS.flatMap((c) => c.items.map((i) => i.title));
           assert.ok(GUIDE_CHAPTERS.length >= 10 && titles.length >= 40);
@@ -3201,6 +3253,10 @@ try {
         test('Review and handoff context: Git failures stay unknown, worktree diffs, first prompt and total file count', () => {
           setRendererLanguage('zh-CN');
           // Git 状态：null 是已知非仓库；读取失败只有 notRepo 才算非仓库，其他失败不下结论
+          for (const build of [buildReviewPrompt, buildHandoffPrompt]) {
+            const scoped = build({ taskTitle: 'A', branch: 'main', gitReference: 'abc12345 src/a.ts' });
+            assert.ok(scoped.includes('abc12345 src/a.ts') && scoped.includes('main'));
+          }
           assert.equal(reviewGitContext(null).isGitRepo, false);
           assert.equal(reviewGitContext(undefined).isGitRepo, undefined);
           assert.equal(reviewGitContext({ ok: false, error: 'git: not found' }).isGitRepo, undefined);
@@ -3259,6 +3315,9 @@ try {
           assert.equal(handoffNoteBlocker('starting', idleScreen, false), 'busy');
           assert.equal(handoffNoteBlocker('waiting', null, false), 'approval', 'no screen means we cannot rule out a prompt');
           assert.equal(handoffNoteBlocker('waiting', idleScreen, true), 'draft');
+          for (const line of ['Do you trust this workspace?', 'Select a login method', 'Usage limit reached']) {
+            assert.equal(handoffNoteBlocker('waiting', [line], false), 'approval', line);
+          }
 
           const claude = ['Bash command', '  rm -rf dist', 'Do you want to proceed?', '❯ 1. Yes', '  2. Yes, and don\\'t ask again', '  3. No'];
           const codex = ['Would you like to run the following command?', '$ npm test', '› 1. Yes, proceed', '  2. No, and tell Codex what to do differently', 'Press enter to confirm or esc to cancel'];

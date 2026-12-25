@@ -37,7 +37,7 @@ export function SidebarContextMenu(props: SidebarContextMenuProps) {
   const { menu, setMenu, menuRef, menuGhostRef, menuPos, taskSubmenu, setTaskSubmenu, reviewTriggerRef, handoffTriggerRef, taskSubmenuPanelRef, taskSubmenuGhostRef, taskSubmenuPos } = props.menuCtl;
   const menuTask = menu?.taskId ? tasks.find((task) => task.id === menu.taskId) : undefined;
   const menuSessionId = menuTask ? (props.summaries[menuTask.id]?.sessionId ?? menuTask.historyId) : undefined;
-  const aiClis = useMemo(() => newTaskClis.filter((cli) => cli.id !== 'terminal'), [newTaskClis]);
+  const aiClis = useMemo(() => folderPlusClis.filter((cli) => cli.id !== 'terminal'), [folderPlusClis]);
   const reviewClis = useMemo(() => orderReviewClis(aiClis, menuTask?.groupId), [aiClis, menuTask]);
   const handoffClis = useMemo(() => orderHandoffClis(aiClis, menuTask?.groupId), [aiClis, menuTask]);
   const canShowReview = Boolean(onReviewTask && aiClis.length > 0 && menuTask && menuTask.groupId !== 'terminal');

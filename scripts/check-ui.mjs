@@ -20,6 +20,8 @@ await build({
     import { HomeStart } from './src/renderer/src/components/HomeStart';
     import { Topbar } from './src/renderer/src/components/Topbar';
     import { StatusBar } from './src/renderer/src/components/StatusBar';
+    import { useWorkspaceTools } from './src/renderer/src/hooks/useWorkspaceTools';
+    import { WorkspaceTools } from './src/renderer/src/components/WorkspaceTools';
     import { TerminalViewport, attachImeAnchor, IME_ANCHOR_FINDERS, getLogicalLine, matchToLinkRange, disposeTerminalSafely } from './src/renderer/src/components/TerminalViewport';
     import { resolveAmbientDpr } from './src/renderer/src/components/statusTextSurfaces';
     import { FilePreviewPanel } from './src/renderer/src/components/FilePreviewPanel';
@@ -198,7 +200,7 @@ await build({
         <Sidebar isCollapsed={false} clis={CLIS} folders={[{ path: task.cwd, isExpanded: true }]} tasks={[task]} activeTaskId={task.id}
           onAddFolder={() => {}} onSelectTask={() => window.events.push('select')} onToggleFolder={() => window.events.push('toggle')}
           onReorderFolder={() => {}} onNewTask={() => {}} onCloseTask={() => window.events.push('close')} onRenameTask={(_id, title) => window.events.push('rename:' + title)} />
-        <div className="flex flex-1 min-w-0 flex-col"><Topbar isSidebarCollapsed={false} onToggleSidebar={() => {}} currentGroup={group} activeTask={task} accountName={accountName} language={getLanguage()}
+        <div className="flex flex-1 min-w-0 flex-col"><Topbar onWorkspaceTools={() => {}} isSidebarCollapsed={false} onToggleSidebar={() => {}} currentGroup={group} activeTask={task} accountName={accountName} language={getLanguage()}
           onOpenSearch={() => window.events.push('search')}
           onClearScreen={() => {}} onRestartSession={async () => {}} onExportLogs={async () => ({ success: true })} onOpenHistory={() => {}} onToggleFileTree={() => window.events.push('file-tree')} />
           <div className="flex-1" />
@@ -406,7 +408,7 @@ await build({
           onAddFolder={() => {}} onOpenDashboard={() => window.events.push('open-dashboard')} onSelectTask={(id) => window.events.push('dashboard-task:' + id)}
           onToggleFolder={() => {}} onReorderFolder={() => {}} onNewTask={() => {}} onCloseTask={() => {}} />
         <div className="flex flex-1 flex-col min-w-0 h-full overflow-hidden">
-          <Topbar isSidebarCollapsed={false} onToggleSidebar={() => {}} currentGroup={clis[0]} activeTask={tasks[0] ?? null}
+          <Topbar onWorkspaceTools={() => {}} isSidebarCollapsed={false} onToggleSidebar={() => {}} currentGroup={clis[0]} activeTask={tasks[0] ?? null}
             isDashboardOpen onOpenHistory={() => {}} onToggleFileTree={() => {}} />
           <div className="flex-1 min-h-0 overflow-hidden">
             <DashboardView key={String(window.dashboardEmpty)} isActive accounts={window.accountsFixture} quotas={quotas} visibleClis={clis} tasks={tasks}
@@ -473,6 +475,31 @@ await build({
     window.drawGitConflicts = () => flushSync(() => root.render(<div className="workbench-ui h-screen">
       <GitConflictDiffModal rootPath="D:/GitHub/OneAI" onClose={() => window.events.push('close-git-conflicts')} />
     </div>));
+    const splitRef = React.createRef();
+    function FlowFixture({ tasks, ids, stacked, active }) {
+      const refs = React.useRef(tasks);
+      const [status, setStatus] = React.useState('waiting');
+      const scopedTasks = [tasks[0], { ...tasks[1], id: 'foreign', cwd: 'D:/elsewhere' }, ...tasks.slice(1)];
+      scopedTasks[0] = { ...tasks[0], status };
+      const tools = useWorkspaceTools(refs, splitRef, id => window.selectedPane = id, scopedTasks);
+      window.flowStatus = setStatus;
+      window.flowInput = tools.onFlowInput;
+      window.deliveryTest = { refs, view: splitRef, deliver: tools.props.deliver };
+      const [flow, onFlow] = React.useState(false);
+      const { steps, update } = tools.props;
+      return <WorkspaceTools git={{ clis: [{ id: 'codex', name: 'Codex' }, { id: 'agy', name: 'Antigravity' }], accounts: [], pinned: ['agy'], run: (...args) => window.gitCall = args }} active={ids[active]} tasks={scopedTasks} layout={{ ids, stacked }} onClose={() => {}} onLayout={() => {}}
+        flow={flow} onFlow={onFlow} steps={steps} update={update} snapshot={() => ['reviewed']}
+        deliver={async (id, text) => { window.events.push(id + ':' + text); return true; }} />;
+    }
+    window.drawSplit = (count, active, stacked = false, tools = false) => {
+      const tasks = Array.from({ length: count }, (_, i) => ({ id: 'pane-' + i, groupId: i ? 'agy' : 'codex', title: 'Terminal ' + (i + 1), status: window.splitWaiting ? 'waiting' : 'running', cwd: 'D:/project', createdAt: 1 }));
+      const ids = tasks.map(task => task.id);
+      flushSync(() => root.render(<div className="workbench-ui flex h-screen">
+        <TerminalViewport onFlowInput={(id, sent) => window.flowInput?.(id, sent)} ref={splitRef} tasks={tasks} activeTaskId={ids[active]} panes={ids} stacked={stacked} theme="dark"
+          onPaneSelect={id => window.drawSplit(count, ids.indexOf(id), stacked)} />
+        {tools && <FlowFixture tasks={tasks} ids={ids} stacked={stacked} active={active} />}
+      </div>));
+    };
     window.drawTermMany = (count, active) => {
       const tasks = Array.from({ length: count }, (_, i) => ({ id: 'many-' + i, groupId: 'terminal', title: 'm' + i, status: 'running', cwd: 'D:/GitHub/OneAI', createdAt: 1 }));
       flushSync(() => root.render(<div className="workbench-ui flex h-screen"><TerminalViewport theme="dark" tasks={tasks} activeTaskId={'many-' + active} /></div>));
@@ -589,6 +616,184 @@ app.whenReady().then(async () => {
   };
   try {
     await win.loadFile(require('node:path').join(__dirname, 'fixture.html'));
+    if (process.env.ONEAI_CHECK_SPLIT) {
+      const run = code => win.webContents.executeJavaScript('(async () => {' + code + '})()');
+      const snap = async name => {
+        await win.webContents.capturePage();
+        await run("document.querySelectorAll('.modal-overlay, .modal-panel').forEach(el => el.getAnimations().forEach(a => a.finish()))");
+        await new Promise(resolve => setTimeout(resolve, 360));
+        require('node:fs').writeFileSync(require('node:path').join(__dirname, name + '.png'), (await win.webContents.capturePage()).resize({ width: 800 }).toPNG());
+      };
+      await run(\`
+        Object.assign(window.electronAPI, {
+          getSessionBuffer: async id => 'PS D:/project> echo ' + id, writeSession: async () => true,
+          resizeSession: async () => {}, onSessionData: () => () => {}, onSessionExit: () => () => {}
+        });
+        drawSplit(4, 0);
+      \`);
+      await snap('split');
+      await run(\`
+        const panes = document.querySelectorAll('[data-pane]');
+        if (panes.length !== 4 || panes[3].offsetTop < 300 || panes[3].offsetLeft < 500) throw Error('grid');
+        window.firstPane = panes[0];
+        panes[2].dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+      \`);
+      await snap('focus');
+      await run(\`
+        if (!document.activeElement.closest('#terminal-pane-2')) throw Error('focus');
+        drawSplit(2, 0, true);
+      \`);
+      await snap('stack');
+      await run(\`
+        if (firstPane.clientWidth < 1000 || document.querySelectorAll('[data-pane]').length !== 2) throw Error('stack');
+        drawSplit(2, 0);
+      \`);
+      await snap('columns');
+      await run(\`
+        if (firstPane.clientWidth > 800 || firstPane.clientHeight < 600) throw Error('columns');
+        drawSplit(1, 0);
+      \`);
+      await snap('single');
+      await run(\`
+        if (firstPane !== document.querySelector('[data-pane]') || firstPane.clientWidth < 1000) throw Error('restore');
+        drawSplit(4, 0, false, true);
+      \`);
+      await snap('tools');
+      await run(\`
+        window.clickFlow = async label => {
+          const button = [...document.querySelectorAll('[role=dialog] button')].find(item => item.textContent === label);
+          if (!button || button.disabled) throw Error(label);
+          button.click();
+          await new Promise(resolve => setTimeout(resolve, 30));
+        };
+        window.fillFlow = (label, value) => {
+          const input = document.querySelector('[aria-label="' + label + '"]');
+          Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), 'value').set.call(input, value);
+          input.dispatchEvent(new Event('input', { bubbles: true }));
+        };
+        await clickFlow('协作流程');
+        await clickFlow('添加步骤');
+        fillFlow('步骤名称', '实现功能');
+        fillFlow('步骤提示词', '完成开发');
+        await new Promise(resolve => setTimeout(resolve, 30));
+        await clickFlow('填入任务，不发送');
+        if (!document.body.textContent.includes('待发送') || document.querySelector('[aria-label="交接结果"]')) throw Error('unsubmitted draft treated as result');
+      \`);
+      await snap('flow-filled');
+      await run(\`
+        await clickFlow('标记失败');
+        await clickFlow('重新填入');
+        const write = window.electronAPI.writeSession;
+        await deliveryTest.view.current.insertTextToTerminal('pane-0', 'failed step');
+        window.electronAPI.writeSession = async () => false;
+        const enter = () => document.querySelector('#terminal-pane-0 textarea').dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Enter', code: 'Enter', keyCode: 13 }));
+        enter();
+        await new Promise(resolve => setTimeout(resolve, 80));
+        if (!document.body.textContent.includes('待重试')) throw Error('failed write advanced');
+        window.electronAPI.writeSession = write;
+        await clickFlow('重新填入');
+        await deliveryTest.view.current.insertTextToTerminal('pane-0', 'cancel me');
+        document.querySelector('#terminal-pane-0 textarea').dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'u', code: 'KeyU', keyCode: 85, ctrlKey: true }));
+        await new Promise(resolve => setTimeout(resolve, 80));
+        if (!document.body.textContent.includes('待重试')) throw Error('draft cancellation');
+        await clickFlow('重新填入');
+        if (document.querySelector('[aria-label="接收任务"] option[value=foreign]')) throw Error('foreign project visible');
+        await deliveryTest.view.current.insertTextToTerminal('pane-0', 'first step');
+        const input = document.querySelector('#terminal-pane-0 textarea');
+        input.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Enter', code: 'Enter', keyCode: 13 }));
+        await new Promise(resolve => setTimeout(resolve, 100));
+        if (!document.body.textContent.includes('已发送')) throw Error('missing sent state');
+        flowStatus('running');
+        await new Promise(resolve => setTimeout(resolve, 80));
+        if (!document.body.textContent.includes('运行中') || document.querySelector('[aria-label="交接结果"]')) throw Error('premature approval');
+      \`);
+      await snap('flow-running');
+      await run(\`
+        flowStatus('waiting');
+        await new Promise(resolve => setTimeout(resolve, 80));
+        await clickFlow('读取当前屏幕');
+      \`);
+      await snap('flow-pending');
+      await run(\`
+        await clickFlow('确认结果');
+        await clickFlow('添加步骤');
+        fillFlow('步骤名称', '复核改动');
+        fillFlow('步骤提示词', '检查边界条件，给出测试建议。');
+        document.querySelector('[role=dialog] details').open = true;
+      \`);
+      await snap('flow');
+      await run(\`
+        await clickFlow('填入任务，不发送');
+        if (!window.events.at(-1).startsWith('pane-1:') || !window.events.at(-1).includes('reviewed')) throw Error('handoff');
+        await clickFlow('添加步骤');
+        fillFlow('步骤名称', '测试');
+        fillFlow('步骤提示词', '测试');
+        await new Promise(resolve => setTimeout(resolve, 30));
+        const button = [...document.querySelectorAll('button')].find(el => el.textContent === '填入任务，不发送');
+        if (!button.disabled) throw Error('pending dependency');
+        document.querySelector('fieldset input[type=checkbox]:checked').click();
+        await clickFlow('填入任务，不发送');
+        if (window.events.at(-1).includes('reviewed')) throw Error('unexpected result');
+      \`);
+      await run(\`
+        const { refs, view, deliver } = window.deliveryTest;
+        const target = refs.current[1];
+        const writes = [];
+        window.electronAPI.writeSession = async (id, data) => { writes.push([id, data]); return true; };
+        const send = () => deliver(target.id, 'review' + String.fromCharCode(13, 10, 27) + 'this', 'D:/project');
+        if (await send()) throw Error('busy destination');
+        target.status = 'waiting';
+        if (await deliver(target.id, 'wrong directory', 'D:/other')) throw Error('cross-project write');
+        const original = view.current.readScreenSnapshot;
+        view.current.readScreenSnapshot = () => ['Press enter to approve'];
+        if (await send()) throw Error('approval destination');
+        view.current.readScreenSnapshot = original;
+        if (writes.length || !await send()) throw Error('idle destination');
+        if (writes.length !== 1 || writes[0][0] !== 'pane-1' || writes[0][1] !== 'review  this'
+          || window.selectedPane !== 'pane-1') throw Error('unexpected terminal input');
+        if (await send() || writes.length !== 1) throw Error('draft overwrite');
+        window.splitWaiting = true;
+        drawSplit(4, 0, false, true);
+        await new Promise(resolve => setTimeout(resolve, 60));
+        const before = writes.length;
+        if (!await view.current.sendPromptToTask('pane-0', 'write note') || writes.length !== before + 2
+          || writes.at(-1)[1] !== String.fromCharCode(13)) throw Error('handoff submission');
+        const interrupted = view.current.sendPromptToTask('pane-2', 'write note');
+        await new Promise(resolve => setTimeout(resolve, 40));
+        await view.current.insertTextToTerminal('pane-2', 'manual');
+        if (await interrupted || writes.at(-1)[1] !== 'manual') throw Error('handoff interrupted');
+      \`);
+      await run(\`
+        window.electronAPI.listLocalGitBranches = async () => ({ ok: true, currentBranch: 'main', branches: ['main', 'dev'] });
+        window.electronAPI.readGitStatus = async () => ({ ok: true, branch: 'main', insertions: 1, deletions: 1, entries: [{}] });
+        window.electronAPI.browseGit = async (_, q) => q.kind === 'log'
+          ? { commits: [{ hash: 'abc12345', title: 'Update project settings', date: '2026-12-01', refs: 'main', parents: [] }] }
+          : q.kind === 'files' ? { root: 'D:/project', files: [{ path: q.hash ? 'history.ts' : 'settings.ts', code: 'M', plus: '1', minus: '1' }] }
+          : { diff: ['@@ -1,3 +1,3 @@', ' export const settings = {', '-  limit: 1000,', '+  limit: 2000,', ' };'].join(String.fromCharCode(10)) };
+        await clickFlow('Git 管理');
+        await new Promise(resolve => setTimeout(resolve, 100));
+        const agent = document.querySelector('[aria-label="选择接收 Agent"]');
+        if (!agent.options[1].text.includes('Antigravity')) throw Error('pin order');
+        agent.selectedIndex = 1;
+        agent.dispatchEvent(new Event('change', { bubbles: true }));
+        await clickFlow('一键审核');
+        if (gitCall[0] !== 'review' || gitCall[2] !== 'agy' || !gitCall[4].includes('settings.ts')) throw Error('review context');
+        document.querySelector('[data-git-parents]').closest('button').click();
+      \`);
+      await snap('git-tools');
+      await run(\`
+        await clickFlow('一键审核');
+        if (gitCall[5] !== 'abc12345') throw Error('missing review revision');
+        await clickFlow('一键交接');
+        if (gitCall[0] !== 'handoff' || !gitCall[4].includes('abc12345') || !gitCall[4].includes('history.ts')) throw Error('handoff reference');
+        await clickFlow('差异加入流程');
+        const draft = document.querySelector('[aria-label="步骤提示词"]').value;
+        if (!draft.includes('2000') || !draft.includes('history.ts')) throw Error('diff to workflow');
+      \`);
+      if (await run('return window.uncaughtErrors.length')) throw Error('renderer errors');
+      console.log('Split checks passed');
+      return app.exit(0);
+    }
     if (process.env.ONEAI_CHECK_REVIEW_VIDEO) {
       const clip = require('node:fs').readFileSync(process.env.ONEAI_CHECK_REVIEW_VIDEO).toString('base64');
       await win.webContents.executeJavaScript('window.clipBytes = Uint8Array.from(atob(' + JSON.stringify(clip) + '), c => c.charCodeAt(0))');
@@ -2699,6 +2904,10 @@ app.whenReady().then(async () => {
         await wait(2300);
         check('queued prompt pauses on a trust-folder screen and hands the prompt back instead of pressing Enter',
           !sent('REVIEW-PROMPT') && window.events.includes('blocked:auth:REVIEW-PROMPT'));
+        window.termRef.current.queuePromptOnReady('queue-a', 'APPROVAL-BLOCKED');
+        emitQueue({ id: 'queue-a', data: 'Press enter to approve' });
+        await wait(50);
+        check('queued review stops on operation approval', !sent('APPROVAL-BLOCKED') && window.events.includes('blocked:auth:APPROVAL-BLOCKED'));
         let releaseGate;
         const gate = new Promise((resolve) => { releaseGate = resolve; });
         window.termRef.current.queuePromptOnReady('queue-a', 'HANDOFF-PROMPT', { gate });
@@ -4772,7 +4981,7 @@ app.whenReady().then(async () => {
       const customSubItems = [...(document.querySelector('[data-task-review-submenu]')?.querySelectorAll('[role="menuitem"]') ?? [])];
       check('review submenu ends with the Custom review entry', customSubItems.length > 1 && customSubItems[customSubItems.length - 1].hasAttribute('data-custom-review-trigger'));
       customSubItems[customSubItems.length - 1].click();
-      await wait(80);
+      for (let i = 0; i < 40 && !document.activeElement?.hasAttribute('data-custom-review-focus'); i++) await wait(25);
       const customForm = document.querySelector('[data-custom-review-form]');
       const customClis = [...(customForm?.querySelectorAll('[data-custom-review-cli]') ?? [])].map((b) => b.getAttribute('data-custom-review-cli'));
       console.error('REVIEW_DEBUG ' + JSON.stringify({ form: Boolean(customForm), submenu: Boolean(document.querySelector('[data-task-review-submenu]')), customClis, recent: customForm?.querySelector('[data-custom-review-scope="recent"]')?.getAttribute('aria-checked'), focused: document.activeElement?.hasAttribute('data-custom-review-focus') }));

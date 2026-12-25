@@ -1,5 +1,23 @@
 # OneAI Features
 
+### Split view and collaboration
+
+Open a task and select **Split view and collaboration** in the toolbar. Under **Terminal layout**, choose a single pane, side-by-side panes, stacked panes, or a four-pane grid. Assign distinct existing tasks. Click a pane to direct input, search, and the status bar to it. Selecting an outside task or maximizing the project tree temporarily shows one terminal. Return to a selected task outside the maximized tree to restore the layout.
+
+In **Agent workflow**, name each step and choose its target task and prompt. Targets and dependencies share a working directory. Separate worktrees stay isolated. A new step defaults to the preceding step in that directory. Uncheck it to work in parallel or select several prerequisites to combine results. For example, Codex can implement a change and Antigravity (agy) can review it. Roles and order are configurable.
+
+Open the target terminal first and make sure it is idle with an empty input. Preview the handoff, select **Fill without sending**, review the draft in the terminal, and press Enter. A filled draft stays unsent until the terminal accepts Enter. After the task runs and returns to waiting for input, check the actual output before approval. Enter a result or read the current screen, remove sensitive or irrelevant text, and approve the result. Only direct prerequisites supply results. Each target can have one pending step at a time. Mark a failed step and retry it when ready. Marking a failure leaves the process running.
+
+Layouts and workflows last for the current window session. The workflow does not launch sessions, submit prompts automatically, or infer success from silence.
+
+### Git manager and cross-agent handoff
+
+Go to **Split view and collaboration → Git manager** to switch between existing tasks and their worktrees. Check the current branch, change count, insertions, deletions and conflict indicator. The branch filter affects history only. Uncommitted changes always belong to the selected working directory. Select a commit and file to compare side by side, in unified format or with full context.
+
+Choose an agent and account to start a one-click review or handoff. This uses the existing new-session delivery mechanism with a file path and commit hash or uncommitted marker. Historical reviews cover only the chosen file at the selected commit. Reviews of uncommitted changes and handoffs retain the broader project context. Task menus respect pins from the + picker, with the current CLI last for review and first for handoff. Pin Codex and Antigravity or any other preferred tools.
+
+**Add diff to workflow** quotes selected rows or the current diff up to the selection limit. Check the working directory, branch and text before filling the draft into an existing task.
+
 ### Learning statistics
 
 Open **Dashboard → Learning statistics** to record a learning date, content (up to 500 characters), and duration (1–1440 whole minutes). Dates cannot be in the future. Edit existing entries; records are shown newest first with 20 entries per page and a limit of 10000 records. Set a daily goal of 1–1440 minutes (default 60); the page shows today’s minutes, the selected period’s total and days meeting the current goal, plus a zero-filled daily chart for the last 7 or 30 calendar days including today. Changing the goal recalculates historical goal counts using the new target. Expand daily details for exact values.

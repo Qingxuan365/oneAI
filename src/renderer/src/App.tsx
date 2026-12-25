@@ -9,6 +9,8 @@ import { ReviewDeliveryQueue } from './components/ReviewDeliveryQueue';
 import { useReviewDelivery } from './hooks/useReviewDelivery';
 import { supportsReviewAutoSubmit } from './reviewDelivery';
 import { StatusBar } from './components/StatusBar';
+import { useWorkspaceTools } from './hooks/useWorkspaceTools';
+import { WorkspaceTools } from './components/WorkspaceTools';
 import { QueuedPromptBlockReason, TerminalViewport, TerminalViewportRef } from './components/TerminalViewport';
 import { WorkspaceCliPane } from './components/WorkspaceCliPane';
 import { Modal } from './components/Modal';
@@ -565,6 +567,8 @@ export const App: React.FC = () => {
   const handleSelectTask = useCallback((taskId: string, startIfStopped = true) => {
     selectTaskCore(taskId, startIfStopped, false);
   }, [selectTaskCore]);
+  const tools = useWorkspaceTools(tasksRef, terminalViewportRef, handleSelectTask, tasks);
+  const paneIds = tools.layout.ids.filter(id => tasks.some(task => task.id === id));
   const handleSelectTaskInTreePane = useCallback((taskId: string) => {
     selectTaskCore(taskId, true, true);
   }, [selectTaskCore]);
@@ -844,6 +848,8 @@ export const App: React.FC = () => {
         sessionSince,
         historyTruncated: history?.truncated,
         focus: options?.focus,
+        gitReference: options?.gitReference,
+        gitRevision: options?.gitRevision,
       });
       const reviewTitle = buildReviewTaskTitle(sourceTask.title);
       const result = await handleCreateTask(targetCli.id, reviewTitle, targetCli.defaultCommand, sourceTask.cwd, undefined, targetAccountId, false, taskFolder(sourceTask), sourceTask.worktree);
@@ -865,7 +871,7 @@ export const App: React.FC = () => {
   }, [handleReviewTask]);
 
   // 一键交接：上下文较长时，在同一工作目录新建一个任务窗口，并在就绪后投递交接提示词继续推进未完成功能
-  const handleHandoffTask = useCallback(async (sourceTaskId: string, targetCliId: string, targetAccountId?: string, prefetchedGitStatus?: GitStatusResult | null, reason: 'context' | 'quota' = 'context') => {
+  const handleHandoffTask = useCallback(async (sourceTaskId: string, targetCliId: string, targetAccountId?: string, prefetchedGitStatus?: GitStatusResult | null, reason: 'context' | 'quota' = 'context', gitReference?: string) => {
     const sourceTask = tasksRef.current.find((item) => item.id === sourceTaskId);
     const targetCli = allClisRef.current.find((item) => item.id === targetCliId);
     if (!sourceTask || !targetCli) return;
@@ -897,7 +903,11 @@ export const App: React.FC = () => {
           const prepared = await window.electronAPI?.prepareHandoffFile?.(sourceTask.cwd, buildHandoffFilePath(sourceTask.title)).catch(() => null);
           if (prepared?.ok && await view.sendPromptToTask(sourceTask.id, buildHandoffNotePrompt(prepared.path, workflowOfRef.current(taskFolder(sourceTask))))) {
             handoffFile = prepared.path;
-          }
+          } else if (!await askConfirm({
+            title: t('暂不让原会话写交接文件'),
+            message: t('交接文件准备或提示词投递未完成。请检查原终端是否留有草稿。继续将仅凭项目上下文交接。'),
+            confirmLabel: t('跳过交接文件并交接'),
+          })) return;
         }
       }
       const [gitStatus, history] = await Promise.all([
@@ -913,6 +923,7 @@ export const App: React.FC = () => {
         ...reviewGitContext(gitStatus),
         handoffFile,
         handoffReason,
+        gitReference,
       });
       const handoffTitle = buildHandoffTaskTitle(sourceTask.title);
       const result = await handleCreateTask(targetCli.id, handoffTitle, targetCli.defaultCommand, sourceTask.cwd, undefined, targetAccountId, false, taskFolder(sourceTask), sourceTask.worktree);
@@ -951,7 +962,7 @@ export const App: React.FC = () => {
       : reason === 'input'
         ? t('你在「{title}」的终端里输入过内容，为避免和它混在一起，提示词未自动发送。提示词已复制到剪贴板，需要时粘贴发送即可。', { title })
       : reason === 'auth'
-        ? t('「{title}」的终端在等待确认信任目录或登录，为避免误操作已暂停自动发送。提示词已复制到剪贴板，处理完后粘贴发送即可。', { title })
+        ? t('「{title}」的终端可能需要确认、登录或处理额度问题，已暂停自动发送。提示词已复制，请检查终端和草稿后再提交。', { title })
         : t('「{title}」的终端 15 秒内没有输出，提示词未自动发送，已复制到剪贴板，终端就绪后粘贴发送即可。', { title });
     await notify(t('提示词未自动发送'), message);
   }, [notify]);
@@ -1726,6 +1737,14 @@ ${entry.cwd}`,
 
       {/* 右侧：顶栏 + 终端主视窗 + 底部两行状态栏（额度、资源、时钟） */}
       <div id="workspace-main" className="flex-1 flex flex-col h-full overflow-hidden min-w-0">
+        {tools.toolsOpen && activeTaskId && <WorkspaceTools tasks={tasks} active={activeTaskId}
+          git={{ clis: visibleClis, pinned: settings.pinnedCliIds, accounts: settings.accounts,
+            run: (action, source, cli, account, gitReference, gitRevision) => {
+              tools.setToolsOpen(false);
+              if (action === 'review') handleReviewTaskVoid(source, cli, account, undefined, { scope: 'recent', gitReference, gitRevision });
+              else void handleHandoffTask(source, cli, account, undefined, 'context', gitReference);
+            } }}
+          {...tools.props} snapshot={readScreenSnapshot} layout={{ ...tools.layout, ids: paneIds }} onClose={() => tools.setToolsOpen(false)} />}
         <Topbar
           isSidebarCollapsed={isSidebarCollapsed}
           onToggleSidebar={handleToggleSidebar}
@@ -1745,6 +1764,7 @@ ${entry.cwd}`,
             onOpenTask={(id) => { if (tasksRef.current.some((item) => item.id === id)) handleSelectTask(id, false); }}
             onOpenFile={handlePreviewFile}
           />}
+          onWorkspaceTools={() => tools.setToolsOpen(true)}
           onClearScreen={handleClearScreen}
           onRestartSession={handleRestartActive}
           isDashboardOpen={isDashboardOpen}
@@ -1781,6 +1801,10 @@ ${entry.cwd}`,
             onInsertActiveFile={handleInsertActiveFile}
           >
             <TerminalViewport
+              onFlowInput={tools.onFlowInput}
+              panes={isTreeEmbedded ? undefined : paneIds}
+              stacked={tools.layout.stacked}
+              onPaneSelect={id => handleSelectTask(id, false)}
               theme={resolvedTheme}
               transparentBackground={hasWorkspaceBackground}
               ref={terminalViewportRef}

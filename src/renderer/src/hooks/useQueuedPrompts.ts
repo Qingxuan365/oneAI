@@ -1,3 +1,5 @@
+import { readScreenLines } from '../terminalBuffer';
+import { reviewScreenBlocked } from '../reviewDelivery';
 import React, { useRef, useState } from 'react';
 import { TaskSession } from '../types';
 import { hasVisibleOutput, isCliBlockingPrompt, terminalPlainText } from '../taskStatus';
@@ -108,7 +110,8 @@ export function useQueuedPrompts({ instancesRef, tasksRef, activeTaskIdRef, hidd
     // 信任目录 / 登录确认：暂停自动发送，否则回车会替用户选中默认选项
     const scan = data.length > 8192 ? `${data.slice(0, 4096)} ${data.slice(-4096)}` : data;
     pending.tail = `${pending.tail} ${terminalPlainText(scan)}`.slice(-2000);
-    if (isCliBlockingPrompt(pending.tail)) {
+    // 只检查本轮排队后的输出，避免上一轮已处理的登录提示仍留在屏幕上。
+    if (pending.raw ? isCliBlockingPrompt(pending.tail) : reviewScreenBlocked([pending.tail])) {
       blockQueuedPrompt(taskId, 'auth');
       return;
     }
@@ -178,14 +181,21 @@ export function useQueuedPrompts({ instancesRef, tasksRef, activeTaskIdRef, hidd
     const trimmed = prompt.trim();
     if (!taskId || !trimmed) return false;
     const instance = instancesRef.current.get(taskId);
-    // 尚未创建 xterm 实例时无法得知是否开启 bracketed paste，单行提示词直接写入
-    const input = instance?.term.modes.bracketedPasteMode ? `\x1b[200~${trimmed}\x1b[201~` : trimmed;
-    if (instance) instance.inputVersion++;
-    if (await writePty(taskId, input) !== true) return false;
-    await new Promise<void>((resolve) => window.setTimeout(resolve, 250));
-    const submitted = await writePty(taskId, '\r') === true;
-    if (submitted && instance) instance.hasDraft = false;
-    return submitted;
+    const task = tasksRef.current.find(item => item.id === taskId);
+    if (!instance || !task || !['idle', 'waiting'].includes(task.status) || !instance.snapshotLoaded
+      || instance.hasDraft || pendingPromptsRef.current.has(taskId) || reviewScreenBlocked(readScreenLines(instance.term))) return false;
+    const input = instance.term.modes.bracketedPasteMode ? `\x1b[200~${trimmed}\x1b[201~` : trimmed;
+    const version = ++instance.inputVersion;
+    try {
+      if (await writePty(taskId, input) !== true) return false;
+      instance.hasDraft = true;
+      await new Promise<void>(resolve => window.setTimeout(resolve, 250));
+      if (instancesRef.current.get(taskId) !== instance || instance.inputVersion !== version
+        || reviewScreenBlocked(readScreenLines(instance.term))) return false;
+      const submitted = await writePty(taskId, '\r') === true;
+      if (submitted && instance.inputVersion === version) instance.hasDraft = false;
+      return submitted;
+    } catch { return false; }
   };
 
   /** 用户输入后输入框里可能留有未发送的内容；终端实例还没创建（本次启动后没打开过）时用户不可能输入过 */

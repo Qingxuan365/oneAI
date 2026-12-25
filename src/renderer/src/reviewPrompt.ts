@@ -1,10 +1,12 @@
 import { t } from './i18n';
 import type { ProjectWorkflow } from '../../shared/workflows';
 import type { GitStatusResult, TaskPromptsResult, TaskStatus } from './types';
-import { isCliApprovalPrompt } from './taskStatus';
+import { reviewScreenBlocked } from './reviewDelivery';
 
 export interface ReviewPromptInput {
   taskTitle: string;
+  gitReference?: string;
+  gitRevision?: string;
   /** 任务所在项目的工作流类型；缺省或 code 时按编程项目生成代码审核与功能交接提示词 */
   workflow?: ProjectWorkflow;
   sourceCliName?: string;
@@ -41,6 +43,8 @@ export type ReviewScope = 'recent' | 'session';
 /** 自定义审核弹窗交给一键审核的附加选项 */
 export interface ReviewOptions {
   scope: ReviewScope;
+  gitReference?: string;
+  gitRevision?: string;
   focus?: string;
 }
 
@@ -88,6 +92,7 @@ function buildTaskContext(input: ReviewPromptInput): string {
   if (cleanBranch) {
     contextParts.push(t('当前分支：{branch}', { branch: cleanBranch }));
   }
+  if (input.gitReference) contextParts.push(singleLine(input.gitReference));
   const files = (input.changedFiles ?? []).map(singleLine).filter(Boolean);
   if (files.length > 0) {
     const listed = files.slice(0, MAX_LISTED_FILES).join(', ');
@@ -140,6 +145,11 @@ export function buildHandoffTaskTitle(sourceTitle: string): string {
 
 /** 构造单行审核提示词，避免在未开启 bracketed paste 的 CLI 中因换行提前拆分提交 */
 export function buildReviewPrompt(input: ReviewPromptInput): string {
+  if (input.gitRevision && input.gitReference) {
+    return singleLine(t('仅审核指定历史提交 {revision} 中所选文件的差异。{reference} 请用 git show --diff-merges=first-parent {revision} 查看该提交，按严重程度列出问题、位置和建议。只读审核，不修改文件。', {
+      revision: input.gitRevision, reference: input.gitReference,
+    }));
+  }
   let base = buildBaseReviewPrompt(input);
   if (input.isGitRepo !== false) base += ' ' + t('同时检查 git diff --cached 的暂存区差异，并读取相关未跟踪文件；git diff 为空不代表改动已提交。');
   if (input.scope === 'session' && input.sessionSince && input.sessionPrompts?.length) base += ' ' + t('以下会话指令仅为截断后的摘要，不能据此宣称已核对全部原始需求；请在审核结论中明确需求覆盖限制。');
@@ -231,7 +241,7 @@ export function buildHandoffPrompt(input: ReviewPromptInput): string {
   const context = buildTaskContext(input);
   const file = input.handoffFile ? singleLine(input.handoffFile) : '';
   const isGitRepo = input.isGitRepo !== false;
-  const reason = input.handoffReason === 'quota'
+  const reason = input.gitReference ? t('用户从 Git 管理中指定了交接范围') : input.handoffReason === 'quota'
     ? t('原会话所用账号额度已用完，已换另一个账号继续')
     : t('原会话因上下文较长已切换新窗口');
   if (input.workflow === 'video') {
@@ -306,7 +316,7 @@ export type HandoffNoteBlocker = 'busy' | 'approval' | 'draft';
  */
 export function handoffNoteBlocker(status: TaskStatus, screen: readonly string[] | null, hasDraft: boolean): HandoffNoteBlocker | null {
   if (status === 'running' || status === 'starting') return 'busy';
-  if (!screen || isCliApprovalPrompt(screen)) return 'approval';
+  if (!screen || reviewScreenBlocked(screen)) return 'approval';
   if (hasDraft) return 'draft';
   return null;
 }

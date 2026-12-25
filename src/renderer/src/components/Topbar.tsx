@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { FolderOpen, ChevronRight, GitBranch, LayoutDashboard, Search, Eraser, RotateCcw, Download, Copy, FileText, Check, PanelLeftClose, PanelLeftOpen, Film } from 'lucide-react';
+import { FolderOpen, ChevronRight, GitBranch, LayoutDashboard, Search, Eraser, RotateCcw, Download, Copy, FileText, Check, PanelLeftClose, PanelLeftOpen, PanelsTopLeft, Film } from 'lucide-react';
 import { TaskSession, CliDef } from '../types';
 import { BrandIcon } from './BrandIcon';
 import { t } from '../i18n';
@@ -17,6 +17,7 @@ interface TopbarProps {
   onOpenArtifacts?: () => void;
   newArtifactCount?: number;
   onOpenSearch?: () => void;
+  onWorkspaceTools?: () => void;
   onClearScreen?: () => void;
   onRestartSession?: () => Promise<void>;
   onExportLogs?: (mode: 'copy' | 'save') => Promise<{ success: boolean; error?: string; canceled?: boolean }>;
@@ -36,7 +37,7 @@ export const Topbar: React.FC<TopbarProps> = React.memo(({
   reviewQueue,
   onOpenArtifacts,
   newArtifactCount = 0,
-  onClearScreen,
+  onWorkspaceTools, onClearScreen,
   onRestartSession,
   onExportLogs,
   isDashboardOpen = false,
@@ -151,6 +152,9 @@ export const Topbar: React.FC<TopbarProps> = React.memo(({
         {/* 终端工具：macOS 26 起工具栏按钮不带底框，悬停时才出现浅底色 */}
         {!isDashboardOpen && activeTask && (
           <div id="oneai-terminal-tools" role="group" aria-label={t('终端工具')} className="ml-1 flex shrink-0 items-center gap-0.5">
+            {onWorkspaceTools && <button type="button" onClick={onWorkspaceTools} title={t('分屏与协作')} aria-label={t('分屏与协作')} className="icon-btn">
+              <PanelsTopLeft size={15} />
+            </button>}
             <button type="button" onClick={onOpenSearch} title={t('在终端中搜索关键词 (Ctrl+Shift+F)')} aria-label={t('在终端中搜索')} className="icon-btn">
               <Search size={14} />
             </button>

@@ -80,6 +80,10 @@ interface TerminalViewportProps {
   transparentBackground?: boolean;
   tasks: TaskSession[];
   activeTaskId: string | null;
+  panes?: string[];
+  stacked?: boolean;
+  onFlowInput?: (id: string, sent: boolean) => void;
+  onPaneSelect?: (id: string) => void;
   /** 外部整屏视图（如 Dashboard）覆盖或三栏收缩时为 true，暂停前台即时刷帧与零尺寸 fit */
   hidden?: boolean;
   /** 右侧窄栏模式时使用更紧凑的水平内边距 */
@@ -127,7 +131,7 @@ export const TerminalViewport = React.memo(forwardRef<TerminalViewportRef, Termi
   theme,
   transparentBackground = false,
   tasks,
-  activeTaskId,
+  activeTaskId, panes, stacked, onPaneSelect, onFlowInput,
   fontSize = 15,
   lineHeight = 1.3,
   cursorStyle = 'bar',
@@ -142,6 +146,8 @@ export const TerminalViewport = React.memo(forwardRef<TerminalViewportRef, Termi
   activeOpenFile = null,
   autoAttachActiveFile = false,
 }, ref) => {
+  const flowInputRef = useRef(onFlowInput);
+  flowInputRef.current = onFlowInput;
   const onPreviewFileRef = useRef(onPreviewFile);
   onPreviewFileRef.current = onPreviewFile;
   const onQueuedPromptBlockedRef = useRef(onQueuedPromptBlocked);
@@ -477,6 +483,9 @@ export const TerminalViewport = React.memo(forwardRef<TerminalViewportRef, Termi
   useEffect(() => () => { if (noticeTimerRef.current) window.clearTimeout(noticeTimerRef.current); }, []);
   const tasksRef = useRef(tasks);
   tasksRef.current = tasks;
+  const paneKey = JSON.stringify(activeTaskId && panes?.includes(activeTaskId) ? panes : activeTaskId ? [activeTaskId] : []);
+  const visibleIds = React.useMemo<string[]>(() => JSON.parse(paneKey), [paneKey]);
+  const split = visibleIds.length > 1;
   const activeTaskIdRef = useRef(activeTaskId);
   activeTaskIdRef.current = activeTaskId;
   const { pendingPromptsRef, gatedTaskIds, cancelQueuedPrompt, noteQueuedPromptOutput, queuePromptOnReady, releaseQueuedPromptGate, isPromptGated, sendPromptToTask, hasUnsentInput } = useQueuedPrompts({
@@ -818,11 +827,12 @@ export const TerminalViewport = React.memo(forwardRef<TerminalViewportRef, Termi
     //    未创建实例期间的输出由主进程缓冲，创建时回放。
     const terminalHost = containerRef.current;
     tasks.forEach((task) => {
-      if (task.id === activeTaskId && !instancesRef.current.has(task.id)) {
+      if (visibleIds.includes(task.id) && !instancesRef.current.has(task.id)) {
         const termContainer = document.createElement('div');
         termContainer.id = `terminal-${task.id}`;
         termContainer.className = 'w-full h-full overflow-hidden flex-col justify-center';
-        termContainer.style.display = task.id === activeTaskId ? 'flex' : 'none';
+        termContainer.dataset.pane = task.id;
+        termContainer.style.display = 'flex';
         terminalHost.appendChild(termContainer);
 
         const openResolvedFileUri = (uri: string) => {
@@ -1089,6 +1099,10 @@ export const TerminalViewport = React.memo(forwardRef<TerminalViewportRef, Termi
           // 焦点报告与设备/颜色/光标查询应答由 xterm 自动发送，不应算作用户手动输入而中断交接、审核或模型切换。
           const prevHasDraft = instance.hasDraft;
           const prevDraftText = instance.draftText;
+          const submitting = !receipt && data === '\r' && prevHasDraft && !!prevDraftText.trim();
+          const reportSubmit = (ok: boolean) => {
+            if (submitting && instancesRef.current.get(task.id) === instance) flowInputRef.current?.(task.id, ok);
+          };
           if (!isTerminalProtocolReply(data)) {
             instance.inputVersion++;
             instance.hasDraft = nextDraftState(instance.hasDraft, data);
@@ -1135,6 +1149,7 @@ export const TerminalViewport = React.memo(forwardRef<TerminalViewportRef, Termi
               const inputVersion = instance.inputVersion;
               void writePty(task.id, `\x1b[200~${suffix}\x1b[201~`)?.then((written) => {
                 if (written === false) {
+                  reportSubmit(false);
                   const status = tasksRef.current.find((item) => item.id === task.id)?.status;
                   if (!stoppedHintShown && (status === 'stopped' || status === 'error')) {
                     stoppedHintShown = true;
@@ -1144,10 +1159,13 @@ export const TerminalViewport = React.memo(forwardRef<TerminalViewportRef, Termi
                 }
                 stoppedHintShown = false;
                 window.setTimeout(() => {
-                  if (instancesRef.current.get(task.id) !== instance || instance.inputVersion !== inputVersion) return;
-                  void writePty(task.id, '\r');
+                  if (instancesRef.current.get(task.id) !== instance || instance.inputVersion !== inputVersion) {
+                    reportSubmit(false);
+                    return;
+                  }
+                  void writePty(task.id, '\r')?.then(ok => reportSubmit(ok === true)).catch(() => reportSubmit(false));
                 }, 50);
-              });
+              }).catch(() => reportSubmit(false));
               return;
             }
           }
@@ -1163,12 +1181,18 @@ export const TerminalViewport = React.memo(forwardRef<TerminalViewportRef, Termi
             });
           }
           void write?.then((written) => {
+            reportSubmit(written === true);
+            if (written === true && !receipt && instancesRef.current.get(task.id) === instance) {
+              if (['\x03', '\x15', '\x04'].includes(data) || (prevDraftText && !instance.draftText && data === '\x7f')) {
+                flowInputRef.current?.(task.id, false);
+              }
+            }
             if (written !== false) { stoppedHintShown = false; return; }
             const status = tasksRef.current.find((item) => item.id === task.id)?.status;
             if (stoppedHintShown || (status !== 'stopped' && status !== 'error')) return;
             stoppedHintShown = true;
             term.write(`\r\n\x1b[90m[OneAI] ${t('进程已停止，输入未发送。请点击顶栏的重启按钮重新启动。')}\x1b[0m\r\n`);
-          }).catch(() => {});
+          }).catch(() => reportSubmit(false));
         });
 
         // 上翻查看历史时显示「回到底部」，并提示期间是否有新输出。
@@ -1536,7 +1560,7 @@ export const TerminalViewport = React.memo(forwardRef<TerminalViewportRef, Termi
       }
       return changed ? next : prev;
     });
-  }, [tasks, activeTaskId]);
+  }, [tasks, activeTaskId, visibleIds]);
 
   // 启动失败时把原因写进终端区，避免只剩空白；同一条错误只打印一次
   const printedErrorsRef = useRef<Map<string, string>>(new Map());
@@ -1589,7 +1613,10 @@ export const TerminalViewport = React.memo(forwardRef<TerminalViewportRef, Termi
     else setScrollState({ up: false, fresh: false, canTop: false, altTop: false, altBottom: false });
     instancesRef.current.forEach((instance, id) => {
       const isCurrent = id === activeTaskId;
-      instance.container.style.display = isCurrent ? 'flex' : 'none';
+      const index = visibleIds.indexOf(id);
+      instance.container.style.display = index >= 0 ? 'flex' : 'none';
+      instance.container.style.order = String(index);
+      instance.container.style.padding = split ? '26px 8px 4px' : '';
 
       if (isCurrent && !hiddenRef.current) {
         // 先按当前容器尺寸 fit，再写入隐藏期间攒下的输出，避免按旧宽度排版后再回卷
@@ -1611,7 +1638,7 @@ export const TerminalViewport = React.memo(forwardRef<TerminalViewportRef, Termi
         }, 50);
       }
     });
-  }, [activeTaskId]);
+  }, [activeTaskId, visibleIds, stacked]);
 
   // 从整屏视图（如 Dashboard）切回终端时，容器由 display:none 恢复可见，重新 fit 并同步行列
   const prevHiddenRef = useRef(hidden);
@@ -1687,7 +1714,7 @@ export const TerminalViewport = React.memo(forwardRef<TerminalViewportRef, Termi
 
         // 隐藏的终端（含被 Dashboard 覆盖时）不需要逐帧呈现：攒 250ms 再写入，减少后台高输出任务的写入与解析调度；
         // 积压超过 1 MiB 时立即写入，避免字符串无限增长。切换显示时会立即写入剩余数据。
-        if (hiddenRef.current || id !== activeTaskIdRef.current) {
+        if (hiddenRef.current || instance.container.style.display === 'none') {
           if (instance.pendingData.length > HIDDEN_FLUSH_MAX_LENGTH) instance.flush();
           else if (!instance.flushTimer) instance.flushTimer = setTimeout(() => instance.flush(), HIDDEN_FLUSH_DELAY_MS);
           return;
@@ -1758,23 +1785,22 @@ export const TerminalViewport = React.memo(forwardRef<TerminalViewportRef, Termi
     if (!containerRef.current) return;
 
     let resizeTimer: NodeJS.Timeout | null = null;
-    let lastCols = 0;
-    let lastRows = 0;
+    const sizes = new Map<string, string>();
 
     const resizeObserver = new ResizeObserver(() => {
       if (resizeTimer) clearTimeout(resizeTimer);
       resizeTimer = setTimeout(() => {
         if (hiddenRef.current || !containerRef.current || containerRef.current.clientWidth === 0) return;
-        if (activeTaskId) {
-          const instance = instancesRef.current.get(activeTaskId);
+        for (const id of visibleIds) {
+          const instance = instancesRef.current.get(id);
           if (instance) {
             try {
               instance.fitAddon.fit();
               const { cols, rows } = instance.term;
-              if (cols !== lastCols || rows !== lastRows) {
-                lastCols = cols;
-                lastRows = rows;
-                resizePty(activeTaskId, cols, rows);
+              if (sizes.get(id) !== `${cols}x${rows}`) {
+                sizes.set(id, `${cols}x${rows}`);
+                instance.flush();
+                resizePty(id, cols, rows);
               }
             } catch {
               // ignore
@@ -1789,7 +1815,7 @@ export const TerminalViewport = React.memo(forwardRef<TerminalViewportRef, Termi
       if (resizeTimer) clearTimeout(resizeTimer);
       resizeObserver.disconnect();
     };
-  }, [activeTaskId]);
+  }, [visibleIds, stacked, hidden, compactPadding]);
 
   const activeTask = activeTaskId ? tasks.find((task) => task.id === activeTaskId) : null;
   const activePastedImages = activeTaskId && !hidden ? (pastedImagesByTask[activeTaskId] ?? []) : [];
@@ -1816,7 +1842,21 @@ export const TerminalViewport = React.memo(forwardRef<TerminalViewportRef, Termi
       )}
 
       {/* 留白加在外层容器上，不能加在 .xterm 上 */}
-      <div ref={containerRef} className={`term-host w-full h-full overflow-hidden py-2 ${compactPadding ? 'px-3' : 'px-6'}`} style={{ display: tasks.length === 0 ? 'none' : 'block' }} />
+      <div ref={containerRef} className={`term-host w-full h-full overflow-hidden ${split ? 'gap-px [&>div]:bg-canvas' : compactPadding ? 'py-2 px-3' : 'py-2 px-6'}`}
+        onPointerDownCapture={event => {
+          const id = (event.target as HTMLElement).closest<HTMLElement>('[data-pane]')?.dataset.pane;
+          if (id && id !== activeTaskId) onPaneSelect?.(id);
+        }}
+        style={{ display: !tasks.length ? 'none' : split ? 'grid' : 'block',
+          gridTemplateColumns: stacked ? '1fr' : 'repeat(2,minmax(0,1fr))',
+          gridTemplateRows: stacked || visibleIds.length > 2 ? 'repeat(2,minmax(0,1fr))' : 'minmax(0,1fr)' }} />
+      {split && visibleIds.map((id, i) => (
+        <button key={id} onClick={() => onPaneSelect?.(id)}
+          className={`absolute top-0 truncate px-3 text-left text-2xs h-6 ${activeTaskId === id ? 'bg-selected text-fg' : 'bg-surface text-fg-muted'}`}
+          style={{ left: stacked || i % 2 === 0 ? 0 : '50%', width: stacked ? '100%' : '50%', top: (stacked ? i : Math.floor(i / 2)) * 50 + '%' }}>
+          {tasks.find(task => task.id === id)?.title}
+        </button>
+      ))}
       {/* 回到顶部 / 回到底部：右下角的圆形图标，右边缘与状态栏的日期文字对齐；两者同时出现时回到顶部叠在上方 */}
       {(scrollState.canTop || scrollState.altTop) && (
         <button

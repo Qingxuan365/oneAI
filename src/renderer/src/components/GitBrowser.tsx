@@ -9,12 +9,13 @@ import { GitSplitDiff } from './GitSplitDiff';
 interface Props {
   dir: string;
   branches: string[];
+  actions?: (path: string, hash?: string) => React.ReactNode;
   send?: (prompt: TerminalPrompt) => boolean | Promise<boolean>;
   refresh: () => void;
   close: () => void;
 }
 
-export function GitBrowser({ dir, branches, send, refresh, close }: Props) {
+export function GitBrowser({ dir, branches, send, refresh, close, actions }: Props) {
   const [revision, update] = useState(0);
   const [branch, filter] = useState('');
   const [skip, page] = useState(0);
@@ -90,15 +91,16 @@ export function GitBrowser({ dir, branches, send, refresh, close }: Props) {
       <header className="flex flex-wrap items-center gap-1 border-b border-line px-3 py-2">
         <span className="min-w-0 flex-1 truncate font-medium" title={file?.path}>{file?.path}</span>
         {[t('并排'),t('统一'),t('全文')].map((name,i) => <button className={mode === i ? 'btn-primary' : 'btn-secondary'} key={i} onClick={() => view(i)}>{name}</button>)}
+        {actions && file && actions(file.path, hash)}
         <button className="icon-btn" title={t('文件')} onClick={close}><X size={14}/></button>
       </header>
       {file && listing?.root && (detail?.error ? <p className="p-4 break-all text-danger">{detail.error}</p> : detail ?
-        <Change key={JSON.stringify([hash,file.path,mode,revision])} diff={detail.diff ?? ''} dir={listing.root} file={file.path} label={label} unified={mode === 1} send={send}/> : '…')}
+        <Change key={JSON.stringify([hash,file.path,mode,revision])} diff={detail.diff ?? ''} dir={listing.root} file={file.path} label={label} unified={mode === 1} send={send} toFlow={!!actions}/> : '…')}
     </section>
   </div>;
 }
 
-function Change({ diff, dir, file, label, unified, send }: Pick<Props,'dir'|'send'> & {diff:string;file:string;label:string;unified:boolean}) {
+function Change({ diff, dir, file, label, unified, send, toFlow }: Pick<Props,'dir'|'send'> & {diff:string;file:string;label:string;unified:boolean;toFlow:boolean}) {
   const ref = useRef<HTMLDivElement>(null);
   const [feedback, report] = useState('');
   const lines = useMemo(() => diff.trimEnd().split(/\r?\n/), [diff]);
@@ -111,12 +113,12 @@ function Change({ diff, dir, file, label, unified, send }: Pick<Props,'dir'|'sen
     const text = selected.length ? selected.map(row => row.dataset.quote).join('\n') : diff;
     const prompt = buildSelectionPrompt({ text: label + '\n' + text }, file, dir);
     const ok = prompt && await send?.(prompt);
-    report(ok ? t('已发送到任务终端') : t('终端未接收内容，请检查任务是否正在运行。'));
+    report(ok ? (toFlow ? t('已添加步骤') : t('已发送到任务终端')) : t('终端未接收内容，请检查任务是否正在运行。'));
   }
   return <>
     <div className="flex items-center gap-2 border-b border-line bg-surface px-3 py-1 text-fg-subtle">
       <span className="flex-1">{label}　{feedback}</span>
-      <button className="btn-secondary text-accent" disabled={!send || !diff} onMouseDown={e => e.preventDefault()} onClick={quote}>{t('引用给 Agent')}</button>
+      <button className="btn-secondary text-accent" disabled={!send || !diff} onMouseDown={e => e.preventDefault()} onClick={quote}>{toFlow ? t('差异加入流程') : t('引用给 Agent')}</button>
     </div>
     <div ref={ref} className="preview-code min-h-0 flex-1 overflow-auto">
       {!diff ? <p className="p-4">{t('没有可显示的文本差异')}</p> : lines.length > 12000 ? <pre className="p-2">{diff}</pre> :
