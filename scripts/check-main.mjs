@@ -163,10 +163,10 @@ try {
         import { PtyManager, PtyOutputBatcher, withClaudeMcpConfig, withCodexInlineMode, withCodexMcpFlags } from './src/main/pty-manager';
         import { handleMcpJsonRpc, readActiveOpenFileDetail, registerWorkspaceMcpFile, setActiveOpenFile } from './src/main/active-file-context';
         import { findActiveShellRoots, terminalShellReader } from './src/main/terminal-shell-activity';
-        import { computeSessionUsage, inferAgyContextWindow, parseAgyUsage, parseAgyUsageGroups, parseTomlStrings, readCodexRateWindows } from './src/main/quota-service';
+        import { QuotaService, computeSessionUsage, inferAgyContextWindow, parseAgyUsage, parseAgyUsageGroups, parseTomlStrings, readCodexRateWindows } from './src/main/quota-service';
         import { altScrollKeysFor } from './src/renderer/src/terminalScrollTop';
         import { estimateModelCostUsd } from './src/main/model-pricing';
-        import { buildDashboardStats, readDiskCache, scheduleSaveDiskCache } from './src/main/usage-stats';
+        import { parseClaude, buildDashboardStats, readDiskCache, scheduleSaveDiskCache } from './src/main/usage-stats';
         import { computeDashboardView, dashboardFilterOptions, reconcileDashboardFilter } from './src/renderer/src/dashboardMetrics';
         import { startOutcome, isTerminalProtocolReply, isCliApprovalPrompt, isCliBlockingPrompt, isQuotaExhaustedOutput, terminalPlainText } from './src/renderer/src/taskStatus';
         import { isQuotaExhausted, isRelayCli, pickRelayAccount } from './src/renderer/src/quotaRelay';
@@ -198,7 +198,7 @@ try {
         import { buildFlatRows, buildGitMarks, clampCliPaneWidth, clampTreePaneWidth, CLI_PANE_DEFAULT_WIDTH, CLI_PANE_FLOOR_WIDTH, CLI_PANE_MAX_WIDTH, CLI_PANE_MIN_WIDTH, TREE_PANE_MAX_WIDTH, TREE_PANE_MIN_WIDTH } from './src/renderer/src/projectTreeModel';
         import { joinPath, pickTreeTask, resolveInsertPath, resolveTreeEntryCollapse, taskBelongsToTree, treeProjectRoot } from './src/renderer/src/treeCliPane';
         import { loadSavedSettings, SETTINGS_STORAGE_KEY } from './src/renderer/src/appSettings';
-        import { sanitizeTerminalData } from './src/renderer/src/terminalBuffer';
+        import { appendTerminalChunk, sanitizeTerminalData } from './src/renderer/src/terminalBuffer';
         import { resolveXtermTheme } from './src/renderer/src/terminalThemes';
         import { THEME_IDS } from './src/shared/types';
         import { buildTaskLeadPath, clampSidebarWidth, describeUpdateBadge, groupTasksByFolder, orderHandoffClis, orderReviewClis, SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_WIDTH } from './src/renderer/src/sidebarModel';
@@ -260,7 +260,7 @@ try {
         import { parseCreateTableColumns, readSqliteTable } from './src/main/sqlite-reader';
         import { execFile as execFileOffThread } from './src/main/exec-worker';
         import { buildScreenshotTargets } from './src/renderer/src/screenshotTargets';
-        import { buildTaskModels, taskModelOf } from './src/renderer/src/taskModel';
+        import { buildTaskModels, taskModelOf, taskQuotaOf } from './src/renderer/src/taskModel';
         import { findDefinition, identifierAt, supportsDefinitionJump } from './src/shared/definition';
         import { buildEditMenuTemplate } from './src/main/edit-context-menu';
         import { buildDefinitionRequest } from './src/shared/definitionRequest';
@@ -453,6 +453,24 @@ try {
           assert.equal(findCueIndex(overlap, 5), 0, 'an earlier long cue stays active after a short one ends');
           assert.deepEqual(subtitleCandidates('D:/p/clip.v2.mp4'), ['D:/p/clip.v2.srt', 'D:/p/clip.v2.vtt', 'D:/p/clip.v2.ass', 'D:/p/clip.v2.ssa']);
           assert.deepEqual(subtitleCandidates('D:\\\\p.d\\\\clip'), ['D:\\\\p.d\\\\clip.srt', 'D:\\\\p.d\\\\clip.vtt', 'D:\\\\p.d\\\\clip.ass', 'D:\\\\p.d\\\\clip.ssa']);
+        });
+
+        test('Terminal snapshot deduplicates overlapping PTY batches before sanitization', () => {
+          const target = { lastSeq: 3, pendingData: 'ABC' };
+          const batch = new PtyOutputBatcher((_id, data, seq) => appendTerminalChunk(target, data, seq));
+          batch.setActive('left');
+          batch.push('right', 'ABC', 0);
+          batch.push('right', 'DEF', 3);
+          batch.flush('right');
+          assert.deepEqual(target, { lastSeq: 6, pendingData: 'ABCDEF' });
+          assert.equal(appendTerminalChunk(target, 'EF', 6), '');
+          assert.equal(appendTerminalChunk(target, 'old', 3), '');
+          assert.equal(appendTerminalChunk(target, 'DEF中文🌱', 10), '中文🌱');
+          assert.equal(appendTerminalChunk(target, 'gap', 17), 'gap');
+          assert.equal(appendTerminalChunk(target, 'invalid', NaN), '');
+          assert.equal(appendTerminalChunk(target, 'legacy'), 'legacy');
+          assert.equal(target.pendingData, 'ABCDEF中文🌱gaplegacy');
+          assert.equal(target.lastSeq, 17);
         });
 
         test('PtyOutputBatcher emits monotonic seq and preserves surrogate pairs', async () => {
@@ -2169,6 +2187,91 @@ try {
           assert.equal((await readGitConflictDiff(subdir, file)).ok, false);
         });
 
+        test('Git full selection leaves files staged by a concurrent writer out of the commit', async () => {
+          const repo = path.join(fixtureRoot, 'commit-concurrent');
+          await fsp.mkdir(repo);
+          const git = (...args) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8', windowsHide: true, stdio: 'pipe' });
+          git('init', '-q', '-b', 'main');
+          git('config', 'user.name', 'OneAI Check');
+          git('config', 'user.email', 'check@example.invalid');
+          git('config', 'commit.gpgSign', 'false');
+          git('commit', '--allow-empty', '-qm', 'base');
+          await fsp.writeFile(path.join(repo, 'pick[1].txt'), 'selected');
+          const child = require('node:child_process');
+          const spawn = child.spawn;
+          let injected = false;
+          try {
+            child.spawn = (bin, args, opts) => {
+              if (bin === 'git' && args.includes('commit') && !injected) {
+                injected = true;
+                fs.writeFileSync(path.join(repo, 'late.txt'), 'other agent');
+                git('add', '--', 'late.txt');
+              }
+              return spawn(bin, args, opts);
+            };
+            const result = await commitGitChanges(repo, ['pick[1].txt'], 'full selection');
+            assert.ok(result.ok, result.error);
+          } finally { child.spawn = spawn; }
+          assert.ok(injected);
+          assert.equal(git('ls-tree', '--name-only', 'HEAD').trim(), 'pick[1].txt');
+          assert.equal(git('show', ':late.txt'), 'other agent');
+          assert.equal(git('diff', '--cached', '--name-only').trim(), 'late.txt');
+        });
+
+        test('Git initial selection preserves partial staging when a hook rejects the first commit', async () => {
+          const repo = path.join(fixtureRoot, 'initial-hook');
+          await fsp.mkdir(repo);
+          const git = (...args) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8', windowsHide: true, stdio: 'pipe' });
+          git('init', '-q', '-b', 'main');
+          git('config', 'user.name', 'OneAI Check');
+          git('config', 'user.email', 'check@example.invalid');
+          git('config', 'commit.gpgSign', 'false');
+          git('config', 'core.hooksPath', '.git/hooks');
+          const hook = path.join(repo, '.git', 'hooks', 'pre-commit');
+          await fsp.writeFile(hook, '#!/bin/sh\\necho "initial rejected" >&2\\nexit 1\\n', { mode: 0o755 });
+          const keep = path.join(repo, 'keep.txt');
+          await fsp.writeFile(keep, 'staged');
+          git('add', '--', 'keep.txt');
+          await fsp.writeFile(keep, 'working');
+          await fsp.writeFile(path.join(repo, 'pick[1].txt'), 'new');
+          const before = git('ls-files', '--stage');
+          const failed = await commitGitChanges(repo, ['pick[1].txt'], 'initial');
+          assert.equal(failed.ok, false);
+          assert.match(failed.error, /initial rejected/);
+          assert.equal(git('ls-files', '--stage'), before);
+          assert.equal(await fsp.readFile(keep, 'utf8'), 'working');
+          await fsp.unlink(hook);
+          assert.equal((await commitGitChanges(repo, ['pick[1].txt'], 'retry')).ok, true);
+          assert.equal(git('ls-tree', '--name-only', 'HEAD').trim(), 'pick[1].txt');
+          assert.equal(git('show', ':keep.txt'), 'staged');
+          assert.equal(await fsp.readFile(keep, 'utf8'), 'working');
+        });
+
+        test('Git initial selection never includes staged files beyond the display limit', async () => {
+          const repo = path.join(fixtureRoot, 'initial-selection');
+          await fsp.mkdir(repo);
+          const git = (...args) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8', windowsHide: true, stdio: 'pipe' });
+          git('init', '-q', '-b', 'main');
+          git('config', 'user.name', 'OneAI Check');
+          git('config', 'user.email', 'check@example.invalid');
+          git('config', 'commit.gpgSign', 'false');
+          const files = Array.from({ length: 1001 }, (_, i) => 'f' + String(i).padStart(4, '0'));
+          for (const file of files) fs.writeFileSync(path.join(repo, file), 'staged');
+          git('add', '--', ...files);
+          await fsp.writeFile(path.join(repo, 'f1000'), 'different working copy');
+          const status = await readGitStatus(repo);
+          assert.equal(status.truncated, true);
+          assert.equal(status.totalCount, 1001);
+          assert.equal(status.entries.some(entry => entry.path === 'f1000'), false);
+          const result = await commitGitChanges(repo, ['f0000'], 'first');
+          assert.ok(result.ok, result.error);
+          assert.equal(git('ls-tree', '--name-only', 'HEAD').trim(), 'f0000');
+          assert.equal(git('show', ':f1000'), 'staged');
+          assert.equal(git('show', ':f0001'), 'staged');
+          assert.equal(git('diff', '--cached', '--name-only', '-z').split(String.fromCharCode(0)).filter(Boolean).length, 1000);
+          assert.equal(await fsp.readFile(path.join(repo, 'f1000'), 'utf8'), 'different working copy');
+        });
+
         test('Git commit lists status, previews diffs, commits selected files without sweeping other staged files, and enforces guards', async () => {
           // Porcelain parser handles rename pairs, conflicts, untracked and ignores ignored entries
           const parsed = parseGitStatusPorcelain('R  new.ts\\0old.ts\\0?? untracked.txt\\0UU clash.ts\\0!! ignored.log\\0 M mod.ts\\0');
@@ -2440,6 +2543,126 @@ try {
           assert.equal(altScrollKeysFor('codex'), null);
           assert.equal(altScrollKeysFor('kimi'), null);
           assert.equal(altScrollKeysFor(undefined), null);
+        });
+
+        test('Codex quota keeps long turn context, reads partial appends and orders accounts by event time', async () => {
+          const service = new QuotaService();
+          const home = path.join(fixtureRoot, 'quota-long');
+          const dir = path.join(home, 'sessions', '2026', '12', '26');
+          await fsp.mkdir(dir, { recursive: true });
+          const log = path.join(dir, 'a.jsonl');
+          const other = path.join(dir, 'b.jsonl');
+          const ctx = (effort) => JSON.stringify({ type: 'turn_context', payload: { model: 'astra', effort } });
+          const event = (used, time) => JSON.stringify({ type: 'event_msg', timestamp: new Date(time).toISOString(), payload: {
+            type: 'token_count', rate_limits: { limit_id: 'codex', primary: { window_minutes: 300, used_percent: used } },
+            info: { total_token_usage: { input_tokens: 826291, cached_input_tokens: 771423, output_tokens: 2513, total_tokens: 828804 },
+              last_token_usage: { input_tokens: 66418 }, model_context_window: 258400 },
+          } });
+          const nl = String.fromCharCode(10);
+          const now = Date.now();
+          await fsp.writeFile(log, [ctx('low'), ctx('high'), JSON.stringify({ text: '中'.repeat(500000) }), event(5, now), ''].join(nl));
+          const read = async () => service.readCodexTaskUsage(log, await fsp.stat(log));
+          const current = await read();
+          assert.equal(current?.effort, 'high');
+          assert.equal(current?.cacheHitPercent, 93);
+          assert.equal(current?.tokenInput, 54868);
+          assert.equal(current?.ctxPercent, 26);
+          await fsp.appendFile(log, ctx('medium').slice(0, -3));
+          assert.equal((await read())?.effort, 'high');
+          await fsp.appendFile(log, ctx('medium').slice(-3) + nl);
+          assert.equal((await read())?.effort, 'medium');
+          await fsp.writeFile(other, event(72, now - 4000) + nl);
+          await fsp.utimes(other, new Date(now + 2000), new Date(now + 2000));
+          service.setAccounts([{ key: 'acct', cliId: 'codex', configDir: home }]);
+          assert.equal((await service.refreshQuota('acct')).acct.fiveHourPercent, 95);
+          await fsp.appendFile(log, event(8, now + 3000) + nl);
+          assert.equal((await service.refreshQuota('acct')).acct.fiveHourPercent, 92);
+          assert.equal((await read())?.effort, 'medium');
+          for (let i = 0; i < 11; i++) {
+            const extra = path.join(dir, 'extra-' + i + '.jsonl');
+            await fsp.writeFile(extra, event(30, now - 8000) + nl);
+            await fsp.utimes(extra, new Date(now + i + 6000), new Date(now + i + 6000));
+          }
+          assert.equal((await service.refreshQuota('acct')).acct.fiveHourPercent, 92, 'newer mtimes must not hide the latest rate event');
+          const oldDir = path.join(dir, '..', '01');
+          await fsp.mkdir(oldDir, { recursive: true });
+          const resumed = path.join(oldDir, 'resumed.jsonl');
+          await fsp.writeFile(resumed, ctx('high') + nl + event(17, now + 20000) + nl);
+          await service.readCodexTaskUsage(resumed, await fsp.stat(resumed), home);
+          assert.equal((await service.refreshQuota('acct')).acct.fiveHourPercent, 83, 'include the active session from a different day');
+          const otherHome = path.join(fixtureRoot, 'quota-other');
+          await fsp.mkdir(path.join(otherHome, 'sessions'), { recursive: true });
+          service.setAccounts([{ key: 'acct', cliId: 'codex', configDir: otherHome }]);
+          assert.equal((await service.refreshQuota('acct')).acct.fiveHourPercent, -1, 'a changed account must not inherit the pinned session');
+          service.setAccounts([{ key: 'acct', cliId: 'codex', configDir: home }]);
+          await fsp.writeFile(log, 'broken' + nl);
+          assert.equal((await read())?.effort, undefined);
+        });
+
+        test('quota account isolation discards late results, removals and same-key directory changes for all account CLIs', async () => {
+          for (const [cliId, method] of [['codex', 'fetchCodexQuota'], ['claude', 'fetchClaudeQuota'], ['kimi', 'fetchKimiQuota'], ['grok', 'fetchGrokQuota']]) {
+            const service = new QuotaService();
+            const entry = (name) => ({ key: 'acct', cliId, configDir: path.join(fixtureRoot, name) });
+            let release;
+            const pending = new Promise(resolve => { release = resolve; });
+            let count = 0;
+            service[method] = async () => ++count === 1 ? pending : { cliId, model: 'B', fiveHourPercent: 32 };
+            service.setAccounts([entry('A')]);
+            const first = service.refreshQuota('acct');
+            service.setAccounts([entry('B')]);
+            assert.equal(service.getQuota('acct'), undefined);
+            await service.refreshQuota('acct');
+            release({ cliId, model: 'A', fiveHourPercent: 96 });
+            await first;
+            assert.equal(service.getQuota('acct')?.model, 'B');
+            assert.equal(service.getQuota('acct')?.fiveHourPercent, 32);
+            service.setAccounts([entry('C')]);
+            assert.equal(service.getQuota('acct'), undefined);
+            await service.refreshQuota('acct');
+            service.setAccounts([]);
+            assert.equal(service.getQuota('acct'), undefined);
+            assert.equal(service.getQuota('missing'), undefined);
+          }
+        });
+
+        test('Claude quota and dashboard deduplicate the same valid records and isolate transcripts', async () => {
+          const service = new QuotaService();
+          const file = path.join(fixtureRoot, 'claude-usage.jsonl');
+          const message = (id, model, output) => JSON.stringify({ type: 'assistant', timestamp: new Date().toISOString(),
+            message: { id, model, usage: { input_tokens: 20, output_tokens: output, cache_read_input_tokens: 60, cache_creation_input_tokens: 20 } } });
+          const nl = String.fromCharCode(10);
+          await fsp.writeFile(file, [message('x', 'opus', 2), message('x', 'opus', 9), message('y', '<synthetic>', 999), ''].join(nl));
+          const usage = await service.readClaudeSessionTokens(file);
+          const stats = await parseClaude(file);
+          assert.equal(stats.entries.length, 1);
+          assert.equal(usage.tokens, 109);
+          assert.equal(usage.tokenOutput, stats.entries[0].output);
+          assert.equal(usage.cacheHitPercent, 60);
+          const next = path.join(fixtureRoot, 'claude-usage-next.jsonl');
+          await fsp.writeFile(next, message('x', 'sonnet', 3) + nl);
+          assert.equal((await service.readClaudeSessionTokens(next)).tokens, 103);
+          assert.equal((await service.readClaudeSessionTokens(file)).tokens, 109);
+        });
+
+        test('quota selection keeps CLI and account boundaries on task switches', async () => {
+          const quotas = { one: { cliId: 'codex', effort: 'low', model: 'astra', fiveHourPercent: 95 },
+            two: { cliId: 'codex', effort: 'medium', model: 'astra', fiveHourPercent: 32 } };
+          const task = { groupId: 'codex', status: 'running', accountId: 'one' };
+          const summary = { usage: { model: 'astra', effort: 'high' }, usageScope: 'task' };
+          assert.equal(taskQuotaOf(task, { id: 'codex' }, quotas, summary).effort, 'high');
+          assert.equal(taskModelOf(task, { id: 'codex' }, quotas, summary).effort, 'high');
+          assert.equal(taskQuotaOf({ ...task, accountId: 'two' }, { id: 'codex' }, quotas).fiveHourPercent, 32);
+          assert.equal(taskQuotaOf(task, { id: 'claude' }, quotas), undefined);
+          assert.equal(taskQuotaOf({ ...task, accountId: 'gone' }, { id: 'codex' }, quotas, summary), undefined);
+          const service = new QuotaService();
+          let release;
+          service.fetchOpenCodeQuota = () => new Promise(resolve => { release = resolve; });
+          const first = service.refreshQuota('opencode');
+          service.fetchOpenCodeQuota = async () => ({ cliId: 'opencode', model: 'new' });
+          await service.refreshQuota('opencode');
+          release({ cliId: 'opencode', model: 'old' });
+          await first;
+          assert.equal(service.getQuota('opencode').model, 'new');
         });
 
         test('Codex quota uses window duration and keeps missing or expired balances unknown', () => {
@@ -5041,6 +5264,43 @@ try {
           }
         });
 
+        test('git worktree refuses unrelated histories, changed branches and changes during cleanup', async () => {
+          const repo = path.join(fixtureRoot, 'wt-guard');
+          await fsp.mkdir(repo);
+          const git = (cwd, ...args) => execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8', windowsHide: true, stdio: 'pipe' });
+          git(repo, 'init', '-q', '-b', 'main');
+          git(repo, 'config', 'user.name', 'OneAI Check');
+          git(repo, 'config', 'user.email', 'check@example.invalid');
+          git(repo, 'config', 'commit.gpgSign', 'false');
+          git(repo, 'commit', '--allow-empty', '-qm', 'base');
+          const created = await createWorktree(repo, 'guard');
+          assert.ok(created.ok);
+          const wt = created.worktree;
+          git(wt.path, 'commit', '--allow-empty', '-qm', 'work');
+          git(repo, 'switch', '--orphan', 'unrelated');
+          git(repo, 'commit', '--allow-empty', '-qm', 'other history');
+          const unrelated = { ...wt, base: 'unrelated' };
+          assert.equal((await mergeWorktree(unrelated)).ok, false, 'no common ancestor is not a successful merge');
+          assert.equal(await readWorktreeStats(unrelated), null);
+          assert.equal((await mergeWorktree({ ...wt, base: 'missing' })).ok, false);
+          git(repo, 'switch', 'main');
+          git(wt.path, 'switch', '-c', 'changed');
+          assert.equal((await mergeWorktree(wt)).ok, false);
+          git(wt.path, 'switch', wt.branch);
+          assert.equal((await removeWorktree(wt)).ok, false, 'unmerged commits are retained');
+          assert.equal((await mergeWorktree(wt)).ok, true);
+          const late = path.join(wt.path, 'late.txt');
+          await fsp.writeFile(late, 'arrived after merge');
+          assert.equal((await removeWorktree(wt)).ok, false);
+          assert.equal(await fsp.readFile(late, 'utf8'), 'arrived after merge');
+          git(wt.path, 'add', 'late.txt');
+          git(wt.path, 'commit', '-qm', 'late');
+          assert.equal((await removeWorktree(wt)).ok, false);
+          assert.equal((await mergeWorktree(wt)).ok, true);
+          assert.equal((await removeWorktree(wt)).ok, true);
+          assert.equal(await fsp.readFile(path.join(repo, 'late.txt'), 'utf8'), 'arrived after merge');
+        });
+
         test('git worktree tasks are created beside the repo, report diff stats, merge back and are removed', async () => {
           const repo = path.join(fixtureRoot, 'wt-repo');
           const sub = path.join(repo, 'sub');
@@ -5055,6 +5315,7 @@ try {
           assert.equal(empty.ok, false, 'a repo without commits cannot host a worktree');
           const outside = await fsp.mkdtemp(path.join(os.tmpdir(), 'oneai-nogit-'));
           try {
+            assert.equal(await hasGitMarker(outside), false, 'worktree fixture must be outside any Git repository');
             assert.equal((await createWorktree(outside, 'x')).ok, false);
           } finally {
             await fsp.rm(outside, { recursive: true, force: true });
@@ -5127,7 +5388,8 @@ try {
           assert.equal(conflict.ok, false);
           assert.equal(git(repo, 'status', '--porcelain').trim(), '', 'aborted merge leaves no conflict markers behind');
           assert.equal(fs.existsSync(path.join(repo, '.git', 'MERGE_HEAD')), false);
-          assert.deepEqual(await removeWorktree(second.worktree), { ok: true });
+          assert.equal((await removeWorktree(second.worktree)).ok, false, 'failed merge cannot trigger automatic removal');
+          assert.deepEqual(await removeWorktree(second.worktree, 'discard'), { ok: true });
           assert.equal((await removeWorktree({ ...second.worktree, branch: 'main' })).ok, false);
         });
 

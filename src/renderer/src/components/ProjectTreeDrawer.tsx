@@ -3,7 +3,7 @@ import { GitBrowser } from './GitBrowser';
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ChevronDown, ChevronsDownUp, FolderOpen, FolderTree, GitBranch, GitCommitHorizontal, GitMerge, Maximize2, Minimize2, RefreshCw, Search, X } from 'lucide-react';
-import { FilePreviewPanel } from './FilePreviewPanel';
+import { FilePreviewPanel, type PreviewGitGuard } from './FilePreviewPanel';
 import type { ReviewTargets } from './AnnotationPanel';
 import type { ProjectWorkflow } from '../../../shared/workflows';
 import type { TerminalPrompt } from '../previewSelection';
@@ -31,6 +31,8 @@ import { useTreePaneResize } from '../hooks/useTreePaneResize';
 import { PREVIEW_PANE_MIN_WIDTH, TREE_PANE_MAX_WIDTH, TREE_PANE_MIN_WIDTH } from '../projectTreeModel';
 
 interface ProjectTreeDrawerProps {
+  gitGuardRef?: React.RefObject<PreviewGitGuard>;
+  beforeBranchSwitch?: (root: string) => Promise<boolean>;
   onDirtyChange?: (dirty: boolean) => void;
   minimap?: boolean;
   previewBackgroundColor?: string;
@@ -70,7 +72,7 @@ interface ProjectTreeDrawerProps {
 /** 项目目录树抽屉：组合目录缓存、Git、搜索与反馈 hooks；行、搜索结果与右键菜单在 ./projectTree/ */
 export const ProjectTreeDrawer: React.FC<ProjectTreeDrawerProps> = React.memo(({
   isOpen,
-  onDirtyChange,
+  gitGuardRef, beforeBranchSwitch, onDirtyChange,
   onClose,
   rootPath,
   gitBranch,
@@ -131,7 +133,19 @@ export const ProjectTreeDrawer: React.FC<ProjectTreeDrawerProps> = React.memo(({
   const tree = useProjectTreeCache(isOpen, rootPath);
   const { version, refreshing, projKey, projectCache, expanded, dirs, rootState, refreshAll, toggleFolder } = tree;
   const refreshTree = useCallback((root: string) => refreshAll(root, false), [refreshAll]);
-  const git = useProjectGit({ isOpen, rootPath, gitBranch, onGitBranchChanged, refreshTree });
+  const localGuard = useRef<PreviewGitGuard>(null);
+  const editorGuard = gitGuardRef ?? localGuard;
+  const git = useProjectGit({ isOpen, rootPath, gitBranch, refreshTree,
+    beforeSwitch: async () => {
+      if (editorGuard.current && !await editorGuard.current.prepare()) return false;
+      return beforeBranchSwitch ? beforeBranchSwitch(rootPath) : true;
+    },
+    onGitBranchChanged: (dir, branch) => {
+      const editor = editorGuard.current;
+      if (editor && !editor.dirty && folderKey(editor.cwd) === folderKey(dir)) editor.close();
+      onGitBranchChanged?.(dir, branch);
+    },
+  });
   const { gitBranches, gitSwitchError, switchingGitBranch, gitChangeCount, gitMarks, refreshGitChangeCount, handleSwitchGitBranch } = git;
   const { feedback, copyText, copyFile, handleInsert, statusText, statusOk, statusErr } = useTreeFeedback(rootPath, onInsertPath);
   const [gitView, setGitView] = useState(false);
@@ -637,7 +651,7 @@ export const ProjectTreeDrawer: React.FC<ProjectTreeDrawerProps> = React.memo(({
       )}
 
       </div>
-      {maximized && (editorPath ? <FilePreviewPanel embedded onSendPrompt={onSendPrompt} onRevealInTree={(cwd, path) => { void revealPathInTree(cwd, path); }} onActiveContentChange={onActiveContentChange} workflow={workflowOf?.(editorCwdRef.current)} reviewTargets={reviewTargetsFor?.(editorCwdRef.current)} minimap={minimap} previewBackgroundColor={previewBackgroundColor} language={language} cwd={editorCwdRef.current} filePath={editorPath} line={editorLine} openedAt={editorOpenedAt} onNavigate={(path, line) => { if (!editorDirty) { setEditorPath(path); setEditorLine(line); setEditorOpenedAt(Date.now()); } }} onFileSaved={() => { void refreshTree(rootPath); }} width={600} onResize={() => {}} onClose={() => { setEditorDirty(false); setEditorPath(null); }} onDirtyChange={setEditorDirty} /> : creative ? (
+      {maximized && (editorPath ? <FilePreviewPanel gitGuardRef={editorGuard} embedded onSendPrompt={onSendPrompt} onRevealInTree={(cwd, path) => { void revealPathInTree(cwd, path); }} onActiveContentChange={onActiveContentChange} workflow={workflowOf?.(editorCwdRef.current)} reviewTargets={reviewTargetsFor?.(editorCwdRef.current)} minimap={minimap} previewBackgroundColor={previewBackgroundColor} language={language} cwd={editorCwdRef.current} filePath={editorPath} line={editorLine} openedAt={editorOpenedAt} onNavigate={(path, line) => { if (!editorDirty) { setEditorPath(path); setEditorLine(line); setEditorOpenedAt(Date.now()); } }} onFileSaved={() => { void refreshTree(rootPath); }} width={600} onResize={() => {}} onClose={() => { setEditorDirty(false); setEditorPath(null); }} onDirtyChange={setEditorDirty} /> : creative ? (
         <section data-creative-list className="min-w-0 flex-1 overflow-auto px-6 py-6">
           <h2 className="mb-4 text-lg font-semibold">{selected?.label ?? (workflow === 'video' ? t('视频创作') : t('写作'))}</h2>
           {listing?.error || (!listing || listing.loading ? t('读取中…') : !listing.entries.length ? t('此目录暂无文件') :

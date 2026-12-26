@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Account, CliDef, TaskSession, TaskSummary } from '../types';
 import { summaryFormatOf } from '../taskSummary';
 import { isTaskAlive } from '../taskStatus';
@@ -9,21 +9,27 @@ import { folderKey } from '../workspaceState';
  * 使用账号的任务读该账号的配置目录；任务进入停止态后再补读最后一次摘要，收敛后不再每 5 秒重扫。
  */
 export function useTaskSummaries(tasks: TaskSession[], accounts: Account[], allClis: CliDef[], activeTaskId: string | null) {
-  const [summaries, setSummaries] = useState<Record<string, TaskSummary>>({});
+  const [refreshTick, setRefreshTick] = useState(0);
+  const refreshSummaries = useCallback(() => setRefreshTick(n => n + 1), []);
+  const scope = JSON.stringify([accounts.map(a => [a.id, a.cliId, a.configDir]), tasks.filter(t => t.accountId).map(t => [t.id, t.accountId]).sort()]);
+  const [snapshot, setSnapshot] = useState<{ scope: string; data: Record<string, TaskSummary> }>({ scope, data: {} });
+  const summaries = snapshot.scope === scope ? snapshot.data : {};
   const summariesRef = useRef(summaries);
   summariesRef.current = summaries;
   const settledStoppedIdsRef = useRef(new Set<string>());
+  useEffect(() => { settledStoppedIdsRef.current.clear(); }, [scope]);
   const summaryCandidates = useMemo(() => {
     const cliById = new Map(allClis.map((cli) => [cli.id, cli]));
     return tasks.flatMap((task) => {
       const format = summaryFormatOf(task.groupId, cliById.get(task.groupId));
       if (!format) return [];
       const account = task.accountId ? accounts.find((item) => item.id === task.accountId) : undefined;
-      if (task.accountId && !account) return [];
+      if (task.accountId && account?.cliId !== format) return [];
       return [{ id: task.id, alive: isTaskAlive(task.status), cliId: format, cwd: task.cwd, createdAt: task.createdAt, historyId: task.historyId, configDir: account?.configDir }];
     });
   }, [tasks, accounts, allClis]);
-  const summaryKey = JSON.stringify([summaryCandidates, activeTaskId]);
+  const activeAccount = tasks.find(t => t.id === activeTaskId)?.accountId;
+  const summaryKey = JSON.stringify([summaryCandidates, activeTaskId, scope, refreshTick]);
   useEffect(() => {
     const read = window.electronAPI?.getTaskSummaries;
     if (!read || summaryCandidates.length === 0) return;
@@ -66,12 +72,18 @@ export function useTaskSummaries(tasks: TaskSession[], accounts: Account[], allC
         }));
       if (toFetch.length === 0) return;
       pending = true;
-      void read(toFetch).then((fetched) => {
+      void read(toFetch).then(async fetched => {
         if (disposed) return;
+        // 先让主进程定位本次活动会话，再取该账号额度，避免跨天会话晚一个轮询周期。
+        if (activeCandidate?.cliId === 'codex') {
+          await window.electronAPI?.refreshQuota?.(activeAccount ?? 'codex').catch(() => {});
+          if (disposed) return;
+        }
         for (const id of stoppedFetchIds) {
           if (Object.prototype.hasOwnProperty.call(fetched, id)) settledStoppedIdsRef.current.add(id);
         }
-        setSummaries((prev) => {
+        setSnapshot((current) => {
+          const prev = current.scope === scope ? current.data : {};
           const next: Record<string, TaskSummary> = {};
           let changed = false;
           for (const id of validIds) {
@@ -82,8 +94,8 @@ export function useTaskSummaries(tasks: TaskSession[], accounts: Account[], allC
               next[id] = prev[id];
             }
           }
-          if (!changed && Object.keys(prev).length === Object.keys(next).length) return prev;
-          return next;
+          if (current.scope === scope && !changed && Object.keys(prev).length === Object.keys(next).length) return current;
+          return { scope, data: next };
         });
       }).catch(() => {}).finally(() => { pending = false; });
     };
@@ -102,5 +114,5 @@ export function useTaskSummaries(tasks: TaskSession[], accounts: Account[], allC
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [summaryKey]);
 
-  return { summaries, summariesRef };
+  return { summaries, summariesRef, refreshSummaries };
 }

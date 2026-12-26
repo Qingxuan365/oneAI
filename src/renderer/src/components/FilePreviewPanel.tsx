@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom';
 import { SelectionRewrite } from './SelectionRewrite';
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Captions, CaseSensitive, ChevronDown, ChevronUp, Columns2, FolderTree, GitCompareArrows, Pencil, RefreshCw, Save, Search, SendHorizontal, SpellCheck, X } from 'lucide-react';
@@ -42,7 +43,15 @@ interface PreviewToken {
   className?: string;
 }
 
+export interface PreviewGitGuard {
+  cwd: string;
+  dirty: boolean;
+  prepare: (deleting?: boolean) => Promise<boolean>;
+  close: () => void;
+}
+
 interface FilePreviewPanelProps {
+  gitGuardRef?: React.Ref<PreviewGitGuard>;
   embedded?: boolean;
   onDirtyChange?: (dirty: boolean) => void;
   onFileSaved?: () => void;
@@ -195,7 +204,7 @@ function formatSize(size?: number): string {
 }
 
 /** 文件预览与文本源码编辑；保存校验由主进程执行。 */
-export const FilePreviewPanel: React.FC<FilePreviewPanelProps> = React.memo(({ cwd, filePath, line: requestedLine, onNavigate, openedAt, minimap = true, previewBackgroundColor = '', width, onResize, onResetWidth, onClose, embedded = false, onDirtyChange, onFileSaved, onSendPrompt, onRevealInTree, onActiveContentChange, workflow, reviewTargets }) => {
+export const FilePreviewPanel: React.FC<FilePreviewPanelProps> = React.memo(({ gitGuardRef, cwd, filePath, line: requestedLine, onNavigate, openedAt, minimap = true, previewBackgroundColor = '', width, onResize, onResetWidth, onClose, embedded = false, onDirtyChange, onFileSaved, onSendPrompt, onRevealInTree, onActiveContentChange, workflow, reviewTargets }) => {
   const previewColors = useMemo(() => getPreviewColors(previewBackgroundColor), [previewBackgroundColor]);
   const [editing, setEditing] = useState(false);
   const [focusWriting, setFocusWriting] = useState(false);
@@ -248,7 +257,30 @@ export const FilePreviewPanel: React.FC<FilePreviewPanelProps> = React.memo(({ c
         ? { ...current, size: new TextEncoder().encode(draft.content).length, content: draft.content, changes: undefined }
         : current);
       onFileSaved?.();
+      return true;
     } catch (error) { setSaveError(String(error)); } finally { setSaving(false); }
+  };
+  const [gitRequest, setGitRequest] = useState<{ deleting: boolean; resolve: (ok: boolean) => void } | null>(null);
+  const waiting = useRef<((ok: boolean) => void) | null>(null);
+  useLayoutEffect(() => () => { waiting.current?.(false); waiting.current = null; }, []);
+  React.useImperativeHandle(gitGuardRef, () => ({
+    cwd, dirty: dirty || saving,
+    close: onClose,
+    prepare: async (deleting = false) => {
+      if (saving || pending || readingConflict || conflictReview || waiting.current) return false;
+      if (!dirty) return true;
+      return new Promise<boolean>(resolve => {
+        waiting.current = resolve;
+        setGitRequest({ deleting, resolve });
+      });
+    },
+  }));
+  const finishGit = (ok: boolean) => {
+    if (!gitRequest || waiting.current !== gitRequest.resolve) return;
+    waiting.current = null;
+    setGitRequest(null);
+    if (ok) { discard(); onClose(); }
+    gitRequest.resolve(ok);
   };
   const asideRef = useRef<HTMLElement | null>(null);
   const [result, setResult] = useState<FilePreviewResult | null>(null);
@@ -932,6 +964,19 @@ export const FilePreviewPanel: React.FC<FilePreviewPanelProps> = React.memo(({ c
       </Modal>}
       {subtitleEditable && subtitleKey === draftKey && result?.kind === 'text' && <SubtitleEditor cwd={cwd} file={result.path || filePath} original={result.content}
         onClose={() => setSubtitleKey(null)} onSaved={() => setReloadCount((count) => count + 1)} />}
+      {gitRequest && createPortal(<div className="workbench-ui">
+        <Modal isOpen titleId="git-draft-title" title={t('有未保存的修改')} widthClass="max-w-md"
+          closeDisabled={saving} onClose={() => finishGit(false)} footer={<>
+            <button type="button" className="btn-secondary" autoFocus disabled={saving} onClick={() => finishGit(false)}>{t('取消')}</button>
+            <button type="button" className="btn-danger" disabled={saving} onClick={() => finishGit(true)}>{t('放弃修改')}</button>
+            <button type="button" className="btn-primary" disabled={saving || !draft || draft.content === draft.original}
+              onClick={async () => { if (await save()) finishGit(!gitRequest.deleting); }}>{t('保存文件')}</button>
+          </>}>
+          <p className="break-all text-ui">{t('「{name}」里有未保存的修改，请先保存或放弃修改。', { name: filePath })}</p>
+          {gitRequest.deleting && <p className="mt-2 text-xs text-warning">{t('保存文件会取消本次工作树删除。')}</p>}
+          {saveError && <p role="alert" className="mt-2 break-words text-xs text-danger">{saveError}</p>}
+        </Modal>
+      </div>, document.body)}
       <ConfirmDialog options={pending ? { title: t('有未保存的修改'), message: t('放弃未保存的修改并继续？'), confirmLabel: t('放弃修改'), danger: true } : null} onResolve={(confirmed) => { const action = pending; setPending(null); if (confirmed) { discard(); action?.(); } }} />
       <div className="relative flex min-h-0 flex-1">
         {selectionSend.feedback && <div role="status" data-preview-send-feedback className="pointer-events-none absolute left-1/2 top-2 z-10 -translate-x-1/2 rounded-lg bg-panel/95 px-2.5 py-1 text-2xs text-fg-subtle shadow-sm ring-1 ring-line/70">{selectionSend.feedback === 'sent' ? t('已发送到任务终端') : selectionSend.feedback === 'empty' ? t('请先选中要发送的内容') : t('终端未接收内容，请检查任务是否正在运行。')}</div>}

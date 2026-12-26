@@ -442,17 +442,17 @@ export async function readTaskSummaries(raw: unknown): Promise<Record<string, Ta
             fallbackModel: await getCodexFallbackModel(),
           });
           if (costUsd !== undefined) summary.costUsd = costUsd;
-        }
-        if (cliId !== 'codex' || !task.includeUsage) continue;
-        if (canUseSession(task, tasks, sessions, session) && session?.file && session.stat) {
-          summary.usage = await quotaService.readCodexTaskUsage(session.file, session.stat);
-          if (summary.usage) summary.usageScope = 'task';
-        } else if (!task.historyId) {
+          const usage = await quotaService.readCodexTaskUsage(session.file, session.stat, task.includeUsage ? home : undefined);
+          if (usage && (task.includeUsage || usage.model)) {
+            summary.usage = task.includeUsage ? usage : { model: usage.model, effort: usage.effort };
+            summary.usageScope = 'task';
+          }
+        } else if (cliId === 'codex' && task.includeUsage && !task.historyId) {
           if (!recentUsage) {
             const candidates = (codex?.usageFiles.get(fKey) ?? [])
               .sort((a, b) => b.stat.mtimeMs - a.stat.mtimeMs)
               .slice(0, MAX_SESSIONS_PER_GROUP);
-            recentUsage = quotaService.readLatestCodexUsage(candidates);
+            recentUsage = quotaService.readLatestCodexUsage(candidates, home);
           }
           summary.usage = await recentUsage;
           if (summary.usage) summary.usageScope = 'latest';

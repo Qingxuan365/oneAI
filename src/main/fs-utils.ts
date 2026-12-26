@@ -116,3 +116,40 @@ export function setBoundedMap<K, V>(map: Map<K, V>, key: K, value: V, maxSize: n
     map.delete(oldest);
   }
 }
+
+/** 逐行读取会话文件；按游标切分避免大块或超长单行产生 O(N^2) 字符串切片拷贝 */
+export async function readLines(file: string, onLine: (line: string) => void): Promise<void> {
+  const decoder = new StringDecoder('utf8');
+  let pending = '';
+  const feed = (chunk: Uint8Array) => {
+    const str = decoder.write(Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength));
+    const firstNl = str.indexOf('\n');
+    if (firstNl < 0) {
+      pending += str;
+      return;
+    }
+    onLine(pending ? pending + str.slice(0, firstNl) : str.slice(0, firstNl));
+    pending = '';
+    let pos = firstNl + 1;
+    let newline: number;
+    while ((newline = str.indexOf('\n', pos)) >= 0) {
+      onLine(str.slice(pos, newline));
+      pos = newline + 1;
+    }
+    if (pos < str.length) pending = str.slice(pos);
+  };
+  const stream = fs.createReadStream(file);
+  try {
+    if (file.endsWith('.zst')) {
+      const zstd = new ZstdDecompress((chunk) => feed(chunk));
+      for await (const chunk of stream) zstd.push(chunk as Buffer);
+      zstd.push(new Uint8Array(0), true);
+    } else {
+      for await (const chunk of stream) feed(chunk as Buffer);
+    }
+    pending += decoder.end();
+    if (pending) onLine(pending);
+  } finally {
+    stream.destroy();
+  }
+}

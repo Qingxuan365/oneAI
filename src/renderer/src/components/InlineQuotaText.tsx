@@ -23,7 +23,11 @@ interface InlineQuotaTextProps {
 
 type Tone = 'warn' | 'bad' | 'plain';
 const TONE_TEXT: Record<Tone, string> = { warn: 'text-warning', bad: 'text-danger', plain: 'text-fg' };
-const TONE_FILL: Record<Tone, string> = { warn: 'bg-warning', bad: 'bg-danger', plain: 'bg-accent' };
+const TONE_FILL: Record<Tone, string> = {
+  warn: 'bg-warning quota-fill-warn',
+  bad: 'bg-danger quota-fill-bad',
+  plain: 'bg-accent quota-fill-accent',
+};
 const FIVE_HOUR_LABEL = '5h limit:';
 const WEEKLY_LABEL = 'Weekly limit:';
 const resetTimeFormatter = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
@@ -304,7 +308,7 @@ export const InlineQuotaText: React.FC<InlineQuotaTextProps> = React.memo(({ quo
             <span className="text-fg">{quota.model}</span>
           </span>}
           {quota.effort && (
-            <span className="quota-model-effort shrink-0 rounded-full bg-muted px-2 py-px text-2xs lowercase text-fg-muted">
+            <span className="quota-model-effort quota-effort-pill shrink-0 rounded-full px-2 py-px text-2xs lowercase text-fg-muted">
               {quota.effort}
             </span>
           )}

@@ -487,9 +487,10 @@ await build({
       window.deliveryTest = { refs, view: splitRef, deliver: tools.props.deliver };
       const [flow, onFlow] = React.useState(false);
       const { steps, update } = tools.props;
+      window.currentFlowSteps = steps;
       return <WorkspaceTools git={{ clis: [{ id: 'codex', name: 'Codex' }, { id: 'agy', name: 'Antigravity' }], accounts: [], pinned: ['agy'], run: (...args) => window.gitCall = args }} active={ids[active]} tasks={scopedTasks} layout={{ ids, stacked }} onClose={() => {}} onLayout={() => {}}
         flow={flow} onFlow={onFlow} steps={steps} update={update} snapshot={() => ['reviewed']}
-        deliver={async (id, text) => { window.events.push(id + ':' + text); return true; }} />;
+        deliver={async (id, text) => { window.events.push(id + ':' + text); if (window.pauseFill) await new Promise(resolve => window.finishFill = resolve); return true; }} />;
     }
     window.drawSplit = (count, active, stacked = false, tools = false) => {
       const tasks = Array.from({ length: count }, (_, i) => ({ id: 'pane-' + i, groupId: i ? 'agy' : 'codex', title: 'Terminal ' + (i + 1), status: window.splitWaiting ? 'waiting' : 'running', cwd: 'D:/project', createdAt: 1 }));
@@ -732,7 +733,15 @@ app.whenReady().then(async () => {
         const button = [...document.querySelectorAll('button')].find(el => el.textContent === '填入任务，不发送');
         if (!button.disabled) throw Error('pending dependency');
         document.querySelector('fieldset input[type=checkbox]:checked').click();
+        window.pauseFill = true;
         await clickFlow('填入任务，不发送');
+        window.flowInput('pane-1', true);
+        await new Promise(resolve => setTimeout(resolve, 80));
+        if (window.currentFlowSteps[1].status !== 'running') throw Error('peer submission not observed');
+        window.pauseFill = false;
+        window.finishFill();
+        await new Promise(resolve => setTimeout(resolve, 80));
+        if (window.currentFlowSteps[1].status !== 'running' || window.currentFlowSteps[2].status !== 'filled') throw Error('late fill overwrote peer');
         if (window.events.at(-1).includes('reviewed')) throw Error('unexpected result');
       \`);
       await run(\`
@@ -4263,10 +4272,13 @@ app.whenReady().then(async () => {
       window.drawTerm('snap-dedup');
       emitSnapData({ id: 'snap-dedup', data: 'DUP', seq: 10 });
       emitSnapData({ id: 'snap-dedup', data: '-LIVE', seq: 15 });
+      emitSnapData({ id: 'snap-dedup', data: 'LIVE-early', seq: 21 });
       resolveSnap({ buffer: 'SNAP-10', seq: 10, alive: true });
       await wait(120);
+      emitSnapData({ id: 'snap-dedup', data: 'early-next', seq: 26 });
+      await wait(120);
       const dedupCombined = window.xtermWrites.map(w => w.data).join('');
-      check('TerminalViewport deduplicates early chunks with seq <= snapshot.seq and replays newer chunks', dedupCombined === 'SNAP-10-LIVE');
+      check('TerminalViewport deduplicates early chunks with seq <= snapshot.seq and replays newer chunks', dedupCombined === 'SNAP-10-LIVE-early-next');
 
       window.clearRoot();
       window.xtermWrites = [];
@@ -4524,6 +4536,23 @@ app.whenReady().then(async () => {
       treeEditor.dispatchEvent(new Event('input', { bubbles: true })); await wait();
       const originalReadPreview = window.electronAPI.readPreviewFile;
       const originalSavePreview = window.electronAPI.savePreviewFile;
+      const dirtyBranch = fileWs().querySelector('select[data-git-branch]');
+      const switchDraft = () => {
+        dirtyBranch.value = dirtyBranch.value === 'main' ? 'feature/test' : 'main';
+        dirtyBranch.dispatchEvent(new Event('change', { bubbles: true }));
+      };
+      const branchCount = () => window.events.filter(item => item.startsWith('tree-branch-changed:')).length;
+      const switchesBeforeDraft = branchCount();
+      switchDraft(); await wait();
+      const draftDialog = () => document.querySelector('[aria-labelledby="git-draft-title"]');
+      check('dirty editor asks before switching branches', !!draftDialog() && branchCount() === switchesBeforeDraft);
+      draftDialog().querySelector('.btn-secondary').click(); await wait();
+      check('cancel keeps the draft and current branch', !draftDialog() && treeEditor.value === '# tree draft' && branchCount() === switchesBeforeDraft);
+      window.electronAPI.savePreviewFile = async () => ({ ok: false, message: 'save blocked' });
+      switchDraft(); await wait();
+      draftDialog().querySelector('.btn-primary').click(); await wait();
+      check('failed save keeps branch switch blocked', draftDialog()?.textContent.includes('save blocked') && treeEditor.value === '# tree draft' && branchCount() === switchesBeforeDraft);
+      draftDialog().querySelector('.btn-secondary').click(); await wait();
       const treeReads = [];
       window.electronAPI.readPreviewFile = async (cwd, file) => { treeReads.push(cwd); return originalReadPreview(cwd, file); };
       window.drawFileTree(true, null, true, 'D:/OtherProject'); await wait();

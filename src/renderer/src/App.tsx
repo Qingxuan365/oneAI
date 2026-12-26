@@ -1,3 +1,4 @@
+import type { PreviewGitGuard } from './components/FilePreviewPanel';
 import React, { useState, useEffect, useMemo, useCallback, useRef, Suspense, lazy } from 'react';
 import { createPortal } from 'react-dom';
 import { Sidebar, SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_WIDTH } from './components/Sidebar';
@@ -18,7 +19,7 @@ import { ConfirmDialog } from './components/ConfirmDialog';
 import { HomeStart } from './components/HomeStart';
 import { WorkspaceAtmosphereLayer } from './components/WorkspaceAtmosphereLayer';
 import { WorkspaceBackground } from './components/WorkspaceBackground';
-import { ActiveOpenFilePayload, CustomCli, GitStatusResult, TaskSession, TaskWorktree, QuotaData, HistoryEntry, Account, KnownCliInfo, CliUpdateInfo } from './types';
+import { ActiveOpenFilePayload, CustomCli, GitStatusResult, TaskSession, TaskWorktree, HistoryEntry, Account, KnownCliInfo, CliUpdateInfo } from './types';
 import { BUILTIN_CLIS, MODEL_PICKER_COMMANDS, isFeaturedCli, mergeDetectedExtras, sortClisAlphabetically } from './clis';
 import { buildPromptHistoryRequest, formatAgo } from './taskSummary';
 import { ensureFolder, setFolderWorkflow, folderKey, folderName, historySessionKey, nextTaskTitle, orderedTasks, suggestProjectParentDir, taskFolder, tasksInFolder } from './workspaceState';
@@ -33,7 +34,7 @@ import { playTaskDoneSound } from './taskDoneSound';
 import { buildHandoffFilePath, buildHandoffNotePrompt, buildHandoffPrompt, buildHandoffTaskTitle, buildReviewPrompt, buildReviewTaskTitle, firstSessionPrompt, formatReviewSince, handoffNoteBlocker, reviewGitContext, ReviewOptions } from './reviewPrompt';
 import { useAppSettings } from './hooks/useAppSettings';
 import { useConfirmDialog } from './hooks/useConfirmDialog';
-import { buildTaskModels, resolveModelInfo } from './taskModel';
+import { buildTaskModels, taskQuotaOf } from './taskModel';
 import { buildScreenshotTargets } from './screenshotTargets';
 import { relativeToCwd, type TerminalPrompt } from './previewSelection';
 import { pickTreeTask, resolveInsertPath, resolveTreeEntryCollapse, taskBelongsToTree, treeProjectRoot, type TreeEntryIntent } from './treeCliPane';
@@ -188,7 +189,6 @@ export const App: React.FC = () => {
       return next;
     });
   }, [tasks, unreadTaskIds]);
-  const { quotas, setQuotas, quotasRef } = useQuotas();
   const [isNewProjectOpen, setIsNewProjectOpen] = useState(false);
   // 新建项目弹窗预选的项目类型（主页三张入口卡片）；侧栏入口不预选
   const [newProjectWorkflow, setNewProjectWorkflow] = useState<ProjectWorkflow | undefined>();
@@ -198,6 +198,7 @@ export const App: React.FC = () => {
 
   // 设置状态与设置驱动的全局副作用（语言、缩放、白噪音、写盘、终端字号快捷键）
   const { settings, setSettings, settingsRef } = useAppSettings();
+  const { quotas, quotasRef } = useQuotas(settings.accounts);
   // 账号列表的最新值，供新建任务等回调读取
   const accountsRef = useRef(settings.accounts);
   accountsRef.current = settings.accounts;
@@ -245,6 +246,12 @@ export const App: React.FC = () => {
   const [isUsageOpen, setIsUsageOpen] = useState(false);
   const fileTreeDirtyRef = useRef(false);
   const previewDirtyRef = useRef(false);
+  const previewGitGuard = useRef<PreviewGitGuard>(null);
+  const treeGitGuard = useRef<PreviewGitGuard>(null);
+  const prepareBranchSwitch = useCallback(async (dir: string) => {
+    const panel = previewGitGuard.current;
+    return !panel || folderKey(panel.cwd) !== folderKey(dir) || panel.prepare();
+  }, []);
   useEffect(() => window.electronAPI?.onWindowCloseRequest?.(async (aliveCount) => {
     const dirty = previewDirtyRef.current || fileTreeDirtyRef.current;
     const message = [
@@ -402,12 +409,12 @@ export const App: React.FC = () => {
   const [gitChangesTick, setGitChangesTick] = useState(0);
   const handleGitBranchChanged = useCallback((dir: string, branch: string) => {
     applyGitBranch(dir, branch);
-    setFilePreview((prev) => prev && folderKey(prev.cwd) === folderKey(dir) ? null : prev);
+    if (!previewDirtyRef.current) setFilePreview((prev) => prev && folderKey(prev.cwd) === folderKey(dir) ? null : prev);
   }, [applyGitBranch]);
 
   useTitleBarOverlay([resolvedTheme, resolvedGlass, settings.uiScale]);
 
-  const { summaries, summariesRef } = useTaskSummaries(tasks, settings.accounts, allClis, activeTaskId);
+  const { summaries, summariesRef, refreshSummaries } = useTaskSummaries(tasks, settings.accounts, allClis, activeTaskId);
   // 任务右键「历史会话」只给有本机会话记录的 CLI 显示，打开的是与侧栏历史按钮相同的弹窗
   const canOpenTaskHistory = useCallback(
     (task: TaskSession) => buildPromptHistoryRequest(task.id, [task], settings.accounts, allClis) !== null,
@@ -432,28 +439,9 @@ export const App: React.FC = () => {
     return (task: TaskSession) => cliMap.get(task.groupId);
   }, [allClis]);
 
-  const currentQuota = useMemo((): QuotaData | null => {
-    if (!currentGroup || !activeTask) return null;
-    const quotaCliId = quotaCliOf(currentGroup);
-    const quota = quotas[quotaKey(quotaCliId, activeTask.accountId)];
-    if (!quota) return null;
-    const summary = summaries[activeTask.id];
-    if (quotaCliId === 'codex' && summary?.usage) {
-      return {
-        ...quota,
-        ...summary.usage,
-        ...resolveModelInfo(quota, summary.usage),
-        sessionScope: summary.usageScope,
-        ctxEstimated: true,
-      };
-    }
-    if (quotaCliId === 'claude' && !activeTask.accountId && quota.sessionScope === 'latest') {
-      // 快照属于当前任务的会话时标为「当前任务会话」，否则保留「最近活跃会话」的数据并带「最近」标签
-      if (quota.sessionId && quota.sessionId === summary?.sessionId) return { ...quota, sessionScope: 'task' };
-    }
-    return quota;
-  }, [quotas, currentGroup, activeTask, summaries]);
-
+  const currentQuota = useMemo(() => activeTask && currentGroup
+    ? taskQuotaOf(activeTask, currentGroup, quotas, summaries[activeTask.id]) ?? null
+    : null, [quotas, currentGroup, activeTask, summaries]);
 
   const foldersRef = useRef(folders);
   foldersRef.current = folders;
@@ -1072,15 +1060,15 @@ export const App: React.FC = () => {
   // 工作树任务：合并回创建时的分支，或丢弃改动；加防重入锁，确认删除成功后再移除任务卡片
   const worktreeBusyRef = useRef(new Set<string>());
   const handleWorktreeAction = useCallback(async (taskId: string, action: 'merge' | 'discard') => {
-    if (worktreeBusyRef.current.has(taskId)) return;
     const task = tasksRef.current.find((item) => item.id === taskId);
     const worktree = task?.worktree;
     const api = window.electronAPI;
     if (!task || !worktree || !api?.removeGitWorktree) return;
-    worktreeBusyRef.current.add(taskId);
+    const wtKey = folderKey(worktree.path);
+    if (worktreeBusyRef.current.has(wtKey)) return;
+    worktreeBusyRef.current.add(wtKey);
     try {
       // 审核 / 交接出来的任务沿用同一个工作树：合并或丢弃时一并结束并移除，不留在已删除的目录里运行
-      const wtKey = folderKey(worktree.path);
       const mates = tasksRef.current.filter((item) => item.id !== taskId && item.worktree && folderKey(item.worktree.path) === wtKey);
       const group = [task, ...mates];
       const alive = group.some((item) => isTaskAlive(item.status));
@@ -1099,6 +1087,12 @@ export const App: React.FC = () => {
           danger: true,
         });
       if (!confirmed) return;
+      const editors = [previewGitGuard, treeGitGuard];
+      const inWorktree = (cwd: string) => folderKey(cwd) === wtKey || folderKey(cwd).startsWith(wtKey + '\\');
+      for (const ref of editors) {
+        const panel = ref.current;
+        if (panel && inWorktree(panel.cwd) && !await panel.prepare(action === 'discard')) return;
+      }
       // 先合并：失败时任务与工作树都原样保留
       if (action === 'merge') {
         const merged = await api.mergeGitWorktree?.(worktree);
@@ -1114,19 +1108,23 @@ export const App: React.FC = () => {
         // 等终端进程退出、释放工作树里的文件句柄后再删除目录
         await new Promise((resolve) => setTimeout(resolve, 800));
       }
-      const removed = await api.removeGitWorktree(worktree);
+      if (editors.some(ref => ref.current?.dirty && inWorktree(ref.current.cwd))) {
+        await notify(t('有未保存的修改'), t('请先保存或放弃当前修改'));
+        return;
+      }
+      const removed = await api.removeGitWorktree(worktree, action === 'discard' ? 'discard' : 'merged');
       if (!removed.ok) {
         // 目录被占用未能删掉时保留任务卡片，方便用户释放占用后重试
         const msg = action === 'merge'
-          ? t('改动已合并到 {base}，但工作树未能删除：{reason}。释放占用后可右键「丢弃工作树」重试，或手动删除：{path}', { base: worktree.base, reason: removed.error, path: worktree.path })
+          ? t('已合并到 {base}，但清理未完成：{reason}。请检查工作树和分支是否有新改动：{path}', { base: worktree.base, reason: removed.error, path: worktree.path })
           : `${removed.error}${t('可以释放占用后重试，或手动删除：{path}', { path: worktree.path })}`;
         await notify(t('工作树未能删除'), msg);
         return;
       }
       dropTask(group.map((item) => item.id));
-      setFilePreview((prev) => (prev && (folderKey(prev.cwd) === wtKey || folderKey(prev.cwd).startsWith(`${wtKey}\\`)) ? null : prev));
+      for (const { current } of editors) if (current && !current.dirty && inWorktree(current.cwd)) current.close();
     } finally {
-      worktreeBusyRef.current.delete(taskId);
+      worktreeBusyRef.current.delete(wtKey);
     }
   }, [askConfirm, notify, dropTask, refreshGitBranches]);
 
@@ -1191,26 +1189,24 @@ export const App: React.FC = () => {
   }, [askConfirm, handleCreateTask, notify, resolveLoginCwd]);
 
   // 手动刷新当前选中 CLI 的真实配额
-  const currentGroupRef = useRef(currentGroup);
-  currentGroupRef.current = currentGroup;
-  const activeTaskRef = useRef(activeTask);
-  activeTaskRef.current = activeTask;
-  const handleRefreshQuota = useCallback(async () => {
-    if (window.electronAPI) {
-      const grp = currentGroupRef.current;
-      const latest = await window.electronAPI.refreshQuota(grp ? quotaKey(quotaCliOf(grp), activeTaskRef.current?.accountId) : undefined);
-      if (latest) setQuotas(latest);
+  const activeQuotaCli = currentGroup && quotaCliOf(currentGroup);
+  const activeQuotaKey = activeQuotaCli && quotaKey(activeQuotaCli, activeTask?.accountId);
+  useEffect(() => {
+    // Codex 由任务摘要同步刷新，Antigravity 由主进程按需调用 /usage。
+    if (activeQuotaKey && activeQuotaCli !== 'codex' && activeQuotaCli !== 'agy' && activeQuotaCli !== 'terminal') {
+      void window.electronAPI?.refreshQuota?.(activeQuotaKey).catch(() => {});
     }
-  }, []);
+  }, [activeQuotaCli, activeQuotaKey]);
+  const handleRefreshQuota = useCallback(async () => {
+    refreshSummaries();
+    if (activeQuotaKey && activeQuotaCli !== 'codex') await window.electronAPI?.refreshQuota(activeQuotaKey);
+  }, [activeQuotaCli, activeQuotaKey, refreshSummaries]);
   const handleRefreshDashboardQuotas = useCallback(async () => {
     if (!window.electronAPI) return;
-    const latest = await window.electronAPI.refreshQuota();
-    if (latest) setQuotas(latest);
-    if (visibleClisRef.current.some((cli) => cli.id === 'agy')) {
-      const withAgy = await window.electronAPI.refreshQuota('agy');
-      if (withAgy) setQuotas(withAgy);
-    }
-  }, []);
+    refreshSummaries();
+    await window.electronAPI.refreshQuota();
+    if (visibleClisRef.current.some((cli) => cli.id === 'agy')) await window.electronAPI.refreshQuota('agy');
+  }, [refreshSummaries]);
 
   // 重启指定任务，未指定时为当前任务
   const handleRestartSession = useCallback(async (taskId: string | null = activeTaskIdRef.current) => {
@@ -1829,7 +1825,7 @@ ${entry.cwd}`,
           {filePreview && (
             <div style={{ display: isTreeEmbedded ? 'none' : 'contents' }}>
               <Suspense fallback={null}>
-                <FilePreviewPanel
+                <FilePreviewPanel gitGuardRef={previewGitGuard}
                   onDirtyChange={(dirty) => { previewDirtyRef.current = dirty; }}
                   cwd={filePreview.cwd}
                   filePath={filePreview.path}
@@ -1987,7 +1983,7 @@ ${entry.cwd}`,
 
       {everOpenedModalsRef.current.fileTree && (
         <Suspense fallback={null}>
-          <ProjectTreeDrawer
+          <ProjectTreeDrawer gitGuardRef={treeGitGuard} beforeBranchSwitch={prepareBranchSwitch}
             minimap={settings.previewMinimap}
             previewBackgroundColor={settings.previewBackgroundColor}
             onDirtyChange={(dirty) => { fileTreeDirtyRef.current = dirty; }}

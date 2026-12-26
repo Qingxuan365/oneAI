@@ -366,7 +366,7 @@ export interface ElectronTerminalAPI {
   saveLogFile?: (defaultName: string, content: string) => Promise<{ success: boolean; canceled?: boolean; filePath?: string; error?: string }>;
   onSessionData: (callback: (event: { id: string; data: string; seq?: number }) => void) => () => void;
   onSessionExit: (callback: (event: { id: string; exitCode: number }) => void) => () => void;
-  getQuota: (cliId?: string) => Promise<QuotaData>;
+  getQuota: (cliId?: string) => Promise<QuotaData | undefined>;
   getAllQuotas: () => Promise<Record<string, QuotaData>>;
   refreshQuota: (cliId?: string) => Promise<Record<string, QuotaData>>;
   /** 同步账号列表给额度服务；账号的额度以账号 id 为键，与默认账号（键为 cliId）并列返回 */
@@ -385,7 +385,7 @@ export interface ElectronTerminalAPI {
   createGitWorktree?: (dir: string, title: string) => Promise<GitWorktreeCreateResult>;
   readGitWorktreeStats?: (worktrees: TaskWorktree[]) => Promise<Record<string, GitWorktreeStats | null>>;
   mergeGitWorktree?: (worktree: TaskWorktree) => Promise<GitWorktreeActionResult>;
-  removeGitWorktree?: (worktree: TaskWorktree) => Promise<GitWorktreeActionResult>;
+  removeGitWorktree?: (worktree: TaskWorktree, mode?: 'merged' | 'discard') => Promise<GitWorktreeActionResult>;
   listGitConflicts?: (dir: string) => Promise<GitConflictFilesResult>;
   readGitConflictDiff?: (dir: string, file: string) => Promise<GitConflictDiffResult>;
   browseGit?: (dir: string, query: import('../../../shared/types').GitBrowseQuery) => Promise<import('../../../shared/types').GitBrowseResult>;

@@ -145,7 +145,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   createGitWorktree: (dir, title) => ipcRenderer.invoke('git:worktree-create', dir, title),
   readGitWorktreeStats: (worktrees) => ipcRenderer.invoke('git:worktree-stats', worktrees),
   mergeGitWorktree: (worktree) => ipcRenderer.invoke('git:worktree-merge', worktree),
-  removeGitWorktree: (worktree) => ipcRenderer.invoke('git:worktree-remove', worktree),
+  removeGitWorktree: (worktree, mode) => ipcRenderer.invoke('git:worktree-remove', worktree, mode),
   listGitConflicts: (dir) => ipcRenderer.invoke('git:list-conflicts', dir),
   readGitConflictDiff: (dir, file) => ipcRenderer.invoke('git:conflict-diff', dir, file),
   browseGit: (dir, query) => ipcRenderer.invoke('git:browse', dir, query),

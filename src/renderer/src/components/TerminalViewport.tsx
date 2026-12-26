@@ -28,11 +28,11 @@ import {
   type PastedImageItem,
 } from '../terminalImagePreview';
 import { t } from '../i18n';
-import { isTerminalProtocolReply, noteUserActivity } from '../taskStatus';
+import { isTerminalProtocolReply, noteUserActivity, TASK_STATUS_META } from '../taskStatus';
 import { extractPathMatches, extractWrappedPathMatches, parseTerminalFileUri, PathMatchItem, quoteTerminalPath } from '../../../shared/paths';
 import { nextDraftState, nextDraftText, resizePty, writePty, type QueuedPromptBlockReason, type TerminalInstance } from '../terminalSession';
 import { altScrollKeysFor, animateScrollToBottom, animateScrollToTop, hasContentAbove, playBottomGlide, playTopBounce } from '../terminalScrollTop';
-import { disposeTerminalSafely, getLogicalLine, matchToLinkRange, readScreenLines, readTerminalText, sanitizeTerminalData, type LogicalLine } from '../terminalBuffer';
+import { appendTerminalChunk, disposeTerminalSafely, getLogicalLine, matchToLinkRange, readScreenLines, readTerminalText, sanitizeTerminalData, type LogicalLine } from '../terminalBuffer';
 import { attachImeAnchor, findDrawnCursorAnchor, IME_ANCHOR_FINDERS, isTerminalCursorHidden } from '../terminalImeAnchor';
 import { resolveXtermTheme } from '../terminalThemes';
 import { useTerminalSearch } from '../hooks/useTerminalSearch';
@@ -1472,6 +1472,13 @@ export const TerminalViewport = React.memo(forwardRef<TerminalViewportRef, Termi
 
         instancesRef.current.set(task.id, instance);
 
+        const replayEarlyChunks = () => {
+          for (const { data, seq } of instance.earlyChunks.splice(0)) {
+            const fresh = appendTerminalChunk(instance, data, seq);
+            if (fresh) noteQueuedPromptOutput(task.id, fresh);
+          }
+          if (instance.pendingData) instance.flush();
+        };
         // 拉取主进程快照（含序列号与存活状态），对加载窗口内到达的实时流按 seq 去重，并为秒退进程补打退出横幅
         const loadInitial = window.electronAPI?.getSessionSnapshot
           ? window.electronAPI.getSessionSnapshot(task.id)
@@ -1491,13 +1498,7 @@ export const TerminalViewport = React.memo(forwardRef<TerminalViewportRef, Termi
                 noteQueuedPromptOutput(task.id, snap.buffer);
               }
             }
-            const chunks = instance.earlyChunks.splice(0);
-            for (const chunk of chunks) {
-              if (snap && chunk.seq !== undefined && chunk.seq <= snap.seq) continue;
-              if (chunk.seq !== undefined && chunk.seq > instance.lastSeq) instance.lastSeq = chunk.seq;
-              instance.pendingData += chunk.data;
-            }
-            if (instance.pendingData) instance.flush();
+            replayEarlyChunks();
             const earlyExitCode = snap && !snap.alive && snap.exitCode !== undefined ? snap.exitCode : instance.pendingExitCode;
             instance.pendingExitCode = undefined;
             if (earlyExitCode !== undefined) {
@@ -1508,9 +1509,7 @@ export const TerminalViewport = React.memo(forwardRef<TerminalViewportRef, Termi
           }).catch(() => {
             if (instancesRef.current.get(task.id) !== instance) return;
             instance.snapshotLoaded = true;
-            const chunks = instance.earlyChunks.splice(0);
-            for (const chunk of chunks) instance.pendingData += chunk.data;
-            if (instance.pendingData) instance.flush();
+            replayEarlyChunks();
             if (instance.pendingExitCode !== undefined) {
               const code = instance.pendingExitCode;
               instance.pendingExitCode = undefined;
@@ -1699,18 +1698,16 @@ export const TerminalViewport = React.memo(forwardRef<TerminalViewportRef, Termi
   // 监听来自 Electron 主进程的 PTY stdout 数据流，通过微帧缓冲合并写入对应终端
   useEffect(() => {
     const unsubData = window.electronAPI?.onSessionData(({ id, data, seq }) => {
-      noteQueuedPromptOutput(id, data);
       const instance = instancesRef.current.get(id);
-      if (instance) {
+      if (!instance) noteQueuedPromptOutput(id, data);
+      else {
         if (!instance.snapshotLoaded) {
           instance.earlyChunks.push({ data, seq });
           return;
         }
-        if (seq !== undefined) {
-          if (seq <= instance.lastSeq) return;
-          instance.lastSeq = seq;
-        }
-        instance.pendingData += data;
+        const fresh = appendTerminalChunk(instance, data, seq);
+        if (!fresh) return;
+        noteQueuedPromptOutput(id, fresh);
 
         // 隐藏的终端（含被 Dashboard 覆盖时）不需要逐帧呈现：攒 250ms 再写入，减少后台高输出任务的写入与解析调度；
         // 积压超过 1 MiB 时立即写入，避免字符串无限增长。切换显示时会立即写入剩余数据。
@@ -1842,7 +1839,7 @@ export const TerminalViewport = React.memo(forwardRef<TerminalViewportRef, Termi
       )}
 
       {/* 留白加在外层容器上，不能加在 .xterm 上 */}
-      <div ref={containerRef} className={`term-host w-full h-full overflow-hidden ${split ? 'gap-px [&>div]:bg-canvas' : compactPadding ? 'py-2 px-3' : 'py-2 px-6'}`}
+      <div ref={containerRef} className={`term-host w-full h-full overflow-hidden ${split ? 'gap-px bg-line/70 [&>div]:bg-canvas' : compactPadding ? 'py-2 px-3' : 'py-2 px-6'}`}
         onPointerDownCapture={event => {
           const id = (event.target as HTMLElement).closest<HTMLElement>('[data-pane]')?.dataset.pane;
           if (id && id !== activeTaskId) onPaneSelect?.(id);
@@ -1850,13 +1847,27 @@ export const TerminalViewport = React.memo(forwardRef<TerminalViewportRef, Termi
         style={{ display: !tasks.length ? 'none' : split ? 'grid' : 'block',
           gridTemplateColumns: stacked ? '1fr' : 'repeat(2,minmax(0,1fr))',
           gridTemplateRows: stacked || visibleIds.length > 2 ? 'repeat(2,minmax(0,1fr))' : 'minmax(0,1fr)' }} />
-      {split && visibleIds.map((id, i) => (
-        <button key={id} onClick={() => onPaneSelect?.(id)}
-          className={`absolute top-0 truncate px-3 text-left text-2xs h-6 ${activeTaskId === id ? 'bg-selected text-fg' : 'bg-surface text-fg-muted'}`}
-          style={{ left: stacked || i % 2 === 0 ? 0 : '50%', width: stacked ? '100%' : '50%', top: (stacked ? i : Math.floor(i / 2)) * 50 + '%' }}>
-          {tasks.find(task => task.id === id)?.title}
-        </button>
-      ))}
+      {split && visibleIds.map((id, i) => {
+        const paneTask = tasks.find(task => task.id === id);
+        const isFocused = activeTaskId === id;
+        const dotClass = paneTask ? TASK_STATUS_META[paneTask.status].dot : 'bg-fg-faint';
+        return (
+          <button
+            key={id}
+            type="button"
+            data-active={isFocused ? 'true' : undefined}
+            title={paneTask ? `${paneTask.title} · ${paneTask.groupId} · ${paneTask.cwd}` : id}
+            onClick={() => onPaneSelect?.(id)}
+            className="split-pane-bar text-left text-2xs"
+            style={{ left: stacked || i % 2 === 0 ? 0 : '50%', width: stacked ? '100%' : '50%', top: (stacked ? i : Math.floor(i / 2)) * 50 + '%' }}
+          >
+            <span className="split-pane-index" aria-hidden="true">{String(i + 1).padStart(2, '0')}</span>
+            <span className={`split-pane-dot ${dotClass}`} aria-hidden="true" />
+            <span className="min-w-0 flex-1 truncate font-medium">{paneTask?.title}</span>
+            {paneTask && <span className="shrink-0 font-mono text-[10px] uppercase tracking-wider text-fg-subtle">{paneTask.groupId}</span>}
+          </button>
+        );
+      })}
       {/* 回到顶部 / 回到底部：右下角的圆形图标，右边缘与状态栏的日期文字对齐；两者同时出现时回到顶部叠在上方 */}
       {(scrollState.canTop || scrollState.altTop) && (
         <button

@@ -3,12 +3,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
-import { StringDecoder } from 'node:string_decoder';
-import { Decompress as ZstdDecompress } from 'fzstd';
-import { quotaService } from './quota-service';
-import { formatClaudeModel } from './model-format';
+import { agyUsageEntry, claudeUsageEntry, quotaService } from './quota-service';
 import { isAccountCli, resolveConfigDir } from './account-env';
-import { normalizePathKey } from './fs-utils';
+import { normalizePathKey, readLines } from './fs-utils';
 import { estimateModelCostUsd } from './model-pricing';
 import type {
   DashboardDailyRecord,
@@ -128,43 +125,6 @@ export function scheduleSaveDiskCache(file: string, value: CachedFile): void {
 
 const num = (value: unknown): number => (typeof value === 'number' && Number.isFinite(value) ? value : 0);
 
-/** 逐行读取会话文件；按游标切分避免大块或超长单行产生 O(N^2) 字符串切片拷贝 */
-async function readLines(file: string, onLine: (line: string) => void): Promise<void> {
-  const decoder = new StringDecoder('utf8');
-  let pending = '';
-  const feed = (chunk: Uint8Array) => {
-    const str = decoder.write(Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength));
-    const firstNl = str.indexOf('\n');
-    if (firstNl < 0) {
-      pending += str;
-      return;
-    }
-    onLine(pending ? pending + str.slice(0, firstNl) : str.slice(0, firstNl));
-    pending = '';
-    let pos = firstNl + 1;
-    let newline: number;
-    while ((newline = str.indexOf('\n', pos)) >= 0) {
-      onLine(str.slice(pos, newline));
-      pos = newline + 1;
-    }
-    if (pos < str.length) pending = str.slice(pos);
-  };
-  const stream = fs.createReadStream(file);
-  try {
-    if (file.endsWith('.zst')) {
-      const zstd = new ZstdDecompress((chunk) => feed(chunk));
-      for await (const chunk of stream) zstd.push(chunk as Buffer);
-      zstd.push(new Uint8Array(0), true);
-    } else {
-      for await (const chunk of stream) feed(chunk as Buffer);
-    }
-    pending += decoder.end();
-    if (pending) onLine(pending);
-  } finally {
-    stream.destroy();
-  }
-}
-
 async function listJsonl(dir: string): Promise<string[]> {
   let entries: fs.Dirent[];
   try { entries = await fs.promises.readdir(dir, { withFileTypes: true }); } catch { return []; }
@@ -192,20 +152,8 @@ export async function parseClaude(file: string): Promise<ParsedFile> {
       const e = JSON.parse(line);
       if (!cwd && typeof e.cwd === 'string' && e.cwd.trim()) cwd = e.cwd.trim();
       if (!wantUsage) return;
-      const usage = e.message?.usage;
-      const model = e.message?.model;
-      const ts = Date.parse(e.timestamp);
-      if (e.type !== 'assistant' || !usage || typeof model !== 'string' || model.startsWith('<') || !Number.isFinite(ts)) return;
-      const key = `${e.message.id ?? e.uuid}:${e.requestId ?? ''}`;
-      byKey.set(key, {
-        key,
-        ts,
-        model: formatClaudeModel(model),
-        input: num(usage.input_tokens),
-        output: num(usage.output_tokens),
-        cacheRead: num(usage.cache_read_input_tokens),
-        cacheWrite: num(usage.cache_creation_input_tokens),
-      });
+      const entry = claudeUsageEntry(e);
+      if (entry) byKey.set(entry.key, entry);
     } catch { /* 忽略坏行 */ }
   });
   return { cwd, entries: [...byKey.values()] };
@@ -302,17 +250,8 @@ async function parseAgy(file: string): Promise<ParsedFile> {
     }
     if (!line.includes('"PLANNER_RESPONSE"') || !line.includes('"input_tokens"')) return;
     try {
-      const e = JSON.parse(line);
-      const ts = Date.parse(e.created_at);
-      if (e.type !== 'PLANNER_RESPONSE' || !Number.isFinite(ts)) return;
-      entries.push({
-        ts,
-        model,
-        input: num(e.input_tokens),
-        output: num(e.output_tokens),
-        cacheRead: num(e.cache_read_tokens),
-        cacheWrite: 0,
-      });
+      const entry = agyUsageEntry(JSON.parse(line));
+      if (entry) entries.push({ ...entry, model });
     } catch { /* 忽略坏行 */ }
   });
   return { cwd: undefined, entries };

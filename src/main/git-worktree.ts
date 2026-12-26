@@ -92,13 +92,11 @@ export async function createWorktree(dir: unknown, title: unknown): Promise<GitW
 export async function readWorktreeStats(wt: TaskWorktree): Promise<GitWorktreeStats | null> {
   if (!fs.existsSync(wt.path)) return null;
   try {
-    let since = 'HEAD';
-    try {
-      since = (await git(['-C', wt.path, 'merge-base', wt.base, 'HEAD'])).trim() || 'HEAD';
-    } catch {}
+    const since = (await git(['-C', wt.path, 'merge-base', wt.base, 'HEAD'])).trim();
+    if (!since) return null;
     const [numstat, status, count] = await Promise.all([
       git(['-C', wt.path, 'diff', '--numstat', since]),
-      git(['-C', wt.path, 'status', '--porcelain']),
+      git(['-C', wt.path, 'status', '--porcelain', '--untracked-files=normal']),
       git(['-C', wt.path, 'rev-list', '--count', `${since}..HEAD`]),
     ]);
     let added = 0;
@@ -113,7 +111,8 @@ export async function readWorktreeStats(wt: TaskWorktree): Promise<GitWorktreeSt
     }
     const statusLines = status.split(/\r?\n/).filter(Boolean);
     files += statusLines.filter((line) => line.startsWith('??')).length;
-    return { added, deleted, files, uncommitted: statusLines.length, commits: Number(count.trim()) || 0 };
+    if (!/^\d+$/.test(count.trim())) return null;
+    return { added, deleted, files, uncommitted: statusLines.length, commits: Number(count.trim()) };
   } catch {
     return null;
   }
@@ -128,42 +127,67 @@ export async function readWorktreeStatsMany(list: unknown): Promise<Record<strin
   return result;
 }
 
+async function verifyWorktree(wt: TaskWorktree): Promise<void> {
+  const [branch, root, common] = await Promise.all([
+    currentBranch(wt.path),
+    git(['-C', wt.path, 'rev-parse', '--show-toplevel']),
+    git(['-C', wt.path, 'rev-parse', '--git-common-dir']),
+  ]);
+  if (branch !== wt.branch || !isSamePath(root.trim(), wt.path)
+    || !isSamePath(path.resolve(wt.path, common.trim()), path.join(wt.root, '.git'))) {
+    throw new Error(t('工作树信息无效'));
+  }
+}
+
+async function verifyMerged(wt: TaskWorktree): Promise<void> {
+  if (await currentBranch(wt.root) !== wt.base) throw new Error(t('工作树信息无效'));
+  await git(['-C', wt.root, 'merge-base', '--is-ancestor', 'refs/heads/' + wt.branch, 'HEAD']);
+}
+
 /** 把工作树分支合并回创建时的分支：要求工作树已提交、主工作区在该分支且没有未提交的改动；有冲突时撤销合并 */
 export async function mergeWorktree(value: unknown): Promise<GitWorktreeActionResult> {
   if (!isManagedWorktree(value)) return { ok: false, error: t('工作树信息无效') };
   const wt = value;
   try {
+    if (!fs.existsSync(wt.path)) return { ok: false, error: t('工作树目录不存在') };
+    await verifyWorktree(wt);
     const stats = await readWorktreeStats(wt);
-    if (!stats) return { ok: false, error: t('工作树目录不存在') };
+    if (!stats) return { ok: false, error: t('无法读取 Git 状态') };
     if (stats.uncommitted > 0) return { ok: false, error: t('工作树里还有 {n} 个未提交的文件，请先让 Agent 提交后再合并', { n: stats.uncommitted }) };
     const branch = await currentBranch(wt.root);
     if (branch !== wt.base) return { ok: false, error: t('主工作区当前在 {current} 分支，请先切回 {base} 再合并', { current: branch, base: wt.base }) };
     const dirty = (await git(['-C', wt.root, 'status', '--porcelain', '--untracked-files=no'])).trim();
     if (dirty) return { ok: false, error: t('主工作区有未提交的改动，请先提交或暂存后再合并') };
-    if (stats.commits === 0) return { ok: true };
     try {
-      await git(['-C', wt.root, 'merge', '--no-ff', '--no-edit', wt.branch], 60_000);
-      return { ok: true };
+      if (stats.commits > 0) await git(['-C', wt.root, 'merge', '--no-ff', '--no-edit', 'refs/heads/' + wt.branch], 60_000);
     } catch (error) {
       await git(['-C', wt.root, 'merge', '--abort']).catch(() => '');
       return { ok: false, error: t('合并时出现冲突，已撤销这次合并，工作树保持不变：{reason}', { reason: gitError(error) }) };
     }
+    await verifyMerged(wt);
+    return { ok: true };
   } catch (error) {
     return { ok: false, error: gitError(error) };
   }
 }
 
-/** 删除工作树目录与它的 oneai/ 分支（未合并的改动会丢失，由渲染进程先确认） */
-export async function removeWorktree(value: unknown): Promise<GitWorktreeActionResult> {
+/** 自动清理必须重新核验合并结果。仅用户单独确认丢弃时允许删除未合并改动。 */
+export async function removeWorktree(value: unknown, mode: 'merged' | 'discard' = 'merged'): Promise<GitWorktreeActionResult> {
   if (!isManagedWorktree(value)) return { ok: false, error: t('工作树信息无效') };
   const wt = value;
+  const discard = mode === 'discard';
   try {
-    if (fs.existsSync(wt.path)) await git(['-C', wt.root, 'worktree', 'remove', '--force', wt.path], 60_000);
-    else await git(['-C', wt.root, 'worktree', 'prune']);
+    await verifyWorktree(wt);
+    if (!discard) {
+      await verifyMerged(wt);
+      const dirty = await git(['-C', wt.path, 'status', '--porcelain', '--untracked-files=normal']);
+      if (dirty.trim()) return { ok: false, error: t('工作树里还有 {n} 个未提交的文件，请先让 Agent 提交后再合并', { n: dirty.trim().split('\n').length }) };
+    }
+    await git(['-C', wt.root, 'worktree', 'remove', ...(discard ? ['--force'] : []), wt.path], 60_000);
+    await git(['-C', wt.root, 'branch', discard ? '-D' : '-d', wt.branch]);
   } catch (error) {
     return { ok: false, error: t('删除工作树失败：{reason}', { reason: gitError(error) }) };
   }
-  await git(['-C', wt.root, 'branch', '-D', wt.branch]).catch(() => '');
   // 最后一个工作树删掉后，顺手移除空的 .worktrees 目录
   await fs.promises.rmdir(worktreesDirOf(wt.root)).catch(() => {});
   return { ok: true };
@@ -173,5 +197,5 @@ export function setupGitWorktree(): void {
   ipcMain.handle('git:worktree-create', (_event, dir: unknown, title: unknown) => createWorktree(dir, title));
   ipcMain.handle('git:worktree-stats', (_event, list: unknown) => readWorktreeStatsMany(list));
   ipcMain.handle('git:worktree-merge', (_event, wt: unknown) => mergeWorktree(wt));
-  ipcMain.handle('git:worktree-remove', (_event, wt: unknown) => removeWorktree(wt));
+  ipcMain.handle('git:worktree-remove', (_event, wt: unknown, mode: unknown) => removeWorktree(wt, mode === 'discard' ? 'discard' : 'merged'));
 }

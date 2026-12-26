@@ -107,9 +107,9 @@ export const Modal: React.FC<ModalProps> = ({
         tabIndex={-1}
         className={`${drawer ? 'hud-surface drawer-panel h-full rounded-none border-y-0 border-r-0' : 'modal-panel max-h-[86vh] rounded-sheet border'} glass-popover border-line-strong/80 flex w-full ${widthClass} flex-col overflow-hidden text-fg outline-none ${panelClassName}`}
       >
-        <div className="flex h-12 shrink-0 items-center justify-between border-b border-line/70 pl-5 pr-3">
-          <h2 id={titleId} className="flex min-w-0 items-center gap-2 text-sm font-semibold tracking-tight text-fg">
-            {icon}
+        <div className="modal-header flex h-12 shrink-0 items-center justify-between border-b border-line/70 pl-5 pr-3">
+          <h2 id={titleId} className="flex min-w-0 items-center gap-2.5 text-sm font-semibold tracking-tight text-fg">
+            {icon && <span className="modal-title-icon shrink-0" aria-hidden="true">{icon}</span>}
             <span className="truncate">{title}</span>
           </h2>
           <div className="flex shrink-0 items-center gap-1">
@@ -121,7 +121,7 @@ export const Modal: React.FC<ModalProps> = ({
         </div>
         {bare ? children : <div className="min-h-0 flex-1 overflow-y-auto p-5">{children}</div>}
         {footer && (
-          <div className="flex shrink-0 items-center justify-end gap-2 border-t border-line/70 bg-surface/60 px-5 py-3">
+          <div className="modal-footer flex shrink-0 items-center justify-end gap-2 border-t border-line/70 px-5 py-3">
             {footer}
           </div>
         )}

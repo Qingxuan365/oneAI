@@ -6,13 +6,14 @@ interface UseProjectGitOptions {
   isOpen: boolean;
   rootPath: string;
   gitBranch?: string | null;
+  beforeSwitch?: () => Promise<boolean>;
   onGitBranchChanged?: (dir: string, branch: string) => void;
   /** 切换分支后重新读取目录树 */
   refreshTree: (root: string) => Promise<void>;
 }
 
 /** 目录树里的 Git：本地分支列表与切换、变更数量与逐文件变更标记 */
-export function useProjectGit({ isOpen, rootPath, gitBranch, onGitBranchChanged, refreshTree }: UseProjectGitOptions) {
+export function useProjectGit({ isOpen, rootPath, gitBranch, beforeSwitch, onGitBranchChanged, refreshTree }: UseProjectGitOptions) {
   const mountedRef = useRef(true);
   useEffect(() => {
     mountedRef.current = true;
@@ -71,6 +72,8 @@ export function useProjectGit({ isOpen, rootPath, gitBranch, onGitBranchChanged,
     setSwitchingGitBranch(true);
     setGitSwitchError(null);
     try {
+      if (beforeSwitch && !await beforeSwitch()) return;
+      if (!mountedRef.current) return;
       const result = await switchBranch(rootPath, branch);
       if (!result.ok) {
         setGitSwitchError({ root: rootPath, message: result.error, switched: Boolean(result.currentBranch) });

@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { AlertTriangle, ArrowRightLeft, GitBranch, RefreshCw, ShieldCheck } from 'lucide-react';
 import { GitBrowser } from './GitBrowser';
 import { useWorkspaceGit } from '../hooks/useWorkspaceGit';
 import { t } from '../i18n';
@@ -34,7 +35,7 @@ export function WorkspaceGit({ tasks, active, clis, accounts, pinned, run, close
   const status = info?.status;
   const branches = info?.branches;
   const branch = status?.ok ? status.branch : branches?.ok ? branches.currentBranch : null;
-  return <div className="flex h-[62vh] min-h-0 flex-col gap-2 text-2xs">
+  return <div className="flex h-[62vh] min-h-0 flex-col gap-2.5 text-2xs">
     <div className="flex gap-2">
       <select className="input min-w-0 flex-1" aria-label={t('任务与工作树')} value={sourceId}
         onChange={e => { setSource(e.target.value); setTarget(''); }}>
@@ -48,18 +49,26 @@ export function WorkspaceGit({ tasks, active, clis, accounts, pinned, run, close
     </div>
     <p className="text-fg-muted">{t('审核与交接会在所选任务目录新建会话。加入流程只生成草稿，可另选接收任务。')}</p>
     {source && <>
-      <div className="flex items-center gap-3 text-fg-muted">
-        <span className="max-w-[40%] truncate font-mono text-violet">{branch ?? 'HEAD'}</span>
-        {source.worktree && <span className="truncate">{source.worktree.base} → {source.worktree.branch}</span>}
+      <div className="hud-telemetry-bar text-fg-muted">
+        <span className="hud-telemetry-pill max-w-[40%] truncate border-violet/35 bg-violet/10 text-violet">
+          <GitBranch size={11} className="shrink-0" aria-hidden="true" />
+          <span className="truncate">{branch ?? 'HEAD'}</span>
+        </span>
+        {source.worktree && <span className="hud-telemetry-pill truncate text-fg-subtle">{source.worktree.base} → {source.worktree.branch}</span>}
         {status?.ok && <>
-          <span>{t('{n} 个改动', { n: status.totalCount ?? status.entries.length })}</span>
-          <span className="text-success">+{status.insertions ?? '–'}</span>
-          <span className="text-danger">−{status.deletions ?? '–'}</span>
-          {status.hasConflicts && <span className="text-danger">{t('存在冲突')}</span>}
+          <span className="hud-telemetry-pill text-fg-muted">{t('{n} 个改动', { n: status.totalCount ?? status.entries.length })}</span>
+          <span className="hud-telemetry-pill border-success/35 bg-success/10 text-success">+{status.insertions ?? '–'}</span>
+          <span className="hud-telemetry-pill border-danger/35 bg-danger/10 text-danger">−{status.deletions ?? '–'}</span>
+          {status.hasConflicts && <span className="hud-telemetry-pill border-danger/50 bg-danger/15 font-medium text-danger">
+            <AlertTriangle size={11} className="shrink-0" aria-hidden="true" />{t('存在冲突')}
+          </span>}
         </>}
-        {branches && !branches.ok && <span className="truncate">{branches.error}</span>}
+        {branches && !branches.ok && <span className="truncate text-danger">{branches.error}</span>}
       </div>
-      {status && !status.ok ? <div className="flex items-center gap-3"><span>{status.error}</span><button className="btn-secondary" onClick={refresh}>{t('刷新')}</button></div>
+      {status && !status.ok ? <div className="hud-panel-card flex items-center justify-between gap-3 p-3">
+        <span className="text-fg-muted">{status.error}</span>
+        <button type="button" className="btn-secondary" onClick={refresh}><RefreshCw size={12} aria-hidden="true" />{t('刷新')}</button>
+      </div>
         : <GitBrowser key={source.id} dir={source.cwd} branches={branches?.ok ? branches.branches : []}
           close={close} refresh={refresh}
           actions={(file, hash) => {
@@ -68,8 +77,12 @@ export function WorkspaceGit({ tasks, active, clis, accounts, pinned, run, close
             });
             const disabled = !target || !status?.ok || source.groupId === 'terminal';
             return <>
-              <button className="btn-secondary" disabled={disabled} onClick={() => target && run('review', source.id, target.cli, target.account, reference, hash)}>{t('一键审核')}</button>
-              <button className="btn-secondary" disabled={disabled} onClick={() => target && run('handoff', source.id, target.cli, target.account, reference)}>{t('一键交接')}</button>
+              <button type="button" className="btn-secondary" disabled={disabled} onClick={() => target && run('review', source.id, target.cli, target.account, reference, hash)}>
+                <ShieldCheck size={12} aria-hidden="true" />{t('一键审核')}
+              </button>
+              <button type="button" className="btn-secondary" disabled={disabled} onClick={() => target && run('handoff', source.id, target.cli, target.account, reference)}>
+                <ArrowRightLeft size={12} aria-hidden="true" />{t('一键交接')}
+              </button>
             </>;
           }}
           send={prompt => {

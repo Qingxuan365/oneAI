@@ -109,12 +109,16 @@ export const Topbar: React.FC<TopbarProps> = React.memo(({
         <div className="h-4 w-px shrink-0 bg-line-strong/65" />
         {isDashboardOpen ? (
           <div data-topbar-breadcrumb className="flex min-w-0 items-center gap-1.5">
-            <LayoutDashboard size={15} className="shrink-0 text-accent" aria-hidden="true" />
+            <span className="topbar-brand-tile text-accent" aria-hidden="true">
+              <LayoutDashboard size={13} />
+            </span>
             <span data-topbar-truncatable className="truncate font-medium text-fg">{t('数据面板')}</span>
           </div>
         ) : currentGroup ? (
           <div data-topbar-breadcrumb className="flex min-w-0 items-center gap-1.5">
-            <BrandIcon icon={currentGroup.icon} size={16} />
+            <span className="topbar-brand-tile" aria-hidden="true">
+              <BrandIcon icon={currentGroup.icon} size={14} />
+            </span>
             <span className="topbar-group-name shrink-0 font-medium text-fg">{currentGroup.name}</span>
             {activeTask && (
               <>
@@ -125,7 +129,7 @@ export const Topbar: React.FC<TopbarProps> = React.memo(({
                 {activeTask.worktree && (
                   <span
                     data-topbar-worktree-branch
-                    className="flex max-w-[11rem] shrink-0 items-center gap-1 truncate rounded-full bg-violet/10 px-2 py-px font-mono text-2xs text-violet"
+                    className="flex max-w-[11rem] shrink-0 items-center gap-1 truncate rounded-full border border-violet/30 bg-violet/10 px-2 py-px font-mono text-2xs text-violet"
                     title={t('独立工作树：分支 {branch}，基于 {base}', { branch: activeTask.worktree.branch, base: activeTask.worktree.base })}
                   >
                     <GitBranch size={11} className="shrink-0" aria-hidden="true" />
@@ -142,16 +146,18 @@ export const Topbar: React.FC<TopbarProps> = React.memo(({
           </div>
         ) : (
           <div data-topbar-breadcrumb className="flex min-w-0 items-center gap-1.5 text-fg-faint">
-            <FolderOpen size={14} className="shrink-0 text-accent" />
+            <span className="topbar-brand-tile text-accent" aria-hidden="true">
+              <FolderOpen size={13} />
+            </span>
             <span data-topbar-truncatable className="truncate font-medium text-fg-muted" data-empty-folder>{emptyFolder?.name ?? t('无活动终端会话')}</span>
-            {emptyFolder?.branch && <span className="shrink-0 rounded-full bg-violet/10 px-1.5 text-2xs text-violet">{emptyFolder.branch}</span>}
+            {emptyFolder?.branch && <span className="shrink-0 rounded-full border border-violet/30 bg-violet/10 px-1.5 text-2xs text-violet">{emptyFolder.branch}</span>}
             {emptyFolder && <span data-topbar-truncatable className="truncate">{t('· 选择 CLI 开始任务')}</span>}
           </div>
         )}
 
-        {/* 终端工具：macOS 26 起工具栏按钮不带底框，悬停时才出现浅底色 */}
+        {/* 终端工具：精密玻璃工具坞，窄窗自动褪去外框避免溢出 */}
         {!isDashboardOpen && activeTask && (
-          <div id="oneai-terminal-tools" role="group" aria-label={t('终端工具')} className="ml-1 flex shrink-0 items-center gap-0.5">
+          <div id="oneai-terminal-tools" role="group" aria-label={t('终端工具')} className="topbar-tool-dock ml-1 flex shrink-0 items-center gap-0.5">
             {onWorkspaceTools && <button type="button" onClick={onWorkspaceTools} title={t('分屏与协作')} aria-label={t('分屏与协作')} className="icon-btn">
               <PanelsTopLeft size={15} />
             </button>}

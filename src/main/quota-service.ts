@@ -5,7 +5,7 @@ import os from 'node:os';
 import https from 'node:https';
 import { execFile } from './exec-worker';
 import { DEFAULT_CODEX_HOME, getDefaultAccountDirs, isAccountCli, resolveConfigDir, AccountCliId } from './account-env';
-import { isSamePath, normalizePathKey, readSlice, readZstTail, setBoundedMap } from './fs-utils';
+import { isSamePath, normalizePathKey, readLines, setBoundedMap } from './fs-utils';
 import type { QuotaData, QuotaGroupSnapshot, TaskSessionUsage } from '../shared/types';
 import { getLanguage, t } from './i18n';
 import { formatClaudeModel } from './model-format';
@@ -61,6 +61,7 @@ export function parseTomlStrings(content: string): Map<string, Map<string, strin
 }
 
 const CLAUDE_HOME_DEFAULT = path.join(os.homedir(), '.claude');
+const DEFAULT_QUOTA_KEYS = ['kimi', 'codex', 'claude', 'opencode', 'agy', 'grok', 'terminal'];
 const KIMI_HOME_DEFAULT = path.join(os.homedir(), '.kimi-code');
 const CLAUDE_STATUS_FILE = path.join(os.homedir(), '.config', 'oneai', 'claude-status.json');
 const AGY_SETTINGS_FILE = path.join(os.homedir(), '.gemini', 'antigravity-cli', 'settings.json');
@@ -79,6 +80,30 @@ export interface SessionTokenUsage {
 }
 
 const cleanNonNeg = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : 0);
+
+// 状态栏增量累计与 Dashboard 全量统计必须接受同一组记录。
+export function claudeUsageEntry(event: any) {
+  const usage = event.message?.usage;
+  const model = event.message?.model;
+  const ts = Date.parse(event.timestamp);
+  if (event.type !== 'assistant' || !usage || typeof model !== 'string' || model.startsWith('<') || !Number.isFinite(ts)) return;
+  return {
+    key: `${event.message.id ?? event.uuid}:${event.requestId ?? ''}`,
+    ts, model: formatClaudeModel(model),
+    input: cleanNonNeg(usage.input_tokens), output: cleanNonNeg(usage.output_tokens),
+    cacheRead: cleanNonNeg(usage.cache_read_input_tokens), cacheWrite: cleanNonNeg(usage.cache_creation_input_tokens),
+  };
+}
+
+export function agyUsageEntry(event: any) {
+  const ts = Date.parse(event.created_at);
+  if (event.type !== 'PLANNER_RESPONSE' || !Number.isFinite(ts) || event.input_tokens === undefined) return;
+  return {
+    ts, input: cleanNonNeg(event.input_tokens), output: cleanNonNeg(event.output_tokens),
+    cacheRead: cleanNonNeg(event.cache_read_tokens), cacheWrite: 0,
+  };
+}
+
 
 /**
  * 根据 Antigravity 模型名推断公开上下文窗口上限（tokens），用于计算 Ctx 占用百分比与进度条。
@@ -296,6 +321,7 @@ export class QuotaService {
   private mainWindow: BrowserWindow | null = null;
   private intervalTimer: NodeJS.Timeout | null = null;
   private quotasCache: Record<string, QuotaData> = {};
+  private readonly pendingQuota = new Map<string, symbol>();
   private cacheExpiry: Record<string, number> = {};
   private readonly CACHE_TTL_MS = 25000;
   private readonly AGY_USAGE_TTL_MS = 120000;
@@ -307,7 +333,7 @@ export class QuotaService {
   private activeCliId: string | null = null;
   private pollingActive = false;
   private baseWatchers = new Map<string, fs.FSWatcher>();
-  private accountWatchers = new Map<string, { dir: string; watcher: fs.FSWatcher }>();
+  private accountWatchers = new Map<string, { cliId: string; dir: string; watcher: fs.FSWatcher }>();
   private debounceMap = new Map<string, NodeJS.Timeout>();
   // 多账号：key 为渲染进程里的账号 id，与默认账号（key 为 cliId）并列缓存、轮询和广播
   private accounts = new Map<string, { cliId: AccountCliId; dir: string }>();
@@ -490,7 +516,7 @@ export class QuotaService {
     };
     for (const [key, entry] of this.accountWatchers) {
       const current = this.accounts.get(key);
-      if (!current || !isSamePath(current.dir, entry.dir)) {
+      if (!current || current.cliId !== entry.cliId || !isSamePath(current.dir, entry.dir)) {
         try { entry.watcher.close(); } catch {}
         this.accountWatchers.delete(key);
       }
@@ -508,7 +534,7 @@ export class QuotaService {
           try { watcher.close(); } catch {}
           if (this.accountWatchers.get(key)?.watcher === watcher) this.accountWatchers.delete(key);
         });
-        this.accountWatchers.set(key, { dir, watcher });
+        this.accountWatchers.set(key, { cliId, dir, watcher });
       } catch {
         // 账号配置目录尚未生成时跳过监听，后续登录后在轮询周期自动补挂
       }
@@ -570,8 +596,8 @@ export class QuotaService {
     this.baseWatchers.clear();
   }
 
-  public getQuota(cliId: string = 'kimi'): QuotaData {
-    return this.quotasCache[cliId] || this.quotasCache['kimi'];
+  public getQuota(cliId: string = 'kimi'): QuotaData | undefined {
+    return Object.hasOwn(this.quotasCache, cliId) ? this.quotasCache[cliId] : undefined;
   }
 
   public getAllQuotas(): Record<string, QuotaData> {
@@ -583,7 +609,8 @@ export class QuotaService {
     const next = new Map<string, { cliId: AccountCliId; dir: string }>();
     for (const item of list) {
       const dir = resolveConfigDir(item?.configDir);
-      if (typeof item?.key === 'string' && item.key && isAccountCli(item.cliId) && dir) next.set(item.key, { cliId: item.cliId, dir });
+      if (typeof item?.key !== 'string' || !item.key || item.key in Object.prototype || DEFAULT_QUOTA_KEYS.includes(item.key)) continue;
+      if (isAccountCli(item.cliId) && dir) next.set(item.key, { cliId: item.cliId, dir });
     }
     const unchanged = next.size === this.accounts.size
       && [...next.entries()].every(([key, val]) => {
@@ -592,12 +619,16 @@ export class QuotaService {
       });
     if (unchanged) return;
     for (const [key, old] of this.accounts) {
-      if (next.get(key)?.dir !== old.dir) {
+      if (next.get(key)?.dir !== old.dir || next.get(key)?.cliId !== old.cliId) {
+        this.pendingQuota.delete(key);
+        this.codexRateFile.delete(key);
+        if (old.cliId === 'codex') this.codexActiveFile.delete(normalizePathKey(old.dir));
         delete this.quotasCache[key];
         delete this.cacheExpiry[key];
       }
     }
     this.accounts = next;
+    this.broadcast();
     if (this.pollingActive) {
       this.syncAccountWatchers();
       void this.refreshAllQuotas();
@@ -610,13 +641,14 @@ export class QuotaService {
       this.agyMissing = false;
       this.agyUsageAt = 0;
     }
-    if (cliId && (this.quotasCache[cliId] || this.accounts.has(cliId))) {
+    if (cliId && !this.getQuota(cliId) && !this.accounts.has(cliId)) return this.quotasCache;
+    if (cliId) {
       this.cacheExpiry[cliId] = 0;
       await this.fetchQuotaForCli(cliId, forceAgyUsage);
       this.broadcast();
       return this.quotasCache;
     }
-    return this.refreshAllQuotas();
+    return this.refreshAllQuotas(true);
   }
 
   public async refreshAllQuotas(ignoreCache = false): Promise<Record<string, QuotaData>> {
@@ -625,7 +657,7 @@ export class QuotaService {
       void this.ensureBaseWatchers();
       this.syncAccountWatchers();
     }
-    const cliIds = ['kimi', 'codex', 'claude', 'opencode', 'agy', 'grok', 'terminal', ...this.accounts.keys()];
+    const cliIds = [...DEFAULT_QUOTA_KEYS, ...this.accounts.keys()];
     await Promise.allSettled(cliIds.map((id) => this.fetchQuotaForCli(id)));
     this.broadcast();
     return this.quotasCache;
@@ -637,6 +669,8 @@ export class QuotaService {
       return;
     }
 
+    const request = Symbol();
+    this.pendingQuota.set(cliId, request);
     const language = getLanguage();
     try {
       let data: QuotaData | null = null;
@@ -665,19 +699,21 @@ export class QuotaService {
           break;
       }
 
-      if (data && language === getLanguage()) {
+      if (data && language === getLanguage() && this.pendingQuota.get(cliId) === request) {
         this.quotasCache[cliId] = data;
         this.cacheExpiry[cliId] = now + this.CACHE_TTL_MS;
       }
     } catch (err) {
       console.error(`[QuotaService] Error fetching quota for ${cliId}:`, err);
+    } finally {
+      if (this.pendingQuota.get(cliId) === request) this.pendingQuota.delete(cliId);
     }
   }
 
   public async getKimiInfo(home: string = KIMI_HOME_DEFAULT): Promise<{ model: string; effort?: string }> {
     const configPath = path.join(home, 'config.toml');
     if (!await exists(configPath)) {
-      return { model: '', effort: process.env.KIMI_EFFORT };
+      return { model: '', effort: isSamePath(home, KIMI_HOME_DEFAULT) ? process.env.KIMI_EFFORT : undefined };
     }
 
     let model = '';
@@ -708,7 +744,7 @@ export class QuotaService {
       console.warn('[QuotaService] Error parsing Kimi config:', e);
     }
 
-    if (process.env.KIMI_EFFORT) effort = process.env.KIMI_EFFORT;
+    if (isSamePath(home, KIMI_HOME_DEFAULT) && process.env.KIMI_EFFORT) effort = process.env.KIMI_EFFORT;
 
     return { model, effort };
   }
@@ -729,10 +765,10 @@ export class QuotaService {
         console.warn('[QuotaService] Error reading Codex config:', e);
       }
     }
-    if (model === 'Auto' && process.env.CODEX_MODEL) {
+    if (isSamePath(home, DEFAULT_CODEX_HOME) && model === 'Auto' && process.env.CODEX_MODEL) {
       model = process.env.CODEX_MODEL;
     }
-    if (!effort && process.env.CODEX_REASONING_EFFORT) {
+    if (isSamePath(home, DEFAULT_CODEX_HOME) && !effort && process.env.CODEX_REASONING_EFFORT) {
       effort = process.env.CODEX_REASONING_EFFORT;
     }
     return { model, effort };
@@ -802,7 +838,8 @@ export class QuotaService {
       }
     }
 
-    defaultModelId = process.env.XAI_MODEL || process.env.GROK_MODEL || defaultModelId;
+    const isDefault = isSamePath(home, getDefaultAccountDirs().grok);
+    if (isDefault) defaultModelId = process.env.XAI_MODEL || process.env.GROK_MODEL || defaultModelId;
     let model = defaultModelId;
     // 3. 查看 models_cache.json 获取友好名称与兜底 reasoning_effort
     const modelsCache = path.join(home, 'models_cache.json');
@@ -817,7 +854,7 @@ export class QuotaService {
       } catch {}
     }
 
-    if (process.env.GROK_REASONING_EFFORT) effort = process.env.GROK_REASONING_EFFORT;
+    if (isDefault && process.env.GROK_REASONING_EFFORT) effort = process.env.GROK_REASONING_EFFORT;
 
     return { model, effort };
   }
@@ -978,6 +1015,7 @@ export class QuotaService {
 
   /** key 为缓存键（默认账号是 'codex'），home 为该账号的 CODEX_HOME；账号没有会话记录时额度记为未知而不是 100% */
   private async fetchCodexQuota(key: string = 'codex', home: string = DEFAULT_CODEX_HOME): Promise<QuotaData> {
+    const request = this.pendingQuota.get(key);
     const isAccount = !isSamePath(home, DEFAULT_CODEX_HOME);
     const unknownPct = -1;
     const codexInfo = await this.getCodexInfo(home);
@@ -1002,8 +1040,8 @@ export class QuotaService {
     }
 
     try {
-      // 会话按 YYYY/MM/DD 目录存放：由新到旧遍历，凑够 10 个文件即停，避免每次全量扫描
-      const MAX_SESSION_FILES = 10;
+      // 按天向前查找，保留最后一整天。文件修改时间只作遍历提示，不能替代额度事件时间。
+      const MIN_RECENT_FILES = 10;
       const findRecentJsonl = async (dir: string, depth = 0): Promise<string[]> => {
         if (depth > 4) return [];
         let entries: fs.Dirent[];
@@ -1018,32 +1056,44 @@ export class QuotaService {
         }
         const subDirs = entries.filter((e) => e.isDirectory()).map((e) => e.name).sort().reverse();
         for (const name of subDirs) {
-          if (res.length >= MAX_SESSION_FILES) break;
+          if (res.length >= MIN_RECENT_FILES) break;
           res.push(...await findRecentJsonl(path.join(dir, name), depth + 1));
         }
         return res;
       };
 
-      const files = await findRecentJsonl(codexSessionsDir);
+      const candidates = new Set(await findRecentJsonl(codexSessionsDir));
+      for (const file of [this.codexActiveFile.get(normalizePathKey(home)), this.codexRateFile.get(key)]) {
+        if (file) candidates.add(file);
+      }
+      const files = [...candidates];
       const filesWithStats = (await Promise.all(files.map(async (file) => {
-        try { const stat = await fs.promises.stat(file); return { path: file, mtime: stat.mtimeMs, size: stat.size }; }
-        catch { return { path: file, mtime: 0, size: 0 }; }
+        try { const stat = await fs.promises.stat(file); return { path: file, mtime: stat.mtimeMs, stat }; }
+        catch { return { path: file, mtime: 0, stat: null }; }
       }))).sort((a, b) => b.mtime - a.mtime);
 
       let foundRateLimits: any = null;
+      let latestRateAt = -Infinity;
+      let latestFile: string | undefined;
       let planType = 'Plus';
 
-      for (const item of filesWithStats.slice(0, 10)) {
+      for (const item of filesWithStats) {
         try {
-          const tail = await this.readCodexTail(item.path, item.mtime, item.size);
-          if (tail.rateLimits) {
+          if (!item.stat) continue;
+          const tail = await this.readCodexTail(item.path, item.stat);
+          if (tail.rateLimits && (tail.rateAt ?? 0) > latestRateAt) {
+            latestRateAt = tail.rateAt ?? 0;
+            latestFile = item.path;
             foundRateLimits = tail.rateLimits;
-            if (foundRateLimits.plan_type) planType = foundRateLimits.plan_type.toUpperCase();
-            break;
+            planType = foundRateLimits.plan_type?.toUpperCase() || 'Plus';
           }
         } catch {}
       }
 
+      if (request && this.pendingQuota.get(key) === request) {
+        if (latestFile) this.codexRateFile.set(key, latestFile);
+        else this.codexRateFile.delete(key);
+      }
       if (foundRateLimits) {
         const windows = readCodexRateWindows(foundRateLimits, Date.now());
         const known = [windows.fiveHourPercent, windows.sevenDayPercent].filter((p) => p >= 0);
@@ -1078,64 +1128,74 @@ export class QuotaService {
       };
     } catch (err: any) {
       console.warn('[QuotaService] Error parsing Codex sessions:', err.message);
-      return this.quotasCache[key];
+      return { cliId: 'codex', cliName: 'Codex', model: currentModel, effort: currentEffort,
+        fiveHourPercent: -1, fiveHourResetsIn: '--', sevenDayPercent: -1, sevenDayResetsOn: '--',
+        status: 'normal', lastUpdated: Date.now(), message: t('额度读取失败：{reason}', { reason: err.message }) };
     }
   }
 
+  // 只记文件路径，刷新时重新核对文件和事件，避免沿用已失效的额度值。
+  private codexRateFile = new Map<string, string>();
+  private codexActiveFile = new Map<string, string>();
   private codexTailCache = new Map<string, {
-    mtimeMs: number; size: number; usage?: SessionTokenUsage; rateLimits: any;
+    mtimeMs: number; size: number; ino: number; birthtimeMs: number; complete: boolean;
+    usage?: SessionTokenUsage; rateLimits: any; rateAt?: number;
     usageAt?: number;
     context: { model?: string; effort?: string; at: number } | null;
     isSubagent: boolean;
   }>();
 
-  async readCodexTaskUsage(file: string, stat: fs.Stats): Promise<TaskSessionUsage | undefined> {
+  async readCodexTaskUsage(file: string, stat: fs.Stats, activeHome?: string): Promise<TaskSessionUsage | undefined> {
     try {
-      const tail = await this.readCodexTail(file, stat.mtimeMs, stat.size);
+      const tail = await this.readCodexTail(file, stat);
       if (tail.isSubagent) return undefined;
+      if (activeHome) setBoundedMap(this.codexActiveFile, normalizePathKey(activeHome), file, 50);
       return { ...tail.usage, model: tail.context?.model, effort: tail.context?.effort };
     } catch {
       return undefined;
     }
   }
 
-  async readLatestCodexUsage(files: readonly { file: string; stat: fs.Stats }[]): Promise<SessionTokenUsage | undefined> {
-    let latest: { at: number; usage: SessionTokenUsage } | undefined;
+  async readLatestCodexUsage(files: readonly { file: string; stat: fs.Stats }[], home: string): Promise<SessionTokenUsage | undefined> {
+    let latest: { file: string; at: number; usage: SessionTokenUsage } | undefined;
     for (const { file, stat } of files) {
       try {
-        const tail = await this.readCodexTail(file, stat.mtimeMs, stat.size);
+        const tail = await this.readCodexTail(file, stat);
         if (tail.isSubagent || tail.usageAt === undefined || tail.usage?.tokens === undefined) continue;
-        if (!latest || tail.usageAt > latest.at) latest = { at: tail.usageAt, usage: tail.usage };
+        if (!latest || tail.usageAt > latest.at) latest = { file, at: tail.usageAt, usage: tail.usage };
       } catch { /* 跳过失效的会话文件 */ }
     }
+    if (latest) setBoundedMap(this.codexActiveFile, normalizePathKey(home), latest.file, 50);
     return latest?.usage;
   }
 
-  private async readCodexTail(file: string, mtimeMs: number, size: number) {
-    const cached = this.codexTailCache.get(file);
+  private async readCodexTail(file: string, { mtimeMs, size, ino, birthtimeMs }: fs.Stats) {
+    const prev = this.codexTailCache.get(file);
+    const cached = prev?.ino === ino && prev.birthtimeMs === birthtimeMs ? prev : undefined;
     if (cached && cached.mtimeMs === mtimeMs && cached.size === size) {
       this.codexTailCache.delete(file);
       this.codexTailCache.set(file, cached);
       return cached;
     }
-    const result: NonNullable<typeof cached> = { mtimeMs, size, rateLimits: null, context: null, isSubagent: false };
-    const content = file.endsWith('.zst') ? await readZstTail(file, 256 * 1024) : await readSlice(file, 'tail', 256 * 1024);
-    for (const line of content.split('\n').reverse()) {
-      if (!line.includes('"turn_context"') && !line.includes('"rate_limits"') && !line.includes('"total_token_usage"')) continue;
+    const result: NonNullable<typeof cached> = { mtimeMs, size, ino, birthtimeMs, complete: false, rateLimits: null, context: null, isSubagent: false };
+    const compressed = file.endsWith('.zst');
+    const parse = (line: string) => {
+      if (!line.includes('"turn_context"') && !line.includes('"rate_limits"') && !line.includes('"total_token_usage"')) return;
       try {
         const parsed = JSON.parse(line);
-        if (line.includes('"turn_context"') && parsed?.payload?.model) {
-          if (parsed.payload.model === 'codex-auto-review') {
-            result.isSubagent = true;
-          } else if (!result.context) {
-            result.context = { model: parsed.payload.model, effort: typeof parsed.payload.effort === 'string' ? parsed.payload.effort : undefined, at: Date.parse(parsed.timestamp) || mtimeMs };
-          }
+        if (parsed.type === 'turn_context' && parsed.payload?.model && (compressed || !result.context)) {
+          result.isSubagent = parsed.payload.model === 'codex-auto-review';
+          result.context = { model: parsed.payload.model, effort: typeof parsed.payload.effort === 'string' ? parsed.payload.effort : undefined, at: Date.parse(parsed.timestamp) || mtimeMs };
         }
-        const limits = parsed?.payload?.rate_limits;
-        if (!result.rateLimits && limits && (!limits.limit_id || limits.limit_id === 'codex') && (limits.primary || limits.secondary)) result.rateLimits = limits;
+        if (parsed.type !== 'event_msg' || parsed.payload?.type !== 'token_count') return;
+        const limits = parsed.payload.rate_limits;
+        if ((compressed || !result.rateLimits) && limits && (!limits.limit_id || limits.limit_id === 'codex') && (limits.primary || limits.secondary)) {
+          result.rateLimits = limits;
+          result.rateAt = Date.parse(parsed.timestamp) || 0;
+        }
         const info = parsed?.payload?.info;
         const total = info?.total_token_usage;
-        if (!result.usage && total && typeof total.total_tokens === 'number') {
+        if ((compressed || !result.usage) && total && typeof total.total_tokens === 'number') {
           const rawIn = cleanNonNeg(total.input_tokens);
           const cachedIn = cleanNonNeg(total.cached_input_tokens);
           const cacheWrite = cleanNonNeg(total.cache_write_input_tokens);
@@ -1154,11 +1214,47 @@ export class QuotaService {
           if (total.total_tokens > 0) usage.tokens = total.total_tokens;
           result.usage = usage;
           const at = Date.parse(parsed.timestamp);
-          if (parsed.type === 'event_msg' && parsed.payload.type === 'token_count' && Number.isFinite(at)) result.usageAt = at;
+          result.usageAt = Number.isFinite(at) ? at : undefined;
         }
       } catch {}
+    };
+    if (compressed) {
+      await readLines(file, parse);
+    } else if (size) {
+      // 从尾部按完整行倒读，跨过长工具输出。仅当上次以换行结束时复用追加前的快照。
+      const base = cached?.complete && size > cached.size && mtimeMs >= cached.mtimeMs ? cached : undefined;
+      const floor = base?.size ?? 0;
+      const fd = await fs.promises.open(file, 'r');
+      try {
+        let carry = Buffer.alloc(0);
+        for (let end = size; end > floor;) {
+          const start = Math.max(floor, end - 256 * 1024);
+          const block = Buffer.alloc(end - start);
+          const { bytesRead } = await fd.read(block, 0, block.length, start);
+          if (bytesRead !== block.length) throw new Error('Codex session changed during read');
+          if (end === size) result.complete = block.at(-1) === 10;
+          const cut = start === floor ? 0 : block.indexOf(10) + 1;
+          if (cut || start === floor) {
+            const rows = Buffer.concat([block.subarray(cut), carry]).toString('utf8').split('\n');
+            for (let i = rows.length - 1; i >= 0; i--) {
+              parse(rows[i]);
+              if (result.context && result.usage && result.rateLimits) break;
+            }
+            if (result.context && result.usage && result.rateLimits) break;
+            carry = block.subarray(0, cut);
+          } else if (carry.length < 1024 * 1024) {
+            carry = Buffer.concat([block, carry]);
+          }
+          end = start;
+        }
+      } finally { await fd.close(); }
+      if (base) {
+        if (!result.context) { result.context = base.context; result.isSubagent = base.isSubagent; }
+        if (!result.usage) { result.usage = base.usage; result.usageAt = base.usageAt; }
+        if (!result.rateLimits) { result.rateLimits = base.rateLimits; result.rateAt = base.rateAt; }
+      }
     }
-    setBoundedMap(this.codexTailCache, file, result, 50);
+    if (this.codexTailCache.get(file) === prev) setBoundedMap(this.codexTailCache, file, result, 256);
     return result;
   }
 
@@ -1173,7 +1269,6 @@ export class QuotaService {
     cacheWrite: number;
     lastCtxTokens?: number;
   } | null = null;
-  private claudeLastRateLimits: any = null;
 
   /**
    * 累计 Claude Code 会话 token：快照里的 context_window 只是当前上下文大小，累计值要从会话记录算。
@@ -1235,14 +1330,9 @@ export class QuotaService {
           for (const line of data.subarray(0, lastNewline).toString('utf8').split('\n')) {
             if (!line.includes('"type":"assistant"') || !line.includes('"usage"')) continue;
             try {
-              const e = JSON.parse(line);
-              const u = e.message?.usage;
-              if (e.type !== 'assistant' || !u) continue;
-              const inp = cleanNonNeg(u.input_tokens);
-              const out = cleanNonNeg(u.output_tokens);
-              const cr = cleanNonNeg(u.cache_read_input_tokens);
-              const cw = cleanNonNeg(u.cache_creation_input_tokens);
-              const key = `${e.message?.id ?? e.uuid}:${e.requestId ?? ''}`;
+              const usage = claudeUsageEntry(JSON.parse(line));
+              if (!usage) continue;
+              const { key, input: inp, output: out, cacheRead: cr, cacheWrite: cw } = usage;
               const prevMsg = cache.perMessage.get(key);
               if (prevMsg) {
                 cache.input -= prevMsg.input;
@@ -1294,15 +1384,7 @@ export class QuotaService {
 
     if (!data) return { ...base, message: t('等待 Claude Code 会话数据') };
 
-    if (data.rate_limits && (data.rate_limits.five_hour || data.rate_limits.seven_day)) {
-      const { five_hour, seven_day } = data.rate_limits;
-      this.claudeLastRateLimits = {
-        ...this.claudeLastRateLimits,
-        ...(five_hour ? { five_hour } : {}),
-        ...(seven_day ? { seven_day } : {}),
-      };
-    }
-    const rl = this.claudeLastRateLimits ?? {};
+    const rl = data.rate_limits ?? {};
     const now = Date.now();
     const calc = (w: any): { pct: number; resetMs?: number } => {
       if (!w || typeof w.used_percentage !== 'number' || !Number.isFinite(w.used_percentage)) return { pct: -1 };
@@ -1453,10 +1535,9 @@ export class QuotaService {
               if (!line.includes('"PLANNER_RESPONSE"')) continue;
               try {
                 const e = JSON.parse(line);
-                if (e.type !== 'PLANNER_RESPONSE') continue;
-                const inp = cleanNonNeg(e.input_tokens);
-                const out = cleanNonNeg(e.output_tokens);
-                const cr = cleanNonNeg(e.cache_read_tokens);
+                const usage = agyUsageEntry(e);
+                if (!usage) continue;
+                const { input: inp, output: out, cacheRead: cr } = usage;
                 if (inp + out + cr > 0) {
                   cache.hasData = true;
                   cache.input += inp;
@@ -1523,6 +1604,7 @@ export class QuotaService {
           })
           .catch((err: Error & { code?: string }) => {
             if (err.code === 'ENOENT' || /ENOENT/i.test(err.message)) this.agyMissing = true;
+            this.agyUsageRaw = null;
             this.agyUsageError = err.message;
           })
           .finally(() => {
@@ -1613,7 +1695,8 @@ export class QuotaService {
         message: t('无额度接口'),
       };
     } catch {
-      return this.quotasCache['grok'];
+      return { cliId: 'grok', cliName: 'Grok Build', fiveHourPercent: -1, fiveHourResetsIn: '--',
+        sevenDayPercent: -1, sevenDayResetsOn: '--', status: 'offline', lastUpdated: Date.now() };
     }
   }
 

@@ -392,77 +392,30 @@ export async function commitGitChanges(dir: unknown, files: unknown, message: un
   const selectedPathspecs = Array.from(new Set(
     selectedEntries.flatMap((entry) => entry.originalPath ? [entry.originalPath, entry.path] : [entry.path]),
   ));
-  const unselectedEntries = status.entries.filter((entry) => !seen.has(entry.path));
-  const allSelected = unselectedEntries.length === 0 && !status.truncated;
 
   try {
     const repoRoot = await resolveRepoRoot(dir);
-    const hasHead = await repoHasHead(repoRoot);
-
-    if (allSelected) {
+    // 即使当前全选，其他任务仍可能在提交前暂存新文件。始终由 Git 按字面路径限定提交范围。
+    const untrackedSelected = selectedEntries
+      .filter((entry) => entry.status === 'untracked')
+      .map((entry) => entry.path);
+    if (untrackedSelected.length > 0) {
       await runGitFile('git', [
-        '-C', repoRoot, '--literal-pathspecs', 'add', '-A', '--', ...selectedPathspecs,
+        '-C', repoRoot, '--literal-pathspecs', 'add', '--intent-to-add', '--', ...untrackedSelected,
       ], GIT_READ_OPTS);
-      await runGitWithStdin(['-C', repoRoot, 'commit', '-F', '-'], normalizedMessage);
-    } else if (hasHead) {
-      // Stage intent-to-add only for selected untracked files, then commit --only so pre-existing
-      // staged changes on unselected files stay untouched in the index.
-      const untrackedSelected = selectedEntries
-        .filter((entry) => entry.status === 'untracked')
-        .map((entry) => entry.path);
+    }
+    try {
+      await runGitWithStdin(
+        ['-C', repoRoot, '--literal-pathspecs', 'commit', '--only', '-F', '-', '--', ...selectedPathspecs],
+        normalizedMessage,
+      );
+    } catch (error) {
       if (untrackedSelected.length > 0) {
         await runGitFile('git', [
-          '-C', repoRoot, '--literal-pathspecs', 'add', '--intent-to-add', '--', ...untrackedSelected,
-        ], GIT_READ_OPTS);
+          '-C', repoRoot, '--literal-pathspecs', 'reset', '--', ...untrackedSelected,
+        ], GIT_READ_OPTS).catch(() => {});
       }
-      try {
-        await runGitWithStdin(
-          ['-C', repoRoot, '--literal-pathspecs', 'commit', '--only', '-F', '-', '--', ...selectedPathspecs],
-          normalizedMessage,
-        );
-      } catch (error) {
-        if (untrackedSelected.length > 0) {
-          await runGitFile('git', [
-            '-C', repoRoot, '--literal-pathspecs', 'reset', '--', ...untrackedSelected,
-          ], GIT_READ_OPTS).catch(() => {});
-        }
-        throw error;
-      }
-    } else {
-      // Unborn HEAD (initial commit): git does not allow `commit --only -- <paths>`.
-      // Temporarily unstage any pre-staged unselected files, commit the selection, then re-stage them.
-      const unselectedStaged = Array.from(new Set(
-        unselectedEntries
-          .filter((entry) => entry.indexStatus !== ' ' && entry.indexStatus !== '?')
-          .flatMap((entry) => entry.originalPath ? [entry.originalPath, entry.path] : [entry.path]),
-      ));
-      const newlyAddedSelected = selectedEntries
-        .filter((entry) => entry.status === 'untracked')
-        .map((entry) => entry.path);
-      if (unselectedStaged.length > 0) {
-        await runGitFile('git', [
-          '-C', repoRoot, '--literal-pathspecs', 'rm', '--cached', '--quiet', '-r', '--', ...unselectedStaged,
-        ], GIT_READ_OPTS);
-      }
-      try {
-        await runGitFile('git', [
-          '-C', repoRoot, '--literal-pathspecs', 'add', '-A', '--', ...selectedPathspecs,
-        ], GIT_READ_OPTS);
-        await runGitWithStdin(['-C', repoRoot, 'commit', '-F', '-'], normalizedMessage);
-      } catch (error) {
-        if (newlyAddedSelected.length > 0) {
-          await runGitFile('git', [
-            '-C', repoRoot, '--literal-pathspecs', 'rm', '--cached', '--quiet', '-r', '--', ...newlyAddedSelected,
-          ], GIT_READ_OPTS).catch(() => {});
-        }
-        throw error;
-      } finally {
-        if (unselectedStaged.length > 0) {
-          await runGitFile('git', [
-            '-C', repoRoot, '--literal-pathspecs', 'add', '--', ...unselectedStaged,
-          ], GIT_READ_OPTS).catch(() => {});
-        }
-      }
+      throw error;
     }
 
     const { stdout } = await runGitFile('git', [

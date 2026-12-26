@@ -2,6 +2,20 @@ import type { Terminal } from '@xterm/xterm';
 
 /** 读取 xterm 缓冲区文字、把匹配换算为链接范围、净化 ConPTY 数据流与安全销毁实例（不依赖 React） */
 
+/** PTY 序号按原始 UTF-16 长度递增。合批可能跨过快照边界，只追加尚未消费的后缀。 */
+export function appendTerminalChunk(
+  target: { lastSeq: number; pendingData: string }, data: string, seq?: number,
+): string {
+  if (seq !== undefined) {
+    if (!Number.isSafeInteger(seq) || seq <= target.lastSeq) return '';
+    const unseen = seq - target.lastSeq;
+    if (unseen < data.length) data = data.slice(-unseen);
+    target.lastSeq = seq;
+  }
+  target.pendingData += data;
+  return data;
+}
+
 /** 把终端里实际渲染出来的文字（含回滚区）导出为纯文本，折行的物理行合并为一行。 */
 export function readTerminalText(term: Terminal): string {
   const buf = term.buffer.active;

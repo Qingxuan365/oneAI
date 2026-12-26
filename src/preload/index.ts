@@ -225,7 +225,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   createGitWorktree: (dir: string, title: string): Promise<GitWorktreeCreateResult> => ipcRenderer.invoke('git:worktree-create', dir, title),
   readGitWorktreeStats: (worktrees: TaskWorktree[]): Promise<Record<string, GitWorktreeStats | null>> => ipcRenderer.invoke('git:worktree-stats', worktrees),
   mergeGitWorktree: (worktree: TaskWorktree): Promise<GitWorktreeActionResult> => ipcRenderer.invoke('git:worktree-merge', worktree),
-  removeGitWorktree: (worktree: TaskWorktree): Promise<GitWorktreeActionResult> => ipcRenderer.invoke('git:worktree-remove', worktree),
+  removeGitWorktree: (worktree: TaskWorktree, mode?: 'merged' | 'discard'): Promise<GitWorktreeActionResult> => ipcRenderer.invoke('git:worktree-remove', worktree, mode),
   listGitConflicts: (dir: string) => ipcRenderer.invoke('git:list-conflicts', dir),
   readGitConflictDiff: (dir: string, file: string) => ipcRenderer.invoke('git:conflict-diff', dir, file),
   browseGit: (dir: string, query: import('../shared/types').GitBrowseQuery) => ipcRenderer.invoke('git:browse', dir, query),
